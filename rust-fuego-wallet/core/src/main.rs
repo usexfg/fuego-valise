@@ -4,7 +4,6 @@ mod base58;
 mod crypto;
 mod daemon;
 mod fuegod;
-mod keystore;
 mod release;
 mod scanner;
 mod server;
