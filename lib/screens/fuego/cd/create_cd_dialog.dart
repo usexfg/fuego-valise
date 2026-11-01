@@ -35,6 +35,21 @@ class _CreateCdDialogState extends State<CreateCdDialog> {
   int get _blockTimeSec =>
       context.read<FuegoRPCService>().networkConfig.blockTimeSec;
 
+  /// Human duration, so a 10-block testnet epoch does not render as "0 days".
+  String _fmtDuration(int seconds) {
+    String unit(double value, String one, String many) {
+      final text = value == value.roundToDouble()
+          ? value.toStringAsFixed(0)
+          : value.toStringAsFixed(1);
+      return '$text ${value == 1 ? one : many}';
+    }
+
+    if (seconds >= 86400) return unit(seconds / 86400, 'day', 'days');
+    if (seconds >= 3600) return unit(seconds / 3600, 'hour', 'hours');
+    if (seconds >= 60) return unit(seconds / 60, 'minute', 'minutes');
+    return unit(seconds.toDouble(), 'second', 'seconds');
+  }
+
   String _fmtHeat(double value) {
     if (value >= 1000000) {
       final millions = value / 1000000;
@@ -57,7 +72,7 @@ class _CreateCdDialogState extends State<CreateCdDialog> {
         ? _epochBlocks
         : _selectedTerm * _epochBlocks;
     final blockTimeSec = _blockTimeSec;
-    final days = (totalBlocks * blockTimeSec) ~/ 86400;
+    final totalSeconds = totalBlocks * blockTimeSec;
     final interest = _selectedAmount * 0.02;
     final apy = (_selectedTerm == 6)
         ? '4.2%'
@@ -149,7 +164,8 @@ class _CreateCdDialogState extends State<CreateCdDialog> {
               ),
             const SizedBox(height: 8),
             Text(
-              '≈ $days days — $totalBlocks blocks at 8 min/block',
+              '≈ ${_fmtDuration(totalSeconds)} — $totalBlocks blocks at '
+              '${_fmtDuration(blockTimeSec)}/block',
               style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
             ),
             const SizedBox(height: 12),
@@ -179,8 +195,8 @@ class _CreateCdDialogState extends State<CreateCdDialog> {
                 ),
               ),
             const Text(
-              '(0.1% CD creation fee of 0.1% routes to @fuegoxfg '
-              'development fund. There are no fees on CD claims)',
+              '(0.1% CD creation fee, paid in HΞ∆T, is credited to the '
+              'protocol Treasury. There are no fees on CD claims)',
               style: TextStyle(
                 color: AppTheme.textMuted,
                 fontSize: 10,

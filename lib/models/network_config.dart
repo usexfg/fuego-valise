@@ -64,8 +64,11 @@ class NetworkConfig {
     ],
     explorerUrl: 'https://testnet-explorer.usexfg.org',
     faucetUrl: 'https://testnet-faucet.usexfg.org',
-    epochBlocks: 900,
-    blockTimeSec: 480,
+    // Matches suite's TESTNET_EPOCH_DURATION_BLOCKS (10) and
+    // DIFFICULTY_TARGET_TESTNET (10 s). Using the mainnet values here made
+    // every testnet CD maturity estimate 90x too long.
+    epochBlocks: 10,
+    blockTimeSec: 10,
   );
 
   // Get configuration by type
