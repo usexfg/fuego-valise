@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../bloc/cd/cd_cubit.dart';
 import '../../../models/cd.dart';
 import '../../../services/fuego_rpc_service.dart';
+import '../../../utils/duration_format.dart';
 import '../../../utils/theme.dart';
 import 'create_cd_dialog.dart';
 import '../../../utils/xfg_ticker.dart';
@@ -405,8 +406,7 @@ class _MarketRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final config = context.read<FuegoRPCService>().networkConfig;
-    final daysRemaining =
-        (listing.blocksRemaining * config.blockTimeSec / 86400).floor();
+    final secondsRemaining = listing.blocksRemaining * config.blockTimeSec;
 
     return InkWell(
       onTap: () => context.read<CdCubit>().buyCd(listing.listingId),
@@ -419,7 +419,7 @@ class _MarketRow extends StatelessWidget {
         ),
         child: Row(
           children: [
-            Expanded(flex: 2, child: _termWidget(daysRemaining)),
+            Expanded(flex: 2, child: _termWidget(secondsRemaining)),
             Expanded(
               flex: 2,
               child: Text(
@@ -455,20 +455,16 @@ class _MarketRow extends StatelessWidget {
     );
   }
 
-  Widget _termWidget(int days) {
-    String label;
-    Color color;
-    if (days <= 7) {
-      label = '${days}d';
+  Widget _termWidget(int seconds) {
+    final label = formatDurationShort(seconds);
+    final Color color;
+    if (seconds <= 7 * 86400) {
       color = AppTheme.successColor;
-    } else if (days <= 30) {
-      label = '${days}d';
+    } else if (seconds <= 30 * 86400) {
       color = AppTheme.primaryColor;
-    } else if (days <= 90) {
-      label = '${(days / 30).floor()}mo';
+    } else if (seconds <= 90 * 86400) {
       color = AppTheme.warningColor;
     } else {
-      label = '${(days / 30).floor()}mo';
       color = AppTheme.textMuted;
     }
     return Container(
@@ -560,7 +556,7 @@ class _UserCdCard extends StatelessWidget {
     final totalBlocks = cd.maturityHeight - cd.depositHeight;
     final progress = totalBlocks > 0 ? 1.0 - (blocksLeft / totalBlocks) : 0.0;
     final config = context.read<FuegoRPCService>().networkConfig;
-    final daysLeft = (blocksLeft * config.blockTimeSec / 86400).floor();
+    final secondsLeft = blocksLeft * config.blockTimeSec;
 
     return Card(
       color: AppTheme.cardColor,
@@ -582,7 +578,9 @@ class _UserCdCard extends StatelessWidget {
                     borderRadius: BorderRadius.circular(4),
                   ),
                   child: Text(
-                    matured ? 'MATURED' : '${daysLeft}d left',
+                    matured
+                        ? 'MATURED'
+                        : '${formatDurationShort(secondsLeft)} left',
                     style: TextStyle(
                       color: color,
                       fontSize: 10,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../bloc/cd/cd_cubit.dart';
 import '../../../services/fuego_rpc_service.dart';
+import '../../../utils/duration_format.dart';
 import '../../../utils/theme.dart';
 
 class CreateCdDialog extends StatefulWidget {
@@ -34,21 +35,6 @@ class _CreateCdDialogState extends State<CreateCdDialog> {
 
   int get _blockTimeSec =>
       context.read<FuegoRPCService>().networkConfig.blockTimeSec;
-
-  /// Human duration, so a 10-block testnet epoch does not render as "0 days".
-  String _fmtDuration(int seconds) {
-    String unit(double value, String one, String many) {
-      final text = value == value.roundToDouble()
-          ? value.toStringAsFixed(0)
-          : value.toStringAsFixed(1);
-      return '$text ${value == 1 ? one : many}';
-    }
-
-    if (seconds >= 86400) return unit(seconds / 86400, 'day', 'days');
-    if (seconds >= 3600) return unit(seconds / 3600, 'hour', 'hours');
-    if (seconds >= 60) return unit(seconds / 60, 'minute', 'minutes');
-    return unit(seconds.toDouble(), 'second', 'seconds');
-  }
 
   String _fmtHeat(double value) {
     if (value >= 1000000) {
@@ -164,8 +150,8 @@ class _CreateCdDialogState extends State<CreateCdDialog> {
               ),
             const SizedBox(height: 8),
             Text(
-              '≈ ${_fmtDuration(totalSeconds)} — $totalBlocks blocks at '
-              '${_fmtDuration(blockTimeSec)}/block',
+              '≈ ${formatDuration(totalSeconds)} — $totalBlocks blocks at '
+              '${formatDuration(blockTimeSec)}/block',
               style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
             ),
             const SizedBox(height: 12),
