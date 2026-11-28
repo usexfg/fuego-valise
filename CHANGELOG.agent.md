@@ -15,6 +15,23 @@
 | Tests pass | Pending CI |
 | All tasks done | No — pending CI |
 
+## [2026-11-27] CDs open at v12: CD actions replaced by a cover screen
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 124 | Merge origin/master into feat/network-catalog (master wins for the suite pin and PR #15 auth, PIN, splash, walletd token) | agent | 2026-11-27 | DONE |
+| 125 | CD page keeps the POOL summary card; create, withdraw, rollover, ladder and marketplace flows replaced by the `CdV12Cover` wiki screen (terms 6/18/36/72, creation fee, yield sources, Bonus Vault) | agent | 2026-11-27 | DONE |
+| 126 | Widget tests for the cover and for the overview having no CD actions | agent | 2026-11-27 | IN PROGRESS |
+| 127 | PR #18 `flutter analyze` compile fixes: define `_PoolSummary` POOL summary card in `lib/screens/fuego/cd/cd_overview_screen.dart`; drop unused `package:fuego/models/swap_models.dart` import from `test/network_catalog_test.dart` (generated `network_catalog.g.dart` is the single source of `SwapPairSdk`) | agent | 2026-11-28 | DONE |
+
+### Sign-off
+
+| Check | Result |
+|-------|--------|
+| Build compiles | OK locally 2026-11-28: `flutter analyze --fatal-warnings --no-fatal-infos` exit 0, 0 errors, 0 warnings, 869 pre-existing info lints (untouched files) |
+| Tests pass | OK locally 2026-11-28: `flutter test test/network_catalog_test.dart` 5/5 passed |
+| All tasks done | No — pending full CI on the branch |
+
 ## [2026-11-11] DeXFG cross-curve delivery (Valise): suite pin, catalog, keystore (X9, R7)
 
 **Started**: 2026-11-10
