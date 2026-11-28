@@ -91,9 +91,7 @@ class BitcoinReserveProof {
     String message, [
     String? messageMagic,
   ]) {
-    final magic = utf8.encode(
-      messageMagic ?? '\x18Bitcoin Signed Message:\n',
-    );
+    final magic = utf8.encode(messageMagic ?? '\x18Bitcoin Signed Message:\n');
     final msgBytes = utf8.encode(message);
     final varint = _encodeVarInt(msgBytes.length);
     final preimage = <int>[...magic, ...varint, ...msgBytes];

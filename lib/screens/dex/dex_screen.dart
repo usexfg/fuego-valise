@@ -359,11 +359,7 @@ class _DexScreenState extends State<DexScreen>
           if (!state.isConnected)
             const Icon(Icons.cloud_off, color: TradingStyle.loss, size: 16)
           else
-            const Icon(
-              Icons.cloud_done,
-              color: TradingStyle.gain,
-              size: 16,
-            ),
+            const Icon(Icons.cloud_done, color: TradingStyle.gain, size: 16),
           const SizedBox(width: 4),
           IconButton(
             icon: const Icon(
