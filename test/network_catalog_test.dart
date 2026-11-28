@@ -1,6 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuego/models/network_catalog.g.dart';
-import 'package:fuego/models/swap_models.dart';
 
 void main() {
   test('ready set is the generated picker, not a second list', () {
