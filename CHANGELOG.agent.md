@@ -1,5 +1,20 @@
 # CHANGELOG.agent.md
 
+## [2026-11-28] CI all-OS: macOS bash 3.2 empty array, Windows vcpkg flag
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 128 | `build-desktop-backends`: guard the empty `build_config` array with `${arr[@]+"${arr[@]}"}` so `set -u` does not fail on macOS bash 3.2 (`build_config[@]: unbound variable`) | agent | 2026-11-28 | DONE |
+| 129 | `build-desktop-backends`: drop `--no-progress` from the vcpkg install; it is a Chocolatey flag vcpkg rejects (`error: unexpected switch: --no-progress`) | agent | 2026-11-28 | DONE |
+
+### Sign-off
+
+| Check | Result |
+|-------|--------|
+| Build compiles | Pending CI (macOS + Windows build jobs) |
+| Tests pass | Pending CI |
+| All tasks done | No — pending CI |
+
 ## [2026-11-11] DeXFG cross-curve delivery (Valise): suite pin, catalog, keystore (X9, R7)
 
 **Started**: 2026-11-10

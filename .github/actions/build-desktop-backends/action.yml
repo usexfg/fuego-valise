@@ -50,7 +50,7 @@ runs:
         }
         echo "OPENSSL_ROOT_DIR=$openssl" >> $env:GITHUB_ENV
         $vcpkgDir = if (Test-Path "C:\vcpkg") { "C:\vcpkg" } elseif ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { throw "vcpkg not found on runner image" }
-        & (Join-Path $vcpkgDir "vcpkg.exe") install --no-progress jsoncpp:x64-windows openssl:x64-windows
+        & (Join-Path $vcpkgDir "vcpkg.exe") install jsoncpp:x64-windows openssl:x64-windows
 
     - name: Build fuego_walletd and fuego-ffi
       shell: bash
@@ -100,7 +100,7 @@ runs:
         build_config=()
         if [ "$RUNNER_OS" = "Windows" ]; then build_config=(--config Release --parallel "$NUMBER_OF_PROCESSORS"); fi
         # fuegod (local mode) and xfg-swapd (cross-chain swaps) are required.
-        cmake --build fuego-suite/build --target Daemon SwapDaemon "${build_config[@]}"
+        cmake --build fuego-suite/build --target Daemon SwapDaemon ${build_config[@]+"${build_config[@]}"}
         find_bin() { find fuego-suite/build/ \( -name "$1" -o -name "$1.exe" \) -type f | head -1; }
         FUEGOD="$(find_bin fuegod)"
         SWAPD="$(find_bin xfg-swapd)"
@@ -110,7 +110,7 @@ runs:
         fi
         cp "$FUEGOD" "$SWAPD" backends/
         # unified is part of the required desktop bundle (AGENTS.md); never ship without it.
-        cmake --build fuego-suite/build --target PaymentGateService "${build_config[@]}"
+        cmake --build fuego-suite/build --target PaymentGateService ${build_config[@]+"${build_config[@]}"}
         UNIFIED="$(find_bin unified)"
         if [ -z "$UNIFIED" ]; then
           echo "::error::unified missing after the PaymentGateService build"
