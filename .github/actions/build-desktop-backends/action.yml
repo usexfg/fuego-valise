@@ -84,8 +84,13 @@ runs:
           portable_cmake -S fuego-suite -B fuego-suite/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
         elif [ "$RUNNER_OS" = "Windows" ]; then
-          if [ -d "/c/Program Files/Microsoft Visual Studio/2025" ]; then
+          # The Windows runner image ships Visual Studio 2026 in the '18' series
+          # (e.g. C:/Program Files/Microsoft Visual Studio/18/Enterprise); older
+          # images ship VS 2022 ('Visual Studio 17 2022'). Pick the installed one.
+          if [ -d "/c/Program Files/Microsoft Visual Studio/18" ]; then
             vs_generator="Visual Studio 18 2026"
+          elif [ -d "/c/Program Files/Microsoft Visual Studio/2022" ]; then
+            vs_generator="Visual Studio 17 2022"
           else
             vs_generator="Visual Studio 17 2022"
           fi
