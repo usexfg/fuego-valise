@@ -1,5 +1,22 @@
 # CHANGELOG.agent.md
 
+## [2026-11-28] CI all-OS: macOS bash 3.2 empty array, Windows vcpkg flag
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 128 | `build-desktop-backends`: guard the empty `build_config` array with `${arr[@]+"${arr[@]}"}` so `set -u` does not fail on macOS bash 3.2 (`build_config[@]: unbound variable`) | agent | 2026-11-28 | DONE |
+| 129 | `build-desktop-backends`: drop `--no-progress` from the vcpkg install; it is a Chocolatey flag vcpkg rejects (`error: unexpected switch: --no-progress`) | agent | 2026-11-28 | DONE |
+| 130 | `build-desktop-backends`: select the Visual Studio generator from the instance installed on the Windows runner (`/c/Program Files/Microsoft Visual Studio/18` -> `Visual Studio 18 2026`, else VS 2022 -> `Visual Studio 17 2022`); the previous `2025` path check left the generator on `Visual Studio 17 2022`, which the current runner no longer has, failing CMake configure | agent | 2026-11-28 | DONE |
+| 131 | `windows/CMakeLists.txt`: add `_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` to `APPLY_STANDARD_SETTINGS` so the Flutter Windows build compiles with the newer MSVC (VS 2026) that treats the deprecated `/await` experimental coroutine switch as a hard error (local_auth_windows) | agent | 2026-11-28 | DONE |
+
+### Sign-off
+
+| Check | Result |
+|-------|--------|
+| Build compiles | Pending CI (macOS + Windows build jobs) |
+| Tests pass | Pending CI |
+| All tasks done | No — pending CI |
+
 ## [2026-11-27] CDs open at v12: CD actions replaced by a cover screen
 
 | # | Task | Owner | Date | Status |
