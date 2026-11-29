@@ -39,7 +39,7 @@
 
 | # | Task | Owner | Date | Status |
 |---|------|-------|------|--------|
-| P0-1 | macOS entitlements: add empty `keychain-access-groups` array to `macos/Runner/DebugProfile.entitlements` and `Release.entitlements` (flutter_secure_storage darwin docs requirement; without it writes silently fail and later reads come back `-34018`) | agent | 2026-11-29 | DONE |
+| P0-1 | macOS keychain `-34018` "a required entitlement isn't present": removed the `keychain-access-groups` entitlement additions (they require a development certificate to sign; unsigned/ad-hoc builds fail signing AND keychain access) and default `createSecureStorage()` to `usesDataProtectionKeychain: false` (legacy login keychain, no entitlement needed). Secrets remain encrypted at rest. | agent | 2026-11-29 | DONE |
 | P0-2 | New `lib/services/secure_storage.dart` with `createSecureStorage()` factory (`usesDataProtectionKeychain: true`, iOS accessibility `first_unlock_this_device`) as the single keychain construction point | agent | 2026-11-29 | DONE |
 | P0-3 | `SecurityService._initStorage` and all direct `FlutterSecureStorage()` constructors (`swap_keystore`, `evm_account_service`, `auth_cubit`, `swap_settings_screen`) moved to the factory; `_initFailed` / `_storageFuture` reset via `secureStorageReadable(retry: true)` | agent | 2026-11-29 | DONE |
 | P0-4 | `SensitiveBytes` returned by `extractBytes()` is unmodifiable; `_hashPIN`, `_encryptBytes`, `_decryptBytes` now copy to a mutable `Uint8List` before zeroizing (was throwing "bytes are unmodifiable" before the PIN hash path could complete) | agent | 2026-11-29 | DONE |
