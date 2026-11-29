@@ -59,6 +59,10 @@ class WalletProvider extends ChangeNotifier {
   bool get isUnlocked => _isUnlocked;
   String? get error => _error;
   String? get nodeUrl => _nodeUrl;
+
+  /// Active wallet address from the local vault even while locked. walletd can
+  /// also supply it, but this keeps the receive flow working offline.
+  String? get cachedAddress => _vault?.cachedAddress;
   int get miningSpeed => _miningSpeed;
   int get miningThreads => _miningThreads;
   ConnectivityResult get connectivityResult => _connectivityResult;
@@ -139,7 +143,7 @@ class WalletProvider extends ChangeNotifier {
         throw Exception('Invalid mnemonic phrase');
       }
       await v.createNew(password: password, mnemonic: phrase, name: name);
-      _isUnlocked = true;
+      _isUnlocked = v.isUnlocked;
       await refreshWallet();
       _setLoading(false);
       return true;
@@ -171,7 +175,7 @@ class WalletProvider extends ChangeNotifier {
         password: password,
         name: name,
       );
-      _isUnlocked = true;
+      _isUnlocked = v.isUnlocked;
       await refreshWallet();
       _setLoading(false);
       return true;
@@ -195,6 +199,7 @@ class WalletProvider extends ChangeNotifier {
         throw StateError('Vault service required to switch wallet');
       }
       await v.switchWallet(id, password);
+      _isUnlocked = v.isUnlocked;
       await refreshWallet();
       _setLoading(false);
       return true;
@@ -238,12 +243,39 @@ class WalletProvider extends ChangeNotifier {
       if (!ok) {
         throw Exception('Invalid password');
       }
-      _isUnlocked = true;
+      _isUnlocked = v.isUnlocked;
       await refreshWallet();
       _setLoading(false);
       return true;
     } catch (e) {
       _setError(e.toString());
+      _setLoading(false);
+      return false;
+    }
+  }
+
+  /// Unlock with the device-bound envelope written by a previous password
+  /// unlock. Returns false (without an error) when the envelope is missing or
+  /// stale so the caller can ask for the wallet password once.
+  Future<bool> unlockWithEnvelope({FuegoVaultService? vault}) async {
+    _setLoading(true);
+    _clearError();
+    try {
+      final v = vault ?? _vault;
+      if (v == null) {
+        _setLoading(false);
+        return false;
+      }
+      final ok = await v.unlockActiveWithEnvelope();
+      if (!ok) {
+        _setLoading(false);
+        return false;
+      }
+      _isUnlocked = v.isUnlocked;
+      await refreshWallet();
+      _setLoading(false);
+      return true;
+    } catch (e) {
       _setLoading(false);
       return false;
     }
@@ -267,7 +299,7 @@ class WalletProvider extends ChangeNotifier {
           'Biometric unlock key missing — enter PIN once to re-enable',
         );
       }
-      _isUnlocked = true;
+      _isUnlocked = v.isUnlocked;
       await refreshWallet();
       _setLoading(false);
       return true;
@@ -300,11 +332,10 @@ class WalletProvider extends ChangeNotifier {
       await _checkConnection();
       if (!_isConnected) {
         // Still allow local address from vault when offline
-        if (_vault != null &&
-            _vault!.isUnlocked &&
-            _vault!.address.isNotEmpty) {
+        final localAddress = _vault?.cachedAddress ?? '';
+        if (localAddress.isNotEmpty) {
           _wallet = Wallet(
-            address: _vault!.address,
+            address: localAddress,
             viewKey: '',
             spendKey: '',
             balance: 0,
@@ -324,10 +355,8 @@ class WalletProvider extends ChangeNotifier {
       _clearError();
 
       final balance = await _rpcService.getBalance();
-      var address = '';
-      if (_vault != null && _vault!.isUnlocked && _vault!.address.isNotEmpty) {
-        address = _vault!.address;
-      } else {
+      var address = _vault?.cachedAddress ?? '';
+      if (address.isEmpty) {
         address = await _rpcService.getAddress();
       }
 

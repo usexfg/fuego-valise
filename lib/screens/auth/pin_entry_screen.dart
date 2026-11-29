@@ -131,7 +131,7 @@ class _PinEntryScreenState extends State<PinEntryScreen>
 
       final isValid = await _securityService.verifyPIN(pin);
       if (isValid) {
-        await _unlockWallet(pin);
+        await _unlockWallet();
       } else {
         await _handleFailedAttempt();
       }
@@ -144,29 +144,105 @@ class _PinEntryScreenState extends State<PinEntryScreen>
     }
   }
 
-  Future<void> _unlockWallet(String pin) async {
-    try {
-      final walletProvider = Provider.of<WalletProvider>(
-        context,
-        listen: false,
-      );
-      final success = await walletProvider.unlockWallet(pin);
+  Future<void> _unlockWallet() async {
+    final walletProvider = Provider.of<WalletProvider>(context, listen: false);
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
 
-      if (success && mounted) {
-        await _onUnlockedSuccess();
-      } else if (mounted) {
+    try {
+      // Fast path: the PIN unwraps a random device key that decrypts the
+      // wallet password stored beside the wallet file.
+      final envelopeOk = await walletProvider.unlockWithEnvelope();
+      if (envelopeOk) {
+        if (mounted) await _onUnlockedSuccess();
+        return;
+      }
+      if (!mounted) return;
+
+      // First unlock after an upgrade (or a lost keychain entry): ask for the
+      // wallet password once. A successful unlock rewrites the envelope.
+      setState(() => _isLoading = false);
+      String? passwordError;
+      while (mounted) {
+        final password = await _promptWalletPassword(error: passwordError);
+        if (password == null || password.isEmpty || !mounted) return;
+
         setState(() {
-          _errorMessage = walletProvider.error ?? 'Failed to unlock wallet';
-          _isLoading = false;
+          _isLoading = true;
+          _errorMessage = null;
         });
+        final ok = await walletProvider.unlockWallet(password);
+        if (!mounted) return;
+        if (ok) {
+          await _onUnlockedSuccess();
+          return;
+        }
+        setState(() => _isLoading = false);
+        passwordError = walletProvider.error ?? 'Incorrect wallet password';
       }
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _errorMessage = 'Failed to unlock wallet';
         _isLoading = false;
+        _errorMessage = 'Failed to unlock wallet';
       });
     }
+  }
+
+  Future<String?> _promptWalletPassword({String? error}) async {
+    final controller = TextEditingController();
+    final password = await showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return AlertDialog(
+          backgroundColor: AppTheme.cardColor,
+          title: const Text(
+            'Wallet password required',
+            style: TextStyle(color: AppTheme.textPrimary),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Enter this wallet\'s password once to create the device '
+                'unlock key. After that, your PIN unlocks the app.',
+                style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: controller,
+                obscureText: true,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: 'Wallet password',
+                  errorText: error,
+                  border: const OutlineInputBorder(),
+                ),
+                onSubmitted: (value) =>
+                    Navigator.of(dialogContext).pop(value.trim()),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () =>
+                  Navigator.of(dialogContext).pop(controller.text.trim()),
+              child: const Text('Unlock'),
+            ),
+          ],
+        );
+      },
+    );
+    controller.dispose();
+    return password;
   }
 
   Future<void> _onUnlockedSuccess() async {

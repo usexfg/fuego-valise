@@ -4,8 +4,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../models/chain_registry.g.dart';
 import '../../models/network_config.dart';
+import '../../services/secure_storage.dart';
 import '../../services/swap_config_service.dart';
 import '../../utils/theme.dart';
+import '../../main.dart' as app;
 
 final List<ChainEntry> _evmSwapChains = kChains
     .where((chain) => chain.family == 'evm' && chain.tier == 'swap')
@@ -54,7 +56,7 @@ class SwapSettingsScreen extends StatefulWidget {
 
 class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
   final SwapConfigService _swapService = SwapConfigService();
-  final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
+  final FlutterSecureStorage _secureStorage = createSecureStorage();
   final Map<String, TextEditingController> _wifControllers = {};
   final Map<String, TextEditingController> _serverControllers = {};
   final Map<String, List<String>> _serverLists = {};
@@ -488,18 +490,22 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       if (mounted) setState(() => _isStarting = false);
       return;
     }
-    final binary = _swapService.findSwapdBinary();
-    if (binary == null) {
-      _showError('xfg-swapd binary not found');
-      setState(() => _isStarting = false);
-      return;
-    }
-    final ok = await _swapService.startDaemon(testnet: _isTestnet);
+    // DaemonManager is the sole process owner (Phase 3, D2): the swap config
+    // is handed to its C++ swapd start path instead of a second spawn.
+    final err = await app.daemonManager.startAll(
+      useLocalNode: true,
+      useTestnet: _isTestnet,
+      startSwapd: true,
+      swapConfigPath: configPath,
+    );
+    if (!mounted) return;
     setState(() {
-      _swapdRunning = ok;
+      _swapdRunning = err == null;
       _isStarting = false;
     });
-    _showSuccess(ok ? 'xfg-swapd started' : 'Failed to start xfg-swapd');
+    _showSuccess(
+      err == null ? 'xfg-swapd started' : 'Failed to start xfg-swapd',
+    );
   }
 
   Future<void> _stopSwapd() async {

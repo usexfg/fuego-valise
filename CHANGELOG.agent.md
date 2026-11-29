@@ -1,5 +1,73 @@
 # CHANGELOG.agent.md
 
+## [2026-11-29] Valise bug remediation phases 2–3: swapd ownership, alias gate, mining gate
+
+**Started**: 2026-11-29
+**Agent**: Claude Code
+**Status**: Phase 2 C3 + Phase 3 D2 implemented locally; C2/D1/D4 follow-ups open
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P2-1 | Home mining gate: mining start now requires `WalletCubit.state.isUnlocked` and an address (Phase 2, C3); status text "Unlock your wallet to start mining" | agent | 2026-11-29 | DONE |
+| P2-2 | Sub-address FFI + walletd count sync / legacy sweep (Phase 2, C2) | agent | 2026-11-29 | DONE (changelog rows 81–84) |
+| P3-1 | `SwapSettingsScreen._startSwapd` now starts xfg-swapd through `DaemonManager.startAll(swapConfigPath: …)` — DaemonManager is the sole process owner (Phase 3, D2); `SwapConfigService.startDaemon` no longer used by the settings start path | agent | 2026-11-29 | DONE |
+| P3-2 | Settings → Alias: Register Alias tile is unclickable, subtitle `Register a human-readable alias (coming v12)` | agent | 2026-11-29 | DONE |
+
+### Not done / open items (PR notes)
+
+- Phase 3 D1: dedicated swap wallet key (Phase 2 workstream) — deferred; Phase 1 keeps the primary wallet spend key with the custody warning flow.
+- Phase 3 D4: real `xfg-swapd` binary bundling/offline swap test — blocked locally (no `xfg-swapd` binary, empty `fuego-suite` submodule).
+- Phase 5: alias registration implementation (walletd `register_alias` Phase-7 stub).
+- iOS keychain entitlement mirror.
+- Real-device keychain write/unlock run.
+
+### Sign-off
+
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | OK locally 2026-11-29: 0 errors, 0 warnings |
+| `flutter test` | OK locally 2026-11-29: 191/191 passed |
+| Real swapd run | Not run (no binary) |
+
+## [2026-11-29] Valise bug remediation phases 0–1: secure storage, first-run onboarding, truthful unlock state
+
+**Started**: 2026-11-28
+**Agent**: Claude Code
+**Status**: Phase 0 done; Phase 1 code implemented and analyzed/tested locally
+
+### Phase 0 — secure storage & PIN correctness
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P0-1 | macOS entitlements: add empty `keychain-access-groups` array to `macos/Runner/DebugProfile.entitlements` and `Release.entitlements` (flutter_secure_storage darwin docs requirement; without it writes silently fail and later reads come back `-34018`) | agent | 2026-11-29 | DONE |
+| P0-2 | New `lib/services/secure_storage.dart` with `createSecureStorage()` factory (`usesDataProtectionKeychain: true`, iOS accessibility `first_unlock_this_device`) as the single keychain construction point | agent | 2026-11-29 | DONE |
+| P0-3 | `SecurityService._initStorage` and all direct `FlutterSecureStorage()` constructors (`swap_keystore`, `evm_account_service`, `auth_cubit`, `swap_settings_screen`) moved to the factory; `_initFailed` / `_storageFuture` reset via `secureStorageReadable(retry: true)` | agent | 2026-11-29 | DONE |
+| P0-4 | `SensitiveBytes` returned by `extractBytes()` is unmodifiable; `_hashPIN`, `_encryptBytes`, `_decryptBytes` now copy to a mutable `Uint8List` before zeroizing (was throwing "bytes are unmodifiable" before the PIN hash path could complete) | agent | 2026-11-29 | DONE |
+| P0-5 | Shared PIN policy exported as `SecurityService.validatePin` (6–12 numeric digits, rejects repeated/sequential); change-PIN dialog now uses it, digits-only input, `LengthLimitingTextInputFormatter(12)`, `barrierDismissible: false`, try/catch/finally around verify + set | agent | 2026-11-29 | DONE |
+| P0-6 | Home middle action replaced `MINT ΗΞΔŦ` → `SWAP` (`PeerSwapScreen`); the HeatPlate/PortfolioSheet mint stays | agent | 2026-11-29 | DONE |
+
+### Phase 1 — device-bound vault envelope, onboarding, truthful lock state
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P1-1 | `SecurityService`: `vault_envelope_key_<walletId>` keychain key + `getVaultEnvelopeKey` / `getOrCreateVaultEnvelopeKey` / `deleteVaultEnvelopeKey` (random 32-byte device key; never derived from PIN or password) | agent | 2026-11-29 | DONE |
+| P1-2 | `FuegoVaultService`: writes `vault_unlock_<walletId>.json` (`encryptBytesWithKey` under device key) on create / unlock / switch; `unlockActiveWithEnvelope`, `hasUnlockEnvelope`; `cachedAddress` getter; remove/wipe clean up envelope + key | agent | 2026-11-29 | DONE |
+| P1-3 | `WalletProvider`: `unlockWithEnvelope()`, `_isUnlocked` synced from vault after create/restore/switch/unlock/biometric; refresh uses `cachedAddress` | agent | 2026-11-29 | DONE |
+| P1-4 | `WalletCubit`: `isUnlocked` now comes from the vault (`_vaultUnlocked`) instead of hardcoding `true`; `address` uses vault cached address; `lock()` preserves address with `isUnlocked: false` | agent | 2026-11-29 | DONE |
+| P1-5 | `PinEntryScreen`: PIN verifies then tries device envelope; falls back to one-shot wallet-password prompt (dialog with error) which rewrites the envelope on success | agent | 2026-11-29 | DONE |
+| P1-6 | Startup routing: `StartupDestination { onboarding, pin, storageError }`; unreadable keyring → storage error (retry = re-run splash); wallet with no PIN / no wallet → onboarding; wallet + PIN or lockout → pin | agent | 2026-11-29 | DONE |
+| P1-7 | New `OnboardingScreen` (create / restore / set-PIN step), new `StorageErrorScreen` (retry re-runs splash) | agent | 2026-11-29 | DONE |
+| P1-8 | Create/restore flow: wallet is written before the first-PIN step; `_walletCreated` guard prevents duplicate create/restore after backing into an already-written wallet | agent | 2026-11-29 | DONE |
+
+### Sign-off
+
+| Check | Result |
+|-------|--------|
+| Build compiles | OK locally 2026-11-29: `flutter analyze` exit 0, 0 errors, 0 warnings |
+| Tests pass | OK locally 2026-11-29: `flutter test` 191/191 passed (incl. rewritten `test/startup_route_test.dart`) |
+| Real keychain write/unlock | Not run — needs device/simulator with signed keychain entitlement (ad-hoc/debug unsigned builds may still fail until a real signing identity is used) |
+| iOS entitlement added | Not added yet (macOS only) — follow-up for `ios/Runner/*.entitlements` |
+
 ## [2026-11-28] CI all-OS: macOS bash 3.2 empty array, Windows vcpkg flag
 
 | # | Task | Owner | Date | Status |
