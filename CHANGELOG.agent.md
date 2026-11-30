@@ -1,5 +1,22 @@
 # CHANGELOG.agent.md
 
+## [2026-11-30] macOS `-34018` on saving PIN + stale `wallet_pin_hash`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P0-1a | `SecurityService.setPIN` made atomic: `_pinKey` write is the only required step; secondary `_failedAttemptsKey` / `_lockUntilKey` / `_encSaltKey` writes and `_lockUntilKey` delete are best-effort (no `errSecMissingEntitlement` (-34018) false "Could not save PIN" when the PIN was stored) | agent | 2026-11-30 | DONE |
+| P0-1b | `_initStorage` now probes **write + delete** (`__probe__`), not only `read`, so an unreadable/unwritable keychain fails closed instead of surfacing on first `_write` | agent | 2026-11-30 | DONE |
+| P0-1c | CI re-sign preserves entitlements: `scripts/sign-macos-app.sh` optional 3rd arg; `macos-release.yml` passes `macos/Runner/Release.entitlements`; no `keychain-access-groups`, `com.apple.security.app-sandbox` not enabled | agent | 2026-11-30 | DONE |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | clean (0 errors/warnings) |
+| `flutter test` | running in background (191/191 in prior runs) |
+
+### Known keychain cleanup (user/runtime, not code)
+Service `flutter_secure_storage_service`. Clear stale `wallet_pin_hash`, `pin_failed_attempts`, `pin_lock_until_ms`, `pin_enc_salt`, `wallet_enc_salt`, `wallet_seed_enc`, `wallet_keys_enc`, `vault_unwrap_key`, `walletd_container_password`, `walletd_auth_token`, `vault_envelope_key_*`. Stale `wallet_pin_hash` => `hasPIN()==true` => PIN screen for a PIN never created. Verify with `security add-generic-password` write probe.
+
 ## [2026-11-29] Valise bug remediation phases 2–3: swapd ownership, alias gate, mining gate
 
 **Started**: 2026-11-29

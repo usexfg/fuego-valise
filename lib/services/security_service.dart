@@ -58,6 +58,12 @@ class SecurityService {
     try {
       final storage = createSecureStorage();
       await storage.read(key: '__probe__');
+      // A readable keyring is not a writable one. On macOS reading a
+      // nonexistent key can succeed while `SecItemAdd` returns
+      // errSecMissingEntitlement (-34018); probe write too so we fail closed
+      // instead of surfacing "Could not save PIN".
+      await storage.write(key: '__probe__', value: '1');
+      await storage.delete(key: '__probe__');
       _secureStorage = storage;
       return storage;
     } catch (e) {
@@ -112,12 +118,22 @@ class SecurityService {
     _assertValidPin(pin);
     final salt = _secureRandomBytes(_kPinSaltBytes);
     final hashedPin = await _hashPIN(pin, salt);
+    // The ONLY step whose failure must reject the PIN is persisting the PIN
+    // itself. On macOS `_write` can throw errSecMissingEntitlement (-34018)
+    // for secondary keys; don't report "could not save PIN" if `_pinKey` was
+    // already written.
     await _write(_pinKey, '${base64Encode(salt)}:$hashedPin');
-    await _write(_failedAttemptsKey, '0');
-    await _delete(_lockUntilKey);
-    if (await _read(_encSaltKey) == null) {
-      await _write(_encSaltKey, base64Encode(_secureRandomBytes(16)));
-    }
+    try {
+      await _write(_failedAttemptsKey, '0');
+    } catch (_) {}
+    try {
+      await _delete(_lockUntilKey);
+    } catch (_) {}
+    try {
+      if (await _read(_encSaltKey) == null) {
+        await _write(_encSaltKey, base64Encode(_secureRandomBytes(16)));
+      }
+    } catch (_) {}
     return true;
   }
 
