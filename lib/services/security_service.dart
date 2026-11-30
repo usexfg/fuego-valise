@@ -428,7 +428,9 @@ class SecurityService {
       try {
         await _delete(key);
       } catch (e) {
-        debugPrint('SecurityService.clearWalletData: failed to delete $key: $e');
+        debugPrint(
+          'SecurityService.clearWalletData: failed to delete $key: $e',
+        );
       }
     }
 
