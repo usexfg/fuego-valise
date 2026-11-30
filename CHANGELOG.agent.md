@@ -12,7 +12,7 @@
 | Check | Result |
 |-------|--------|
 | `flutter analyze` | clean (0 errors/warnings) |
-| `flutter test` | running in background (191/191 in prior runs) |
+| `flutter test` | 191/191 passed 2026-11-30 (after clearing a corrupted `build/test_cache`; full suite ~85s, `--concurrency=1`) |
 
 ### Known keychain cleanup (user/runtime, not code)
 Service `flutter_secure_storage_service`. Clear stale `wallet_pin_hash`, `pin_failed_attempts`, `pin_lock_until_ms`, `pin_enc_salt`, `wallet_enc_salt`, `wallet_seed_enc`, `wallet_keys_enc`, `vault_unwrap_key`, `walletd_container_password`, `walletd_auth_token`, `vault_envelope_key_*`. Stale `wallet_pin_hash` => `hasPIN()==true` => PIN screen for a PIN never created. Verify with `security add-generic-password` write probe.
