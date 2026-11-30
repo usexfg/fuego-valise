@@ -1,5 +1,17 @@
 # CHANGELOG.agent.md
 
+## [2026-11-30] macOS `-34018` on wallet reset (Forgot PIN)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P0-2a | `SecurityService.clearWalletData` made best-effort per-key (`safeDelete` swallows keychain cleanup failures) so the Forgot-PIN **Reset Wallet** flow is not aborted by `errSecMissingEntitlement` (-34018) during keychain deletes | agent | 2026-11-30 | DONE |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | clean (0 errors/warnings) |
+| `flutter test` (security/startup/pin/bloc suites) | 22/22 passed |
+
 ## [2026-11-30] macOS `-34018` on saving PIN + stale `wallet_pin_hash`
 
 | # | Task | Owner | Date | Status |

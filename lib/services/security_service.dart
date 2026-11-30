@@ -421,16 +421,27 @@ class SecurityService {
   }
 
   Future<void> clearWalletData() async {
-    await _delete(_seedKey);
-    await _delete(_keysKey);
-    await _delete(_pinKey);
-    await _delete(_biometricKey);
-    await _delete(_vaultUnwrapKey);
-    await _delete(_encSaltKey);
-    await _delete(_failedAttemptsKey);
-    await _delete(_lockUntilKey);
-    await _delete(_walletdPasswordKey);
-    await _delete(_walletdAuthTokenKey);
+    // Best-effort per-key deletes: the reset flow must not die on the first
+    // keychain error (e.g. errSecMissingEntitlement -34018) — leftover items
+    // are harmless housekeeping once the vault + registry are wiped.
+    Future<void> safeDelete(String key) async {
+      try {
+        await _delete(key);
+      } catch (e) {
+        debugPrint('SecurityService.clearWalletData: failed to delete $key: $e');
+      }
+    }
+
+    await safeDelete(_seedKey);
+    await safeDelete(_keysKey);
+    await safeDelete(_pinKey);
+    await safeDelete(_biometricKey);
+    await safeDelete(_vaultUnwrapKey);
+    await safeDelete(_encSaltKey);
+    await safeDelete(_failedAttemptsKey);
+    await safeDelete(_lockUntilKey);
+    await safeDelete(_walletdPasswordKey);
+    await safeDelete(_walletdAuthTokenKey);
   }
 
   // ── Walletd container password (random, stored securely) ─────────────
