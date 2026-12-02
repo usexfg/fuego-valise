@@ -2,8 +2,10 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:provider/provider.dart';
 import '../../models/chain_registry.g.dart';
 import '../../models/network_config.dart';
+import '../../providers/wallet_provider.dart';
 import '../../services/secure_storage.dart';
 import '../../services/swap_config_service.dart';
 import '../../utils/theme.dart';
@@ -76,6 +78,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
   bool _swapdRunning = false;
   bool _isStarting = false;
   final _xfgSecretController = TextEditingController();
+  bool _confirmingUseActiveWalletKey = false;
 
   bool get _isTestnet => widget.networkConfig.isTestnet;
 
@@ -508,6 +511,66 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
     );
   }
 
+  /// Phase 3 D1: load the active wallet's primary spend key (index 0) into
+  /// the XFG swap secret field. Requires an unlocked vault; the key is then
+  /// persisted through the swap keystore via _saveConfig → SwapKeystore.
+  Future<void> _useActiveWalletKey() async {
+    final walletProvider = context.read<WalletProvider>();
+    if (!walletProvider.isUnlocked) {
+      _showError('Unlock your wallet first to use the active wallet key.');
+      return;
+    }
+    final secret = await walletProvider.getActiveSpendSecret();
+    if (secret == null || !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(secret)) {
+      _showError('Could not derive the active wallet key.');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _xfgSecretController.text = secret);
+    _showSuccess('Active wallet key loaded into the swap secret field.');
+  }
+
+  Future<void> _confirmUseActiveWalletKey() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppTheme.cardColor,
+        title: const Text(
+          'Use active wallet key?',
+          style: TextStyle(
+            color: AppTheme.textPrimary,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        content: const Text(
+          'This key controls your active Fuego wallet. xfg-swapd will store it '
+          'encrypted in the swap keystore. Anyone with this key can spend your '
+          'XFG.',
+          style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text(
+              'Use this key',
+              style: TextStyle(color: AppTheme.primaryColor),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await _useActiveWalletKey();
+    }
+  }
+
   Future<void> _stopSwapd() async {
     await _swapService.stopDaemon();
     setState(() => _swapdRunning = false);
@@ -750,6 +813,22 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
         Text(
           'Required for signing swap transactions on the Fuego chain.',
           style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+        ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: _confirmUseActiveWalletKey,
+            icon: const Icon(
+              Icons.key_rounded,
+              size: 16,
+              color: AppTheme.primaryColor,
+            ),
+            label: const Text(
+              'Use active wallet key',
+              style: TextStyle(color: AppTheme.primaryColor, fontSize: 13),
+            ),
+          ),
         ),
       ],
     ),

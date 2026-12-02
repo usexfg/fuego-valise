@@ -72,6 +72,19 @@ class WalletProvider extends ChangeNotifier {
   bool get isWalletSynced => _wallet?.synced ?? false;
   double get syncProgress => _wallet?.syncProgress ?? 0.0;
 
+  /// Spend secret of the active wallet's primary key (index 0) — the Phase 3
+  /// D1 source for the Fuego swap key. Requires an unlocked vault; returns
+  /// null while locked or if derivation fails.
+  Future<String?> getActiveSpendSecret() async {
+    final v = _vault;
+    if (v == null || !v.isUnlocked) return null;
+    try {
+      return v.deriveKeypair(0)['secret'] as String?;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Spend key for burn / advanced ops — requires the wallet password.
   Future<String?> getPrivateKeyForBurn(String password) async {
     try {
