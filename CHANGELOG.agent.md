@@ -1,5 +1,19 @@
 # CHANGELOG.agent.md
 
+## [2026-12-01] Phase 3 D4 — real xfg-swapd + unified daemon build/bundle
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P3-D4 | `scripts/build-and-run.sh`: unifyd build fixed to the real ninja target (`unified` → binary at `fuego-suite/build/src/unified`); new Step 2 builds `xfg-swapd` via Go (`go build -o ../build/src/xfg-swapd .`); steps renumbered (Rust=3, Flutter=4, Run=5); macOS/Linux bundle now copies `unified` + `xfg-swapd` into the app bundle; `scripts/sign-macos-app.sh`, `scripts/bundle-macos-dylibs.sh`, `scripts/test-daemon.sh`, and `DaemonManager` binary discovery/pid-allowlist updated from stale `unifyd` name to real `unified` binary name |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `bash -n` on touched scripts | OK |
+| `flutter analyze` | 0 errors / 0 warnings |
+| `dart format --set-exit-if-changed` | clean |
+| `flutter test` | 191/191 passed |
+
 ## [2026-11-30] Phase 3 D1 — active wallet key for xfg-swapd
 
 | # | Task | Owner | Date | Status |
