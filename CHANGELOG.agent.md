@@ -12,6 +12,18 @@
 | `flutter analyze` | clean (0 errors/warnings) |
 | `flutter test` | 191/191 passed |
 
+## [2026-11-30] Phase 3 D3 — deterministic swap config save
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P3-D3 | `SwapSettingsScreen._saveConfig` / `_saveUtxoChain` secure-storage writes wrapped in try/catch with specific error messages; counterparty-chain validation (`chains.isEmpty -> "No executable chain is configured"`) retained; config path returned only after `generateConfig` succeeds | agent | 2026-11-30 | DONE |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | clean (0 errors/warnings) |
+| `flutter test` | 191/191 passed |
+
 ## [2026-11-30] macOS `-34018` on wallet reset (Forgot PIN)
 
 | # | Task | Owner | Date | Status |
