@@ -276,8 +276,13 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       'swap_spv_checkpoint_height_$chain': checkpointHeight,
       'swap_spv_checkpoint_hash_$chain': checkpointHash,
     };
-    for (final entry in stored.entries) {
-      await _secureStorage.write(key: entry.key, value: entry.value);
+    try {
+      for (final entry in stored.entries) {
+        await _secureStorage.write(key: entry.key, value: entry.value);
+      }
+    } catch (e) {
+      _showError('Could not save swap chain configuration: $e');
+      return null;
     }
     if (fullNode) {
       return SwapChainConfig(
@@ -447,7 +452,12 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       return null;
     }
     if (xfgKey.isNotEmpty) {
-      await _secureStorage.write(key: 'swap_xfg_secret_key', value: xfgKey);
+      try {
+        await _secureStorage.write(key: 'swap_xfg_secret_key', value: xfgKey);
+      } catch (e) {
+        _showError('Could not save XFG swap key: $e');
+        return null;
+      }
     }
 
     if (chains.isEmpty) {
