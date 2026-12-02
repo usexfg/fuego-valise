@@ -1,5 +1,17 @@
 # CHANGELOG.agent.md
 
+## [2026-11-30] Phase 3 D1 — active wallet key for xfg-swapd
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P3-D1 | `WalletProvider.getActiveSpendSecret()` added (unlocked-gated, index 0); `SwapSettingsScreen` gains "Use active wallet key" flow — confirmation dialog with custody warning ("This key controls your active Fuego wallet. xfg-swapd will store it encrypted in the swap keystore. Anyone with this key can spend your XFG.") → loads derived key into swap secret field → persisted via `_saveConfig` → `SwapConfigService.generateConfig` (SwapKeystore seal) | agent | 2026-11-30 | DONE |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | clean (0 errors/warnings) |
+| `flutter test` | 191/191 passed |
+
 ## [2026-11-30] macOS `-34018` on wallet reset (Forgot PIN)
 
 | # | Task | Owner | Date | Status |
