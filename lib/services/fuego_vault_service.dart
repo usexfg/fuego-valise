@@ -578,7 +578,12 @@ class FuegoVaultService {
       final file = File('${dir.path}/${_envelopeFileName(walletId)}');
       if (await file.exists()) await file.delete();
     } catch (_) {}
-    await _security.deleteVaultEnvelopeKey(walletId);
+    // Best-effort keychain delete too: the reset flow must not abort before
+    // clearWalletData() runs (a keychain -34018 here previously left stale
+    // PIN state behind, keeping the user stuck on the PIN screen).
+    try {
+      await _security.deleteVaultEnvelopeKey(walletId);
+    } catch (_) {}
   }
 
   Future<void> _persistEncrypted(
