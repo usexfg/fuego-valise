@@ -12,6 +12,18 @@
 | `flutter analyze` | clean (0 errors/warnings) |
 | `flutter test` | 191/191 passed |
 
+## [2026-12-01] macOS -34018 — reset flow keychain deletes made best-effort end-to-end
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P0-3a | `FuegoVaultService._deleteUnlockEnvelope` keychain delete wrapped in try/catch so `vault.wipe()` (reset path) no longer aborts before `SecurityService.clearWalletData()` runs; combined with P0-2a (`clearWalletData` best-effort) the Forgot-PIN Reset Wallet flow now completes past keychain cleanup | agent | 2026-12-01 | DONE |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | clean (0 errors/warnings) |
+| `flutter test` | 191/191 passed |
+
 ## [2026-11-30] Phase 3 D3 — deterministic swap config save
 
 | # | Task | Owner | Date | Status |
