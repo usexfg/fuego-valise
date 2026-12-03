@@ -20,7 +20,6 @@ import '../../widgets/portfolio/heat_plate.dart';
 import '../../widgets/trading/home_mode_bar.dart';
 import '../../widgets/trading/portfolio_sheet.dart';
 import '../settings/evm_wallets_screen.dart';
-import '../dex/peer_swap_screen.dart';
 import '../transactions/transaction_details_screen.dart';
 import '../transactions/send_screen.dart';
 import '../transactions/mint_heat_screen.dart';
@@ -914,18 +913,6 @@ class _BalanceCardState extends State<_BalanceCard> {
                           Navigator.of(context).push(
                             MaterialPageRoute(
                               builder: (context) => const SendScreen(),
-                            ),
-                          );
-                        },
-                      ),
-                      _CrownPusher(
-                        icon: Icons.swap_horiz,
-                        label: 'SWAP',
-                        accent: AppTheme.accentColor,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => const PeerSwapScreen(),
                             ),
                           );
                         },

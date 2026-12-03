@@ -9,6 +9,7 @@ import '../../utils/theme.dart';
 import '../../widgets/fuego_logo.dart';
 import '../../widgets/pin_input_widget.dart';
 import '../main/main_screen.dart';
+import '../onboarding_screen.dart';
 
 class PinEntryScreen extends StatefulWidget {
   const PinEntryScreen({super.key});
@@ -365,8 +366,12 @@ class _PinEntryScreenState extends State<PinEntryScreen>
       await _securityService.clearWalletData();
 
       if (mounted) {
+        // After a successful reset there is no wallet — route to the maiden
+        // start flow (create / restore) instead of dropping straight into the
+        // app shell, which can leave the user on a stale "Welcome Back" PIN
+        // screen on the next launch.
         Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (context) => const MainScreen()),
+          MaterialPageRoute(builder: (context) => const OnboardingScreen()),
         );
       }
     } catch (e) {

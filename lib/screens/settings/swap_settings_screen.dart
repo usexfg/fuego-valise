@@ -9,6 +9,7 @@ import '../../providers/wallet_provider.dart';
 import '../../services/secure_storage.dart';
 import '../../services/swap_config_service.dart';
 import '../../utils/theme.dart';
+import '../dex/peer_swap_screen.dart';
 import '../../main.dart' as app;
 
 final List<ChainEntry> _evmSwapChains = kChains
@@ -629,6 +630,21 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
         const SizedBox(height: 24),
         _buildSectionHeader('Fuego (XFG)'),
         _buildXfgKeyTile(),
+        const SizedBox(height: 12),
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (context) => const PeerSwapScreen()),
+            ),
+            icon: const Icon(Icons.swap_horiz),
+            label: const Text('Open Swap'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primaryColor,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+          ),
+        ),
         if (!_isTestnet) ...[
           const SizedBox(height: 24),
           _buildSectionHeader('Bitcoin-family chains (BTC, LTC, BCH)'),
