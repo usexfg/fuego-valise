@@ -1,5 +1,18 @@
 # CHANGELOG.agent.md
 
+## [2026-12-03] Phase 3 follow-ups — home swap entry, post-reset maiden start
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P3-FOLLOW | Home balance-card SWAP action removed (no longer links to `PeerSwapScreen`); new **Open Swap** entry added to the swap wallet menu (`SwapSettingsScreen`) that pushes `PeerSwapScreen`; post-reset navigation now routes to `OnboardingScreen` (maiden start) instead of dropping into the app shell |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | 0 errors / 0 warnings |
+| `dart format --set-exit-if-changed` | clean |
+| `flutter test` | 191/191 passed |
+
 ## [2026-12-01] Phase 3 D4 — real xfg-swapd + unified daemon build/bundle
 
 | # | Task | Owner | Date | Status |
