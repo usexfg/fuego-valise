@@ -35,6 +35,7 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
   late final bool _hasExistingWallets;
   bool _modeReady = false;
   bool _needsPinSetup = true;
+  bool _walletCreated = false;
 
   @override
   void initState() {
@@ -93,14 +94,27 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
     }
   }
 
-  void _onPasswordContinue() {
+  Future<void> _onPasswordContinue() async {
+    if (_isLoading) return;
     final password = _passwordController.text.trim();
     if (password.length < 8) {
       setState(() => _errorMessage = 'Password must be at least 8 characters');
       return;
     }
     setState(() => _errorMessage = null);
-    _nextPage();
+    if (_walletCreated) {
+      // The wallet was already written before the PIN step; never create a
+      // second one if the user navigates back.
+      _nextPage();
+      return;
+    }
+    if (_needsPinSetup) {
+      // Write the wallet before asking for the PIN: a PIN is app-level and
+      // must not leave the user with a PIN but no wallet if creation fails.
+      await _createWallet(password);
+    } else {
+      _nextPage();
+    }
   }
 
   void _onFirstPinComplete(String pin) {
@@ -126,6 +140,7 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
   }
 
   Future<void> _finalizeFirstWallet(String appPin) async {
+    if (_isLoading) return;
     setState(() {
       _isLoading = true;
       _errorMessage = null;
@@ -140,10 +155,14 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
       });
       return;
     }
-    await _createWallet(_passwordController.text.trim());
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+    // The wallet already exists and is unlocked; the PIN only gates the app.
+    _nextPage();
   }
 
   Future<void> _verifyPinAndCreate() async {
+    if (_isLoading) return;
     final pin = _pinController.text.trim();
     if (pin.isEmpty) {
       setState(() => _errorMessage = 'Enter your PIN');
@@ -191,6 +210,7 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
       if (success) {
         setState(() {
           _phrase = phrase;
+          _walletCreated = true;
           _isLoading = false;
         });
         try {

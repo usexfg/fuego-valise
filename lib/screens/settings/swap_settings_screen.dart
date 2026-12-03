@@ -2,10 +2,15 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:provider/provider.dart';
 import '../../models/chain_registry.g.dart';
 import '../../models/network_config.dart';
+import '../../providers/wallet_provider.dart';
+import '../../services/secure_storage.dart';
 import '../../services/swap_config_service.dart';
 import '../../utils/theme.dart';
+import '../dex/peer_swap_screen.dart';
+import '../../main.dart' as app;
 
 final List<ChainEntry> _evmSwapChains = kChains
     .where((chain) => chain.family == 'evm' && chain.tier == 'swap')
@@ -54,7 +59,7 @@ class SwapSettingsScreen extends StatefulWidget {
 
 class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
   final SwapConfigService _swapService = SwapConfigService();
-  final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
+  final FlutterSecureStorage _secureStorage = createSecureStorage();
   final Map<String, TextEditingController> _wifControllers = {};
   final Map<String, TextEditingController> _serverControllers = {};
   final Map<String, List<String>> _serverLists = {};
@@ -74,6 +79,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
   bool _swapdRunning = false;
   bool _isStarting = false;
   final _xfgSecretController = TextEditingController();
+  bool _confirmingUseActiveWalletKey = false;
 
   bool get _isTestnet => widget.networkConfig.isTestnet;
 
@@ -271,8 +277,13 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       'swap_spv_checkpoint_height_$chain': checkpointHeight,
       'swap_spv_checkpoint_hash_$chain': checkpointHash,
     };
-    for (final entry in stored.entries) {
-      await _secureStorage.write(key: entry.key, value: entry.value);
+    try {
+      for (final entry in stored.entries) {
+        await _secureStorage.write(key: entry.key, value: entry.value);
+      }
+    } catch (e) {
+      _showError('Could not save swap chain configuration: $e');
+      return null;
     }
     if (fullNode) {
       return SwapChainConfig(
@@ -442,7 +453,12 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       return null;
     }
     if (xfgKey.isNotEmpty) {
-      await _secureStorage.write(key: 'swap_xfg_secret_key', value: xfgKey);
+      try {
+        await _secureStorage.write(key: 'swap_xfg_secret_key', value: xfgKey);
+      } catch (e) {
+        _showError('Could not save XFG swap key: $e');
+        return null;
+      }
     }
 
     if (chains.isEmpty) {
@@ -488,18 +504,82 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       if (mounted) setState(() => _isStarting = false);
       return;
     }
-    final binary = _swapService.findSwapdBinary();
-    if (binary == null) {
-      _showError('xfg-swapd binary not found');
-      setState(() => _isStarting = false);
-      return;
-    }
-    final ok = await _swapService.startDaemon(testnet: _isTestnet);
+    // DaemonManager is the sole process owner (Phase 3, D2): the swap config
+    // is handed to its C++ swapd start path instead of a second spawn.
+    final err = await app.daemonManager.startAll(
+      useLocalNode: true,
+      useTestnet: _isTestnet,
+      startSwapd: true,
+      swapConfigPath: configPath,
+    );
+    if (!mounted) return;
     setState(() {
-      _swapdRunning = ok;
+      _swapdRunning = err == null;
       _isStarting = false;
     });
-    _showSuccess(ok ? 'xfg-swapd started' : 'Failed to start xfg-swapd');
+    _showSuccess(
+      err == null ? 'xfg-swapd started' : 'Failed to start xfg-swapd',
+    );
+  }
+
+  /// Phase 3 D1: load the active wallet's primary spend key (index 0) into
+  /// the XFG swap secret field. Requires an unlocked vault; the key is then
+  /// persisted through the swap keystore via _saveConfig → SwapKeystore.
+  Future<void> _useActiveWalletKey() async {
+    final walletProvider = context.read<WalletProvider>();
+    if (!walletProvider.isUnlocked) {
+      _showError('Unlock your wallet first to use the active wallet key.');
+      return;
+    }
+    final secret = await walletProvider.getActiveSpendSecret();
+    if (secret == null || !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(secret)) {
+      _showError('Could not derive the active wallet key.');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _xfgSecretController.text = secret);
+    _showSuccess('Active wallet key loaded into the swap secret field.');
+  }
+
+  Future<void> _confirmUseActiveWalletKey() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppTheme.cardColor,
+        title: const Text(
+          'Use active wallet key?',
+          style: TextStyle(
+            color: AppTheme.textPrimary,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        content: const Text(
+          'This key controls your active Fuego wallet. xfg-swapd will store it '
+          'encrypted in the swap keystore. Anyone with this key can spend your '
+          'XFG.',
+          style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text(
+              'Use this key',
+              style: TextStyle(color: AppTheme.primaryColor),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed == true) {
+      await _useActiveWalletKey();
+    }
   }
 
   Future<void> _stopSwapd() async {
@@ -550,6 +630,26 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
         const SizedBox(height: 24),
         _buildSectionHeader('Fuego (XFG)'),
         _buildXfgKeyTile(),
+        const SizedBox(height: 12),
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton.icon(
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (context) => Scaffold(
+                  appBar: AppBar(title: const Text('Swap')),
+                  body: const PeerSwapScreen(),
+                ),
+              ),
+            ),
+            icon: const Icon(Icons.swap_horiz),
+            label: const Text('Open Swap'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primaryColor,
+              padding: const EdgeInsets.symmetric(vertical: 14),
+            ),
+          ),
+        ),
         if (!_isTestnet) ...[
           const SizedBox(height: 24),
           _buildSectionHeader('Bitcoin-family chains (BTC, LTC, BCH)'),
@@ -744,6 +844,22 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
         Text(
           'Required for signing swap transactions on the Fuego chain.',
           style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+        ),
+        const SizedBox(height: 12),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: _confirmUseActiveWalletKey,
+            icon: const Icon(
+              Icons.key_rounded,
+              size: 16,
+              color: AppTheme.primaryColor,
+            ),
+            label: const Text(
+              'Use active wallet key',
+              style: TextStyle(color: AppTheme.primaryColor, fontSize: 13),
+            ),
+          ),
         ),
       ],
     ),

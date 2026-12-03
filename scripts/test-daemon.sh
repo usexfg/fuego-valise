@@ -53,12 +53,12 @@ echo ""
 print_status "Step 1: Finding unifyd daemon binary..."
 
 UNIFIED_BIN=""
-if [ -f "fuego-suite/build/src/unifyd" ]; then
-    UNIFIED_BIN="$(pwd)/fuego-suite/build/src/unifyd"
-elif [ -f "fuego-suite/build/release/src/unifyd" ]; then
-    UNIFIED_BIN="$(pwd)/fuego-suite/build/release/src/unifyd"
-elif [ -f "build/src/unifyd" ]; then
-    UNIFIED_BIN="$(pwd)/build/src/unifyd"
+if [ -f "fuego-suite/build/src/unified" ]; then
+    UNIFIED_BIN="$(pwd)/fuego-suite/build/src/unified"
+elif [ -f "fuego-suite/build/release/src/unified" ]; then
+    UNIFIED_BIN="$(pwd)/fuego-suite/build/release/src/unified"
+elif [ -f "build/src/unified" ]; then
+    UNIFIED_BIN="$(pwd)/build/src/unified"
 fi
 
 if [ -z "$UNIFIED_BIN" ]; then
@@ -83,11 +83,11 @@ if [ -z "$UNIFIED_BIN" ]; then
             cmake -B build -G Ninja \
                 -DCMAKE_BUILD_TYPE=Release
         fi
-        ninja -C build unifyd
+        ninja -C build unified
     fi
     
     cd ..
-    UNIFIED_BIN="$(pwd)/fuego-suite/build/src/unifyd"
+    UNIFIED_BIN="$(pwd)/fuego-suite/build/src/unified"
 fi
 
 if [ ! -f "$UNIFIED_BIN" ]; then

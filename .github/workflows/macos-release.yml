@@ -77,7 +77,7 @@ jobs:
           app: build/macos/Build/Products/Release/fuego-valise.app
 
       - name: Sign app
-        run: ./scripts/sign-macos-app.sh build/macos/Build/Products/Release/fuego-valise.app -
+        run: ./scripts/sign-macos-app.sh build/macos/Build/Products/Release/fuego-valise.app - macos/Runner/Release.entitlements
 
       - name: Verify macOS app
         run: |

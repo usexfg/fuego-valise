@@ -15,7 +15,6 @@ import '../../utils/theme.dart';
 import '../../widgets/fuego_logo.dart';
 import '../main/main_screen.dart';
 import 'swap_settings_screen.dart';
-import 'alias_registration_screen.dart';
 import 'evm_wallets_screen.dart';
 import 'network_selection_screen.dart';
 import 'wallets_screen.dart';
@@ -261,6 +260,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _showChangePINDialog() async {
+    // The PIN record lives in the OS keychain. If the keyring cannot be read,
+    // verification would fail for a PIN that is actually correct — say so
+    // instead of spinning.
+    if (!await _securityService.secureStorageReadable(retry: true)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Secure storage is unavailable. Restart the app and try again.',
+          ),
+          backgroundColor: AppTheme.errorColor,
+        ),
+      );
+      return;
+    }
+
     // Self-heal: many installs predate PIN setup entirely. When no PIN has
     // ever been set, don't demand a current PIN — just set one.
     final hasPin = await _securityService.hasPIN();
@@ -275,9 +290,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
     showDialog(
       context: context,
-      builder: (BuildContext context) {
+      barrierDismissible: false,
+      builder: (dialogContext) {
         return StatefulBuilder(
           builder: (context, setDialogState) {
+            InputDecoration pinDecoration(String label, {String? errorText}) =>
+                InputDecoration(
+                  labelText: label,
+                  errorText: errorText,
+                  border: const OutlineInputBorder(),
+                  counterText: '',
+                );
+
+            Widget pinField({
+              required TextEditingController controller,
+              required String label,
+              String? errorText,
+            }) => TextField(
+              controller: controller,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              maxLength: 12,
+              inputFormatters: [
+                FilteringTextInputFormatter.digitsOnly,
+                LengthLimitingTextInputFormatter(12),
+              ],
+              decoration: pinDecoration(label, errorText: errorText),
+            );
+
             return AlertDialog(
               backgroundColor: AppTheme.cardColor,
               title: Text(
@@ -289,37 +329,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (hasPin) ...[
-                      TextField(
+                      pinField(
                         controller: oldPinController,
-                        obscureText: true,
-                        keyboardType: TextInputType.number,
-                        decoration: InputDecoration(
-                          labelText: 'Current PIN',
-                          errorText: oldPinError,
-                          border: const OutlineInputBorder(),
-                        ),
+                        label: 'Current PIN',
+                        errorText: oldPinError,
                       ),
                       const SizedBox(height: 16),
                     ],
-                    TextField(
+                    pinField(
                       controller: newPinController,
-                      obscureText: true,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                        labelText: 'New PIN',
-                        errorText: newPinError,
-                        border: const OutlineInputBorder(),
-                      ),
+                      label: 'New PIN (6–12 digits)',
+                      errorText: newPinError,
                     ),
                     const SizedBox(height: 16),
-                    TextField(
+                    pinField(
                       controller: confirmPinController,
-                      obscureText: true,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Confirm new PIN',
-                        border: OutlineInputBorder(),
-                      ),
+                      label: 'Confirm new PIN',
                     ),
                   ],
                 ),
@@ -328,7 +353,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 TextButton(
                   onPressed: isLoading
                       ? null
-                      : () => Navigator.of(context).pop(),
+                      : () => Navigator.of(dialogContext).pop(),
                   child: const Text('Cancel'),
                 ),
                 ElevatedButton(
@@ -344,15 +369,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           final newPin = newPinController.text.trim();
                           final confirmPin = confirmPinController.text.trim();
 
-                          if (hasPin && (oldPin.isEmpty || oldPin.length < 4)) {
+                          if (hasPin && oldPin.isEmpty) {
                             setDialogState(() {
-                              oldPinError = 'PIN must be at least 4 digits';
+                              oldPinError = 'Enter your current PIN';
                             });
                             return;
                           }
-                          if (newPin.length < 4) {
+
+                          // Existing installs may still hold a 4-digit PIN.
+                          // Verify it as-is; only the new PIN must meet the
+                          // current 6–12 digit policy.
+                          final policyError = SecurityService.validatePin(
+                            newPin,
+                          );
+                          if (policyError != null) {
                             setDialogState(() {
-                              newPinError = 'New PIN must be at least 4 digits';
+                              newPinError = policyError;
                             });
                             return;
                           }
@@ -364,37 +396,51 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           }
 
                           setDialogState(() => isLoading = true);
+                          var succeeded = false;
 
-                          if (hasPin) {
-                            final verified = await _securityService.verifyPIN(
-                              oldPin,
-                            );
-                            if (!verified) {
-                              setDialogState(() {
-                                isLoading = false;
-                                oldPinError = 'Incorrect current PIN';
-                              });
-                              return;
+                          try {
+                            if (hasPin) {
+                              final verified = await _securityService.verifyPIN(
+                                oldPin,
+                              );
+                              if (!verified) {
+                                if (!dialogContext.mounted) return;
+                                setDialogState(() {
+                                  oldPinError = 'Incorrect current PIN';
+                                });
+                                return;
+                              }
+                            }
+
+                            // The app PIN never touches wallet material —
+                            // wallet files keep their own passwords, so a PIN
+                            // change needs no re-encryption.
+                            await _securityService.setPIN(newPin);
+                            succeeded = true;
+                          } catch (e) {
+                            if (!dialogContext.mounted) return;
+                            setDialogState(() {
+                              newPinError = 'Could not update PIN: $e';
+                            });
+                          } finally {
+                            if (dialogContext.mounted) {
+                              setDialogState(() => isLoading = false);
                             }
                           }
 
-                          // The app PIN never touches wallet material —
-                          // wallet files keep their own passwords, so a PIN
-                          // change needs no re-encryption.
-                          await _securityService.setPIN(newPin);
-                          if (context.mounted) {
-                            Navigator.of(context).pop();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  hasPin
-                                      ? 'PIN updated successfully'
-                                      : 'PIN set successfully',
-                                ),
-                                backgroundColor: AppTheme.successColor,
+                          if (!succeeded || !dialogContext.mounted) return;
+                          Navigator.of(dialogContext).pop();
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                hasPin
+                                    ? 'PIN updated successfully'
+                                    : 'PIN set successfully',
                               ),
-                            );
-                          }
+                              backgroundColor: AppTheme.successColor,
+                            ),
+                          );
                         },
                   child: isLoading
                       ? const SizedBox(
@@ -1428,14 +1474,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _buildSettingsTile(
                 icon: Icons.alternate_email,
                 title: 'Register Alias',
-                subtitle: 'Register a human-readable alias',
-                onTap: () {
-                  Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (context) => const AliasRegistrationScreen(),
-                    ),
-                  );
-                },
+                subtitle: 'Register a human-readable alias (coming v12)',
+                // Unclickable until the v12 alias registration path lands in
+                // the transaction builder (Phase 7).
+                onTap: null,
                 trailing: const Icon(Icons.chevron_right),
               ),
 

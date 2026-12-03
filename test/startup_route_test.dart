@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fuego/screens/startup_route.dart';
 
 void main() {
-  test('a readable store with no PIN opens the wallet', () {
+  test('a readable store with no wallet starts onboarding', () {
     expect(
       startupDestination(
         storageReadable: true,
@@ -11,7 +11,7 @@ void main() {
         hasPin: false,
         lockedOut: false,
       ),
-      StartupDestination.wallet,
+      StartupDestination.onboarding,
     );
   });
 
@@ -28,7 +28,7 @@ void main() {
     );
   });
 
-  test('a wallet with no PIN is not asked for one', () {
+  test('a wallet with no PIN goes to the onboarding PIN step', () {
     expect(
       startupDestination(
         storageReadable: true,
@@ -37,7 +37,7 @@ void main() {
         hasPin: false,
         lockedOut: false,
       ),
-      StartupDestination.wallet,
+      StartupDestination.onboarding,
     );
   });
 
@@ -54,23 +54,33 @@ void main() {
     );
   });
 
-  test(
-    'an unreadable keyring does not ask for a PIN that cannot be checked',
-    () {
-      expect(
-        startupDestination(
-          storageReadable: false,
-          walletKnown: false,
-          hasWallet: false,
-          hasPin: false,
-          lockedOut: false,
-        ),
-        StartupDestination.wallet,
-      );
-    },
-  );
+  test('an unreadable keyring blocks with a storage error', () {
+    expect(
+      startupDestination(
+        storageReadable: false,
+        walletKnown: false,
+        hasWallet: false,
+        hasPin: false,
+        lockedOut: false,
+      ),
+      StartupDestination.storageError,
+    );
+  });
 
-  test('an unknown wallet check still requires the PIN', () {
+  test('an unknown wallet check with a PIN still requires the PIN', () {
+    expect(
+      startupDestination(
+        storageReadable: true,
+        walletKnown: false,
+        hasWallet: false,
+        hasPin: true,
+        lockedOut: false,
+      ),
+      StartupDestination.pin,
+    );
+  });
+
+  test('an unknown wallet check without a PIN starts onboarding', () {
     expect(
       startupDestination(
         storageReadable: true,
@@ -79,7 +89,7 @@ void main() {
         hasPin: false,
         lockedOut: false,
       ),
-      StartupDestination.pin,
+      StartupDestination.onboarding,
     );
   });
 }
