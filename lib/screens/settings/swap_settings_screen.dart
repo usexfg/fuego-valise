@@ -635,7 +635,12 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
           width: double.infinity,
           child: ElevatedButton.icon(
             onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (context) => const PeerSwapScreen()),
+              MaterialPageRoute(
+                builder: (context) => Scaffold(
+                  appBar: AppBar(title: const Text('Swap')),
+                  body: const PeerSwapScreen(),
+                ),
+              ),
             ),
             icon: const Icon(Icons.swap_horiz),
             label: const Text('Open Swap'),

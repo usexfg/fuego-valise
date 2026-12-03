@@ -1,5 +1,18 @@
 # CHANGELOG.agent.md
 
+## [2026-12-03] Phase 3 follow-ups round 2 — swap page scaffold, maiden start, home swap removal
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P3-FOLLOW-2 | `SwapSettingsScreen` → **Open Swap** now pushes `PeerSwapScreen` wrapped in a `Scaffold` + `AppBar` (title "Swap") — the page previously pushed bare (no app bar / back button / frame), which is why it looked broken ("kindergarten styled"); post-reset navigation now routes to `OnboardingScreen` (maiden start) instead of the app shell; home balance-card SWAP action removed entirely (swap entry moved to swap wallet menu) |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | 0 errors / 0 warnings |
+| `dart format --set-exit-if-changed` | clean |
+| `flutter test` | 191/191 passed |
+
 ## [2026-12-03] Phase 3 follow-ups — home swap entry, post-reset maiden start
 
 | # | Task | Owner | Date | Status |
