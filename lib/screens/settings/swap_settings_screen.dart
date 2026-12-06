@@ -854,160 +854,168 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          tilePadding: const EdgeInsets.symmetric(horizontal: 16),
-          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          leading: Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: enabled
-                  ? AppTheme.primaryColor.withOpacity(0.15)
-                  : AppTheme.surfaceColor,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Center(
-              child: Text(
-                info['icon']!,
-                style: TextStyle(
-                  color: enabled
-                      ? AppTheme.primaryColor
-                      : AppTheme.textSecondary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+        child: Material(
+          type: MaterialType.transparency,
+          child: ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            leading: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: enabled
+                    ? AppTheme.primaryColor.withOpacity(0.15)
+                    : AppTheme.surfaceColor,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Center(
+                child: Text(
+                  info['icon']!,
+                  style: TextStyle(
+                    color: enabled
+                        ? AppTheme.primaryColor
+                        : AppTheme.textSecondary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
             ),
-          ),
-          title: Row(
-            children: [
-              Text(
-                info['name']!,
-                style: TextStyle(
-                  color: AppTheme.textPrimary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (hasWif)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.successColor.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: const Text(
-                    'KEY',
-                    style: TextStyle(
-                      color: AppTheme.successColor,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          subtitle: Text(
-            _utxoFullNode[chain]!
-                ? '${info['desc']} \u00b7 full node'
-                : '${info['desc']} \u00b7 SPV, ${_serverLists[chain]!.length} server(s)',
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
-          ),
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            title: Row(
               children: [
                 Text(
-                  'Private Key (WIF)',
+                  info['name']!,
                   style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
+                    color: AppTheme.textPrimary,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _wifControllers[chain],
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    hintText: _wifHint(chain),
-                    hintStyle: TextStyle(
-                      color: AppTheme.textSecondary.withOpacity(0.5),
+                const SizedBox(width: 8),
+                if (hasWif)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.successColor.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: const Text(
+                      'KEY',
+                      style: TextStyle(
+                        color: AppTheme.successColor,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            subtitle: Text(
+              _utxoFullNode[chain]!
+                  ? '${info['desc']} \u00b7 full node'
+                  : '${info['desc']} \u00b7 SPV, ${_serverLists[chain]!.length} server(s)',
+              style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+            ),
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Private Key (WIF)',
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _wifControllers[chain],
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      hintText: _wifHint(chain),
+                      hintStyle: TextStyle(
+                        color: AppTheme.textSecondary.withOpacity(0.5),
+                        fontFamily: 'IBMPlexMono',
+                        fontSize: 13,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderSide: BorderSide(
+                          color: AppTheme.textSecondary.withOpacity(0.3),
+                        ),
+                      ),
+                      focusedBorder: const OutlineInputBorder(
+                        borderSide: BorderSide(color: AppTheme.primaryColor),
+                      ),
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.paste, size: 18),
+                            onPressed: () async {
+                              final data = await Clipboard.getData(
+                                'text/plain',
+                              );
+                              if (data?.text != null)
+                                setState(
+                                  () => _wifControllers[chain]!.text =
+                                      data!.text!,
+                                );
+                            },
+                            tooltip: 'Paste',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 40,
+                              minHeight: 40,
+                              maxWidth: 40,
+                              maxHeight: 40,
+                            ),
+                          ),
+                          IconButton(
+                            icon: const Icon(Icons.content_paste_go, size: 18),
+                            onPressed: () => _importFromClipboard(chain),
+                            tooltip: 'Import & validate',
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(
+                              minWidth: 40,
+                              minHeight: 40,
+                              maxWidth: 40,
+                              maxHeight: 40,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    style: const TextStyle(
+                      color: AppTheme.textPrimary,
                       fontFamily: 'IBMPlexMono',
                       fontSize: 13,
                     ),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: BorderSide(
-                        color: AppTheme.textSecondary.withOpacity(0.3),
+                  ),
+                  const SizedBox(height: 12),
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: true, label: Text('Full node')),
+                      ButtonSegment(
+                        value: false,
+                        label: Text('SPV (sell XFG)'),
                       ),
-                    ),
-                    focusedBorder: const OutlineInputBorder(
-                      borderSide: BorderSide(color: AppTheme.primaryColor),
-                    ),
-                    suffixIcon: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          icon: const Icon(Icons.paste, size: 18),
-                          onPressed: () async {
-                            final data = await Clipboard.getData('text/plain');
-                            if (data?.text != null)
-                              setState(
-                                () =>
-                                    _wifControllers[chain]!.text = data!.text!,
-                              );
-                          },
-                          tooltip: 'Paste',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 40,
-                            minHeight: 40,
-                            maxWidth: 40,
-                            maxHeight: 40,
-                          ),
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.content_paste_go, size: 18),
-                          onPressed: () => _importFromClipboard(chain),
-                          tooltip: 'Import & validate',
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(
-                            minWidth: 40,
-                            minHeight: 40,
-                            maxWidth: 40,
-                            maxHeight: 40,
-                          ),
-                        ),
-                      ],
-                    ),
+                    ],
+                    selected: {_utxoFullNode[chain]!},
+                    onSelectionChanged: (selection) =>
+                        setState(() => _utxoFullNode[chain] = selection.first),
                   ),
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontFamily: 'IBMPlexMono',
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: true, label: Text('Full node')),
-                    ButtonSegment(value: false, label: Text('SPV (sell XFG)')),
-                  ],
-                  selected: {_utxoFullNode[chain]!},
-                  onSelectionChanged: (selection) =>
-                      setState(() => _utxoFullNode[chain] = selection.first),
-                ),
-                const SizedBox(height: 12),
-                if (_utxoFullNode[chain]!)
-                  ..._buildNodeFields(chain)
-                else
-                  ..._buildSpvFields(chain),
-              ],
-            ),
-          ],
+                  const SizedBox(height: 12),
+                  if (_utxoFullNode[chain]!)
+                    ..._buildNodeFields(chain)
+                  else
+                    ..._buildSpvFields(chain),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1177,162 +1185,74 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          tilePadding: const EdgeInsets.symmetric(horizontal: 16),
-          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          leading: Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: enabled
-                  ? AppTheme.primaryColor.withOpacity(0.15)
-                  : AppTheme.surfaceColor,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Center(
-              child: Text(
-                info['icon']!,
-                style: TextStyle(
-                  color: enabled
-                      ? AppTheme.primaryColor
-                      : AppTheme.textSecondary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+        child: Material(
+          type: MaterialType.transparency,
+          child: ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            leading: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: enabled
+                    ? AppTheme.primaryColor.withOpacity(0.15)
+                    : AppTheme.surfaceColor,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Center(
+                child: Text(
+                  info['icon']!,
+                  style: TextStyle(
+                    color: enabled
+                        ? AppTheme.primaryColor
+                        : AppTheme.textSecondary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
             ),
-          ),
-          title: Row(
-            children: [
-              Text(
-                info['name']!,
-                style: TextStyle(
-                  color: AppTheme.textPrimary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (hasWif)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.successColor.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: const Text(
-                    'KEY',
-                    style: TextStyle(
-                      color: AppTheme.successColor,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          subtitle: Text(
-            '${info['desc']} \u00b7 ${_rpcControllers[chain]?.text.isNotEmpty == true ? 'RPC configured' : 'No RPC'}',
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
-          ),
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            title: Row(
               children: [
                 Text(
-                  isSol ? 'Keypair (base58)' : 'Private Key (hex)',
+                  info['name']!,
                   style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
+                    color: AppTheme.textPrimary,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _wifControllers[chain],
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    hintText: isSol
-                        ? 'Base58-encoded 64-byte keypair'
-                        : '64-char hex private key',
-                    hintStyle: TextStyle(
-                      color: AppTheme.textSecondary.withOpacity(0.5),
-                      fontFamily: 'IBMPlexMono',
-                      fontSize: 13,
+                const SizedBox(width: 8),
+                if (hasWif)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
                     ),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: BorderSide(
-                        color: AppTheme.textSecondary.withOpacity(0.3),
+                    decoration: BoxDecoration(
+                      color: AppTheme.successColor.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: const Text(
+                      'KEY',
+                      style: TextStyle(
+                        color: AppTheme.successColor,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                    focusedBorder: const OutlineInputBorder(
-                      borderSide: BorderSide(color: AppTheme.primaryColor),
-                    ),
-                    suffixIcon: IconButton(
-                      icon: const Icon(Icons.paste, size: 18),
-                      onPressed: () async {
-                        final data = await Clipboard.getData('text/plain');
-                        if (data?.text != null)
-                          setState(
-                            () => _wifControllers[chain]!.text = data!.text!,
-                          );
-                      },
-                      tooltip: 'Paste',
-                    ),
                   ),
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontFamily: 'IBMPlexMono',
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  isSol ? 'Solana RPC URL' : 'JSON-RPC Endpoint',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _rpcControllers[chain],
-                  decoration: InputDecoration(
-                    hintText: _defaultRpcUrls[chain] ?? 'https://...',
-                    hintStyle: TextStyle(
-                      color: AppTheme.textSecondary.withOpacity(0.5),
-                      fontFamily: 'IBMPlexMono',
-                      fontSize: 13,
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: BorderSide(
-                        color: AppTheme.textSecondary.withOpacity(0.3),
-                      ),
-                    ),
-                    focusedBorder: const OutlineInputBorder(
-                      borderSide: BorderSide(color: AppTheme.primaryColor),
-                    ),
-                  ),
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontFamily: 'IBMPlexMono',
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  isSol
-                      ? 'SOL uses a local 127.0.0.1 RPC until authenticated remote transport is available.'
-                      : 'RPC transport and deployment identity are both required before the daemon can expose this pair as ready.',
-                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 11),
-                ),
-                if (!isSol) ...[
-                  const SizedBox(height: 12),
+              ],
+            ),
+            subtitle: Text(
+              '${info['desc']} \u00b7 ${_rpcControllers[chain]?.text.isNotEmpty == true ? 'RPC configured' : 'No RPC'}',
+              style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+            ),
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
-                    'Fallback JSON-RPC Endpoint (optional)',
+                    isSol ? 'Keypair (base58)' : 'Private Key (hex)',
                     style: TextStyle(
                       color: AppTheme.textSecondary,
                       fontSize: 13,
@@ -1341,11 +1261,57 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
                   ),
                   const SizedBox(height: 8),
                   TextField(
-                    controller: _rpcFallbackControllers[chain],
-                    autocorrect: false,
-                    enableSuggestions: false,
+                    controller: _wifControllers[chain],
+                    obscureText: true,
                     decoration: InputDecoration(
-                      hintText: 'https://...',
+                      hintText: isSol
+                          ? 'Base58-encoded 64-byte keypair'
+                          : '64-char hex private key',
+                      hintStyle: TextStyle(
+                        color: AppTheme.textSecondary.withOpacity(0.5),
+                        fontFamily: 'IBMPlexMono',
+                        fontSize: 13,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderSide: BorderSide(
+                          color: AppTheme.textSecondary.withOpacity(0.3),
+                        ),
+                      ),
+                      focusedBorder: const OutlineInputBorder(
+                        borderSide: BorderSide(color: AppTheme.primaryColor),
+                      ),
+                      suffixIcon: IconButton(
+                        icon: const Icon(Icons.paste, size: 18),
+                        onPressed: () async {
+                          final data = await Clipboard.getData('text/plain');
+                          if (data?.text != null)
+                            setState(
+                              () => _wifControllers[chain]!.text = data!.text!,
+                            );
+                        },
+                        tooltip: 'Paste',
+                      ),
+                    ),
+                    style: const TextStyle(
+                      color: AppTheme.textPrimary,
+                      fontFamily: 'IBMPlexMono',
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    isSol ? 'Solana RPC URL' : 'JSON-RPC Endpoint',
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _rpcControllers[chain],
+                    decoration: InputDecoration(
+                      hintText: _defaultRpcUrls[chain] ?? 'https://...',
                       hintStyle: TextStyle(
                         color: AppTheme.textSecondary.withOpacity(0.5),
                         fontFamily: 'IBMPlexMono',
@@ -1368,45 +1334,93 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Used only when the primary endpoint fails; xfg-swapd itself uses the primary URL.',
+                    isSol
+                        ? 'SOL uses a local 127.0.0.1 RPC until authenticated remote transport is available.'
+                        : 'RPC transport and deployment identity are both required before the daemon can expose this pair as ready.',
                     style: TextStyle(
                       color: AppTheme.textSecondary,
                       fontSize: 11,
                     ),
                   ),
-                ],
-                const SizedBox(height: 12),
-                if (isSol) ...[
-                  _buildConfigInput(
-                    controller: _solProgramIdController,
-                    label: 'Deployed Program ID',
-                    hint: 'Base58 program address',
-                  ),
-                ] else ...[
-                  _buildConfigInput(
-                    controller: _chainIdControllers[chain]!,
-                    label: 'Chain ID',
-                    hint: _isTestnet
-                        ? 'Exact testnet chain ID'
-                        : '${kChainIds[chain]}',
-                    numeric: true,
-                  ),
+                  if (!isSol) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      'Fallback JSON-RPC Endpoint (optional)',
+                      style: TextStyle(
+                        color: AppTheme.textSecondary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: _rpcFallbackControllers[chain],
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      decoration: InputDecoration(
+                        hintText: 'https://...',
+                        hintStyle: TextStyle(
+                          color: AppTheme.textSecondary.withOpacity(0.5),
+                          fontFamily: 'IBMPlexMono',
+                          fontSize: 13,
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderSide: BorderSide(
+                            color: AppTheme.textSecondary.withOpacity(0.3),
+                          ),
+                        ),
+                        focusedBorder: const OutlineInputBorder(
+                          borderSide: BorderSide(color: AppTheme.primaryColor),
+                        ),
+                      ),
+                      style: const TextStyle(
+                        color: AppTheme.textPrimary,
+                        fontFamily: 'IBMPlexMono',
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Used only when the primary endpoint fails; xfg-swapd itself uses the primary URL.',
+                      style: TextStyle(
+                        color: AppTheme.textSecondary,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 12),
-                  _buildConfigInput(
-                    controller: _htlcRegistryControllers[chain]!,
-                    label: 'Deployed HTLC Registry',
-                    hint: '0x…',
-                  ),
-                  const SizedBox(height: 12),
-                  _buildConfigInput(
-                    controller: _ptlcRegistryControllers[chain]!,
-                    label: 'Deployed PTLC Registry (optional)',
-                    hint: '0x…',
-                  ),
+                  if (isSol) ...[
+                    _buildConfigInput(
+                      controller: _solProgramIdController,
+                      label: 'Deployed Program ID',
+                      hint: 'Base58 program address',
+                    ),
+                  ] else ...[
+                    _buildConfigInput(
+                      controller: _chainIdControllers[chain]!,
+                      label: 'Chain ID',
+                      hint: _isTestnet
+                          ? 'Exact testnet chain ID'
+                          : '${kChainIds[chain]}',
+                      numeric: true,
+                    ),
+                    const SizedBox(height: 12),
+                    _buildConfigInput(
+                      controller: _htlcRegistryControllers[chain]!,
+                      label: 'Deployed HTLC Registry',
+                      hint: '0x…',
+                    ),
+                    const SizedBox(height: 12),
+                    _buildConfigInput(
+                      controller: _ptlcRegistryControllers[chain]!,
+                      label: 'Deployed PTLC Registry (optional)',
+                      hint: '0x…',
+                    ),
+                  ],
                 ],
-              ],
-            ),
-          ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1475,240 +1489,246 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       ),
       child: Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-        child: ExpansionTile(
-          tilePadding: const EdgeInsets.symmetric(horizontal: 16),
-          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          leading: Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: enabled
-                  ? AppTheme.primaryColor.withOpacity(0.15)
-                  : AppTheme.surfaceColor,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Center(
-              child: Text(
-                'M',
-                style: TextStyle(
-                  color: enabled
-                      ? AppTheme.primaryColor
-                      : AppTheme.textSecondary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+        child: Material(
+          type: MaterialType.transparency,
+          child: ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            leading: Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: enabled
+                    ? AppTheme.primaryColor.withOpacity(0.15)
+                    : AppTheme.surfaceColor,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Center(
+                child: Text(
+                  'M',
+                  style: TextStyle(
+                    color: enabled
+                        ? AppTheme.primaryColor
+                        : AppTheme.textSecondary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
             ),
-          ),
-          title: Row(
-            children: [
-              const Text(
-                'Monero',
-                style: TextStyle(
-                  color: AppTheme.textPrimary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (hasKey)
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 2,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.successColor.withOpacity(0.2),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: const Text(
-                    'KEY',
-                    style: TextStyle(
-                      color: AppTheme.successColor,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          subtitle: Text(
-            'Daemon + Wallet RPC \u00b7 ${_rpcControllers['xmr_daemon']?.text ?? '127.0.0.1'}',
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
-          ),
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            title: Row(
               children: [
-                Text(
-                  'Spend Key (64 hex)',
+                const Text(
+                  'Monero',
                   style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
+                    color: AppTheme.textPrimary,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _wifControllers['xmr'],
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    hintText: '64-char hex spend key',
-                    hintStyle: TextStyle(
-                      color: AppTheme.textSecondary.withOpacity(0.5),
-                      fontFamily: 'IBMPlexMono',
-                      fontSize: 13,
+                const SizedBox(width: 8),
+                if (hasKey)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
                     ),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: BorderSide(
-                        color: AppTheme.textSecondary.withOpacity(0.3),
+                    decoration: BoxDecoration(
+                      color: AppTheme.successColor.withOpacity(0.2),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: const Text(
+                      'KEY',
+                      style: TextStyle(
+                        color: AppTheme.successColor,
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                    focusedBorder: const OutlineInputBorder(
-                      borderSide: BorderSide(color: AppTheme.primaryColor),
-                    ),
-                    suffixIcon: IconButton(
-                      icon: const Icon(Icons.paste, size: 18),
-                      onPressed: () async {
-                        final data = await Clipboard.getData('text/plain');
-                        if (data?.text != null)
-                          setState(
-                            () => _wifControllers['xmr']!.text = data!.text!,
-                          );
-                      },
-                      tooltip: 'Paste',
-                    ),
                   ),
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontFamily: 'IBMPlexMono',
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'View Key (64 hex)',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _xmrViewKeyController,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: InputDecoration(
-                    hintText: '64-char hex view key',
-                    hintStyle: TextStyle(
-                      color: AppTheme.textSecondary.withOpacity(0.5),
-                      fontFamily: 'IBMPlexMono',
-                      fontSize: 13,
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: BorderSide(
-                        color: AppTheme.textSecondary.withOpacity(0.3),
-                      ),
-                    ),
-                    focusedBorder: const OutlineInputBorder(
-                      borderSide: BorderSide(color: AppTheme.primaryColor),
-                    ),
-                    suffixIcon: IconButton(
-                      icon: const Icon(Icons.paste, size: 18),
-                      onPressed: () async {
-                        final data = await Clipboard.getData('text/plain');
-                        if (data?.text != null) {
-                          setState(
-                            () => _xmrViewKeyController.text = data!.text!,
-                          );
-                        }
-                      },
-                      tooltip: 'Paste',
-                    ),
-                  ),
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontFamily: 'IBMPlexMono',
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Daemon Host',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _rpcControllers['xmr_daemon'],
-                  decoration: InputDecoration(
-                    hintText: '127.0.0.1',
-                    hintStyle: TextStyle(
-                      color: AppTheme.textSecondary.withOpacity(0.5),
-                      fontFamily: 'IBMPlexMono',
-                      fontSize: 13,
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: BorderSide(
-                        color: AppTheme.textSecondary.withOpacity(0.3),
-                      ),
-                    ),
-                    focusedBorder: const OutlineInputBorder(
-                      borderSide: BorderSide(color: AppTheme.primaryColor),
-                    ),
-                  ),
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontFamily: 'IBMPlexMono',
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'Wallet RPC Host',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: _rpcControllers['xmr_wallet'],
-                  decoration: InputDecoration(
-                    hintText: '127.0.0.1',
-                    hintStyle: TextStyle(
-                      color: AppTheme.textSecondary.withOpacity(0.5),
-                      fontFamily: 'IBMPlexMono',
-                      fontSize: 13,
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: BorderSide(
-                        color: AppTheme.textSecondary.withOpacity(0.3),
-                      ),
-                    ),
-                    focusedBorder: const OutlineInputBorder(
-                      borderSide: BorderSide(color: AppTheme.primaryColor),
-                    ),
-                  ),
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontFamily: 'IBMPlexMono',
-                    fontSize: 13,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Requires monerod and monero-wallet-rpc running locally.',
-                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 11),
-                ),
               ],
             ),
-          ],
+            subtitle: Text(
+              'Daemon + Wallet RPC \u00b7 ${_rpcControllers['xmr_daemon']?.text ?? '127.0.0.1'}',
+              style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+            ),
+            children: [
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Spend Key (64 hex)',
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _wifControllers['xmr'],
+                    obscureText: true,
+                    decoration: InputDecoration(
+                      hintText: '64-char hex spend key',
+                      hintStyle: TextStyle(
+                        color: AppTheme.textSecondary.withOpacity(0.5),
+                        fontFamily: 'IBMPlexMono',
+                        fontSize: 13,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderSide: BorderSide(
+                          color: AppTheme.textSecondary.withOpacity(0.3),
+                        ),
+                      ),
+                      focusedBorder: const OutlineInputBorder(
+                        borderSide: BorderSide(color: AppTheme.primaryColor),
+                      ),
+                      suffixIcon: IconButton(
+                        icon: const Icon(Icons.paste, size: 18),
+                        onPressed: () async {
+                          final data = await Clipboard.getData('text/plain');
+                          if (data?.text != null)
+                            setState(
+                              () => _wifControllers['xmr']!.text = data!.text!,
+                            );
+                        },
+                        tooltip: 'Paste',
+                      ),
+                    ),
+                    style: const TextStyle(
+                      color: AppTheme.textPrimary,
+                      fontFamily: 'IBMPlexMono',
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'View Key (64 hex)',
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _xmrViewKeyController,
+                    obscureText: true,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: InputDecoration(
+                      hintText: '64-char hex view key',
+                      hintStyle: TextStyle(
+                        color: AppTheme.textSecondary.withOpacity(0.5),
+                        fontFamily: 'IBMPlexMono',
+                        fontSize: 13,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderSide: BorderSide(
+                          color: AppTheme.textSecondary.withOpacity(0.3),
+                        ),
+                      ),
+                      focusedBorder: const OutlineInputBorder(
+                        borderSide: BorderSide(color: AppTheme.primaryColor),
+                      ),
+                      suffixIcon: IconButton(
+                        icon: const Icon(Icons.paste, size: 18),
+                        onPressed: () async {
+                          final data = await Clipboard.getData('text/plain');
+                          if (data?.text != null) {
+                            setState(
+                              () => _xmrViewKeyController.text = data!.text!,
+                            );
+                          }
+                        },
+                        tooltip: 'Paste',
+                      ),
+                    ),
+                    style: const TextStyle(
+                      color: AppTheme.textPrimary,
+                      fontFamily: 'IBMPlexMono',
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Daemon Host',
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _rpcControllers['xmr_daemon'],
+                    decoration: InputDecoration(
+                      hintText: '127.0.0.1',
+                      hintStyle: TextStyle(
+                        color: AppTheme.textSecondary.withOpacity(0.5),
+                        fontFamily: 'IBMPlexMono',
+                        fontSize: 13,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderSide: BorderSide(
+                          color: AppTheme.textSecondary.withOpacity(0.3),
+                        ),
+                      ),
+                      focusedBorder: const OutlineInputBorder(
+                        borderSide: BorderSide(color: AppTheme.primaryColor),
+                      ),
+                    ),
+                    style: const TextStyle(
+                      color: AppTheme.textPrimary,
+                      fontFamily: 'IBMPlexMono',
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Wallet RPC Host',
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _rpcControllers['xmr_wallet'],
+                    decoration: InputDecoration(
+                      hintText: '127.0.0.1',
+                      hintStyle: TextStyle(
+                        color: AppTheme.textSecondary.withOpacity(0.5),
+                        fontFamily: 'IBMPlexMono',
+                        fontSize: 13,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderSide: BorderSide(
+                          color: AppTheme.textSecondary.withOpacity(0.3),
+                        ),
+                      ),
+                      focusedBorder: const OutlineInputBorder(
+                        borderSide: BorderSide(color: AppTheme.primaryColor),
+                      ),
+                    ),
+                    style: const TextStyle(
+                      color: AppTheme.textPrimary,
+                      fontFamily: 'IBMPlexMono',
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Requires monerod and monero-wallet-rpc running locally.',
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

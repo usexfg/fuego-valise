@@ -1,3 +1,8 @@
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import '../models/chain_registry.g.dart';
+import 'swap_config_service.dart';
+
 /// Endpoints the user configured per EVM chain, held once for the session.
 ///
 /// Swap settings persist a primary and a fallback endpoint in secure storage,
@@ -14,6 +19,42 @@ class EvmEndpointOverrides {
   const EvmEndpointOverrides._();
 
   static final Map<String, List<String>> _byChain = {};
+
+  static final List<String> _evmSwapChains = kChains
+      .where((chain) => chain.family == 'evm' && chain.tier == 'swap')
+      .map((chain) => chain.key)
+      .toList(growable: false);
+
+  /// Read every EVM chain's saved primary/fallback pair once at startup, so
+  /// the wallet uses both endpoints from the first frame instead of waiting
+  /// for the swap settings screen to be opened.
+  ///
+  /// Secure storage being unavailable is not fatal: the shipped endpoints
+  /// stay in place, exactly as before this call.
+  static Future<void> loadPersisted([
+    FlutterSecureStorage storage = const FlutterSecureStorage(),
+  ]) async {
+    final Map<String, String> values;
+    try {
+      values = await storage.readAll();
+    } catch (_) {
+      return;
+    }
+    applyPersisted(values);
+  }
+
+  /// [loadPersisted] without the storage read, for a settings snapshot that
+  /// was already fetched. Chains with no saved endpoint are left alone.
+  static void applyPersisted(Map<String, String> values) {
+    for (final chain in _evmSwapChains) {
+      final endpoints = SwapConfigService.walletEndpoints(
+        primary: values['swap_rpc_url_$chain'],
+        fallback: values[SwapConfigService.rpcFallbackStorageKey(chain)],
+      );
+      if (endpoints.isEmpty) continue;
+      remember(chain, endpoints);
+    }
+  }
 
   /// The endpoints configured for [chain], or null when none were set.
   static List<String>? forChain(String chain) {
