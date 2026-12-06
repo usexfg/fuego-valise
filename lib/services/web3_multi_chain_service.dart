@@ -8,6 +8,7 @@ import 'package:solana/encoder.dart' as solana_encoder;
 import '../models/chain_registry.g.dart';
 import '../models/erc20_token.dart';
 import 'erc20_service.dart';
+import 'evm_rpc_pool.dart';
 
 /// Result of one native-balance probe.
 ///
@@ -31,9 +32,16 @@ class Web3MultiChainService {
   // still queried ETH mainnet. Keys: eth/arb/base/bsc/poly.
   final Map<String, Web3Client> _evmClients = {};
   final Map<String, String> _evmRpcUrls = {};
+
+  /// Every chain's public endpoints, with failover and chain-id checks. Reads
+  /// go through here; writes stay on the primary client (see [EvmRpcPool]).
+  final Map<String, EvmRpcPool> _evmPools = {};
   Erc20Service? _erc20;
   Erc20Service get erc20 {
-    _erc20 ??= Erc20Service(rpcUrls: Map<String, String>.from(_evmRpcUrls));
+    _erc20 ??= Erc20Service(
+      rpcUrls: Map<String, String>.from(_evmRpcUrls),
+      rpcLists: {for (final e in _evmPools.entries) e.key: e.value.urls},
+    );
     return _erc20!;
   }
 
@@ -59,13 +67,42 @@ class Web3MultiChainService {
     _ethClient = Web3Client(_ethRpcUrl, http.Client());
     _solRpcClient = solana.RpcClient(_solRpcUrl);
     for (final e in _defaultEvmRpcs.entries) {
-      final url = e.key == 'eth' ? _ethRpcUrl : e.value;
-      _evmRpcUrls[e.key] = url;
-      _evmClients[e.key] = e.key == 'eth'
-          ? _ethClient!
-          : Web3Client(url, http.Client());
+      _configureChain(e.key, e.key == 'eth' ? ethRpcUrl : '');
     }
-    _erc20 = Erc20Service(rpcUrls: Map<String, String>.from(_evmRpcUrls));
+    _erc20 = Erc20Service(
+      rpcUrls: Map<String, String>.from(_evmRpcUrls),
+      rpcLists: {for (final e in _evmPools.entries) e.key: e.value.urls},
+    );
+  }
+
+  /// The public endpoints shipped for a chain (chains.yaml `rpcs`).
+  static List<String> _shippedEndpoints(String chain) =>
+      kChainRpcLists[chain] ??
+      [if (kChainRpcs[chain] != null) kChainRpcs[chain]!];
+
+  /// Point one chain at a single override (a node of the user's own) or, for
+  /// an empty [overrideUrl], at the shipped public endpoints. No EVM chain
+  /// needs a node of its own to be readable.
+  void _configureChain(String chain, String overrideUrl) {
+    final typed = overrideUrl.trim();
+    final endpoints = typed.isNotEmpty ? [typed] : _shippedEndpoints(chain);
+    if (endpoints.isEmpty) return;
+    final primary = endpoints.first;
+    _evmPools[chain]?.dispose();
+    _evmPools[chain] = EvmRpcPool(chain, endpoints, chainId: chainIds[chain]);
+    _evmRpcUrls[chain] = primary;
+    if (chain == 'eth') {
+      if (primary != _ethRpcUrl) {
+        _ethClient?.dispose();
+        _ethRpcUrl = primary;
+        _ethClient = Web3Client(primary, http.Client());
+      }
+      _evmClients[chain] = _ethClient!;
+    } else {
+      _evmClients[chain]?.dispose();
+      _evmClients[chain] = Web3Client(primary, http.Client());
+    }
+    _erc20?.setRpcUrl(chain, primary);
   }
 
   Web3Client _evmClientFor(String chain) {
@@ -73,33 +110,12 @@ class Web3MultiChainService {
     return _evmClients[k] ?? _ethClient!;
   }
 
-  void setEthRpc(String rpcUrl) {
-    _ethRpcUrl = rpcUrl.isEmpty ? defaultEthRpc : rpcUrl;
-    _ethClient?.dispose();
-    _ethClient = Web3Client(_ethRpcUrl, http.Client());
-    // Keep per-chain map in sync — eth key is canonical for ETH mainnet
-    _evmClients['eth']?.dispose();
-    _evmClients['eth'] = _ethClient!;
-    _evmRpcUrls['eth'] = _ethRpcUrl;
-    _erc20?.setRpcUrl('eth', _ethRpcUrl);
-  }
+  void setEthRpc(String rpcUrl) => _configureChain('eth', rpcUrl);
 
-  /// Set RPC for a specific EVM chain (eth/arb/base/bsc/poly). Falls back to
-  /// [setEthRpc] when chain == 'eth' for backward compat.
-  void setEvmRpc(String chain, String rpcUrl) {
-    final k = chain.toLowerCase();
-    if (k == 'eth') {
-      setEthRpc(rpcUrl);
-      return;
-    }
-    final defaults = _defaultEvmRpcs[k];
-    final url = rpcUrl.isEmpty ? (defaults ?? rpcUrl) : rpcUrl;
-    if (url.isEmpty) return;
-    _evmClients[k]?.dispose();
-    _evmRpcUrls[k] = url;
-    _evmClients[k] = Web3Client(url, http.Client());
-    _erc20?.setRpcUrl(k, url);
-  }
+  /// Set RPC for a specific EVM chain. An empty URL restores the shipped
+  /// public endpoints.
+  void setEvmRpc(String chain, String rpcUrl) =>
+      _configureChain(chain.toLowerCase(), rpcUrl);
 
   void setSolRpc(String rpcUrl) {
     _solRpcUrl = rpcUrl.isEmpty ? defaultSolRpc : rpcUrl;
@@ -108,12 +124,20 @@ class Web3MultiChainService {
 
   int getChainId(String chain) => chainIds[chain.toLowerCase()] ?? 1;
 
+  /// Read a native balance through the chain's endpoint pool.
+  Future<double> _nativeBalance(String chain, String address) {
+    final pool = _evmPools[chain];
+    if (pool == null) {
+      throw EvmRpcUnavailable(chain, 'no endpoint configured');
+    }
+    return pool
+        .read((client) => client.getBalance(EthereumAddress.fromHex(address)))
+        .then((balance) => balance.getValueInUnit(EtherUnit.ether));
+  }
+
   Future<double> getEthBalance(String address) async {
     try {
-      final balance = await _evmClientFor(
-        'eth',
-      ).getBalance(EthereumAddress.fromHex(address));
-      return balance.getValueInUnit(EtherUnit.ether);
+      return await _nativeBalance('eth', address);
     } catch (e) {
       dev.log('Error fetching ETH balance: $e');
       return 0.0;
@@ -128,9 +152,7 @@ class Web3MultiChainService {
       return 0.0;
     }
     try {
-      final client = _evmClientFor(chain);
-      final balance = await client.getBalance(EthereumAddress.fromHex(address));
-      return balance.getValueInUnit(EtherUnit.ether);
+      return await _nativeBalance(chain.toLowerCase(), address);
     } catch (e) {
       dev.log('Error fetching $chain balance: $e');
       return 0.0;
@@ -246,19 +268,15 @@ class Web3MultiChainService {
     if (!EvmChainKey.values.any((e) => e.key == k)) {
       return ChainBalanceProbe(amount: 0, ok: false, note: 'No $k adapter');
     }
+    final endpoints = _evmPools[k]?.live.length ?? 0;
     try {
-      final balance = await _evmClientFor(
-        k,
-      ).getBalance(EthereumAddress.fromHex(address)).timeout(timeout);
-      return ChainBalanceProbe(
-        amount: balance.getValueInUnit(EtherUnit.ether),
-        ok: true,
-      );
+      final amount = await _nativeBalance(k, address).timeout(timeout);
+      return ChainBalanceProbe(amount: amount, ok: true);
     } on Object {
-      return const ChainBalanceProbe(
+      return ChainBalanceProbe(
         amount: 0,
         ok: false,
-        note: 'RPC unreachable',
+        note: 'No RPC answered ($endpoints endpoint(s) tried)',
       );
     }
   }
@@ -435,6 +453,10 @@ class Web3MultiChainService {
   }
 
   void dispose() {
+    for (final pool in _evmPools.values) {
+      pool.dispose();
+    }
+    _evmPools.clear();
     _ethClient?.dispose();
     for (final c in _evmClients.values) {
       if (c != _ethClient) c.dispose();

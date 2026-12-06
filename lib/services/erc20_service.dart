@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:web3dart/web3dart.dart';
 import '../models/chain_registry.g.dart';
 import '../models/erc20_token.dart';
+import 'evm_rpc_pool.dart';
 
 /// ERC20 service for EVM chains (33 chains at 2026-08-25).
 ///
@@ -16,6 +17,7 @@ import '../models/erc20_token.dart';
 class Erc20Service {
   final Map<String, Web3Client> _clients = {};
   final Map<String, String> _rpcUrls = {};
+  final Map<String, List<String>> _rpcUrlLists = {};
   final http.Client _http = http.Client();
 
   /// Canonical per-chain defaults — generated from chains.yaml via
@@ -23,20 +25,29 @@ class Erc20Service {
   static const Map<String, String> _defaultRpcs = kChainRpcs;
   static const Map<String, int> _chainIds = kChainIds;
 
-  Erc20Service({Map<String, String>? rpcUrls}) {
-    final src = rpcUrls ?? _defaultRpcs;
-    for (final e in src.entries) {
+  /// [rpcUrls] overrides the primary endpoint per chain; [rpcLists] supplies
+  /// the fallbacks (chains.yaml `rpcs` by default). Token reads walk that list,
+  /// so one dead public provider does not read as a zero balance.
+  Erc20Service({
+    Map<String, String>? rpcUrls,
+    Map<String, List<String>>? rpcLists,
+  }) {
+    final primaries = rpcUrls ?? _defaultRpcs;
+    for (final e in _defaultRpcs.entries) {
       final k = e.key.toLowerCase();
-      _rpcUrls[k] = e.value;
-      _clients[k] = Web3Client(e.value, http.Client());
-    }
-    for (final k in _defaultRpcs.keys) {
-      if (!_clients.containsKey(k)) {
-        _rpcUrls[k] = _defaultRpcs[k]!;
-        _clients[k] = Web3Client(_defaultRpcs[k]!, http.Client());
-      }
+      final primary = (primaries[k] ?? e.value).trim();
+      final shipped = rpcLists?[k] ?? kChainRpcLists[k] ?? [e.value];
+      _rpcUrls[k] = primary;
+      _rpcUrlLists[k] = [
+        if (primary.isNotEmpty) primary,
+        ...shipped.where((url) => url != primary),
+      ];
+      _clients[k] = Web3Client(primary, http.Client());
     }
   }
+
+  List<String> _urlsFor(String chainKey) =>
+      _rpcUrlLists[chainKey.toLowerCase()] ?? const [];
 
   Web3Client _clientFor(String chainKey) {
     final k = chainKey.toLowerCase();
@@ -54,9 +65,15 @@ class Erc20Service {
 
   void setRpcUrl(String chainKey, String rpcUrl) {
     final k = chainKey.toLowerCase();
-    final url = rpcUrl.isEmpty ? (_defaultRpcs[k] ?? rpcUrl) : rpcUrl;
+    final url = rpcUrl.trim().isEmpty
+        ? (_defaultRpcs[k] ?? rpcUrl)
+        : rpcUrl.trim();
+    if (url.isEmpty) return;
     _clients[k]?.dispose();
+    // An explicit endpoint is the only one used: someone who configured their
+    // own node should not silently fall back to a public provider.
     _rpcUrls[k] = url;
+    _rpcUrlLists[k] = [url];
     _clients[k] = Web3Client(url, http.Client());
   }
 
@@ -251,8 +268,8 @@ class Erc20Service {
     required String to,
     required Uint8List data,
   }) async {
-    final url = rpcUrlFor(chainKey);
-    if (url.isEmpty) throw StateError('No RPC URL for $chainKey');
+    final urls = _urlsFor(chainKey);
+    if (urls.isEmpty) throw StateError('No RPC URL for $chainKey');
     final body = jsonEncode({
       'jsonrpc': '2.0',
       'id': 1,
@@ -262,23 +279,52 @@ class Erc20Service {
         'latest',
       ],
     });
-    final resp = await _http.post(
-      Uri.parse(url),
-      headers: {'Content-Type': 'application/json'},
-      body: body,
-    );
-    if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw StateError(
-        'eth_call $chainKey failed HTTP ${resp.statusCode}: ${resp.body}',
-      );
+    Object? last;
+    for (final url in urls) {
+      try {
+        final resp = await _http.post(
+          Uri.parse(url),
+          headers: {'Content-Type': 'application/json'},
+          body: body,
+        );
+        // A non-2xx status is transport trouble: the chain never saw the call.
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          last = EvmEndpointHttpFailure(resp.statusCode);
+          continue;
+        }
+        final json = jsonDecode(resp.body);
+        if (json is! Map<String, dynamic>) {
+          last = const FormatException('JSON-RPC response is not an object');
+          continue;
+        }
+        final error = json['error'];
+        if (error != null) {
+          // The node answered. A revert is not a provider outage, so another
+          // endpoint would only repeat it.
+          throw EvmRpcRejected(
+            chainKey,
+            url,
+            (error is Map ? error['message'] : error).toString(),
+          );
+        }
+        final result = json['result'] as String?;
+        if (result == null) {
+          last = StateError('eth_call $chainKey missing result');
+          continue;
+        }
+        return result;
+      } on EvmRpcRejected {
+        rethrow;
+      } on EvmEndpointHttpFailure catch (error) {
+        last = error;
+      } on FormatException catch (error) {
+        last = error;
+      } on Object catch (error) {
+        // eth_call is read-only, so trying the next endpoint is safe.
+        last = error;
+      }
     }
-    final json = jsonDecode(resp.body) as Map<String, dynamic>;
-    if (json['error'] != null) {
-      throw StateError('eth_call $chainKey error: ${json['error']}');
-    }
-    final result = json['result'] as String?;
-    if (result == null) throw StateError('eth_call $chainKey missing result');
-    return result;
+    throw EvmRpcUnavailable(chainKey, last);
   }
 
   // ── ABI encoders ─────────────────────────────────────────────────

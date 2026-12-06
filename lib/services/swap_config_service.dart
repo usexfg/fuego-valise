@@ -382,7 +382,12 @@ class SwapConfigService {
       if (credential.isEmpty) continue;
 
       if (_evmSwapChains.contains(chain)) {
-        final rpcUrl = cfg.rpcUrl?.trim() ?? '';
+        // No node of your own: when no endpoint was typed, the chain's shipped
+        // public RPC is the default. A user-supplied URL still wins. xfg-swapd
+        // takes one URL per chain, so it gets the primary only; the wallet's
+        // own reads fail over across the whole `rpcs` list in chains.yaml.
+        final typed = cfg.rpcUrl?.trim() ?? '';
+        final rpcUrl = typed.isNotEmpty ? typed : (kChainRpcs[chain] ?? '');
         final registry = cfg.htlcRegistry?.trim() ?? '';
         final ptlcRegistry = cfg.ptlcRegistry?.trim() ?? '';
         final chainId = cfg.chainId;
