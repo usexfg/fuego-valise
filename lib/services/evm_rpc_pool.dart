@@ -262,6 +262,9 @@ class _EndpointRpc extends RpcService {
         error['data'],
       );
     }
-    return RPCResponse((decoded['id'] as num?)?.toInt() ?? 0, decoded['result']);
+    return RPCResponse(
+      (decoded['id'] as num?)?.toInt() ?? 0,
+      decoded['result'],
+    );
   }
 }

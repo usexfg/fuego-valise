@@ -107,11 +107,10 @@ void main() {
   group('EvmRpcPool failover', () {
     test('moves on when the socket is dead', () async {
       final node = await FakeNode.start();
-      final pool = EvmRpcPool(
-        'eth',
-        [await closedEndpoint(), node.url],
-        chainId: 1,
-      );
+      final pool = EvmRpcPool('eth', [
+        await closedEndpoint(),
+        node.url,
+      ], chainId: 1);
 
       expect(await readBalance(pool), BigInt.parse('1000000000000000000'));
       // eth_chainId, then eth_getBalance.
@@ -121,7 +120,8 @@ void main() {
     });
 
     test('moves on a non-2xx status even when the body is JSON-RPC', () async {
-      final broken = await FakeNode.start()..httpFailure = true;
+      final broken = await FakeNode.start()
+        ..httpFailure = true;
       final node = await FakeNode.start();
       final pool = EvmRpcPool('eth', [broken.url, node.url], chainId: 1);
 
@@ -134,7 +134,8 @@ void main() {
     });
 
     test('moves on a body that is not JSON-RPC', () async {
-      final blocked = await FakeNode.start()..garbage = true;
+      final blocked = await FakeNode.start()
+        ..garbage = true;
       final node = await FakeNode.start();
       final pool = EvmRpcPool('eth', [blocked.url, node.url], chainId: 1);
 
@@ -147,7 +148,8 @@ void main() {
 
   group('EvmRpcPool cooldown', () {
     test('skips a failed endpoint until the cooldown expires', () async {
-      final failed = await FakeNode.start()..httpFailure = true;
+      final failed = await FakeNode.start()
+        ..httpFailure = true;
       final node = await FakeNode.start();
       var now = DateTime.utc(2026, 12, 6, 12);
       final pool = EvmRpcPool(
@@ -178,7 +180,8 @@ void main() {
 
   group('EvmRpcPool chain identity', () {
     test('rejects an endpoint answering another chain id', () async {
-      final wrong = await FakeNode.start()..chainId = 999;
+      final wrong = await FakeNode.start()
+        ..chainId = 999;
       final node = await FakeNode.start();
       final pool = EvmRpcPool('eth', [wrong.url, node.url], chainId: 1);
 
@@ -194,15 +197,18 @@ void main() {
       await node.close();
     });
 
-    test('reports unavailable when the only endpoint is the wrong chain',
-        () async {
-      final wrong = await FakeNode.start()..chainId = 1337;
-      final pool = EvmRpcPool('eth', [wrong.url], chainId: 1);
+    test(
+      'reports unavailable when the only endpoint is the wrong chain',
+      () async {
+        final wrong = await FakeNode.start()
+          ..chainId = 1337;
+        final pool = EvmRpcPool('eth', [wrong.url], chainId: 1);
 
-      await expectLater(readBalance(pool), throwsA(isA<EvmRpcUnavailable>()));
-      pool.dispose();
-      await wrong.close();
-    });
+        await expectLater(readBalance(pool), throwsA(isA<EvmRpcUnavailable>()));
+        pool.dispose();
+        await wrong.close();
+      },
+    );
 
     test('drops plain http endpoints that are not loopback', () {
       final pool = EvmRpcPool('eth', [
@@ -218,7 +224,8 @@ void main() {
 
   group('EvmRpcPool reverts', () {
     test('surfaces a revert without asking the next endpoint', () async {
-      final reverting = await FakeNode.start()..revertMethods.add('eth_call');
+      final reverting = await FakeNode.start()
+        ..revertMethods.add('eth_call');
       final node = await FakeNode.start();
       final pool = EvmRpcPool('eth', [reverting.url, node.url], chainId: 1);
 
@@ -239,22 +246,27 @@ void main() {
       await node.close();
     });
 
-    test('reports unavailable only when every endpoint fails transport',
-        () async {
-      final first = await FakeNode.start()..httpFailure = true;
-      final second = await FakeNode.start()..garbage = true;
-      final pool = EvmRpcPool('eth', [first.url, second.url], chainId: 1);
+    test(
+      'reports unavailable only when every endpoint fails transport',
+      () async {
+        final first = await FakeNode.start()
+          ..httpFailure = true;
+        final second = await FakeNode.start()
+          ..garbage = true;
+        final pool = EvmRpcPool('eth', [first.url, second.url], chainId: 1);
 
-      await expectLater(readBalance(pool), throwsA(isA<EvmRpcUnavailable>()));
-      pool.dispose();
-      await first.close();
-      await second.close();
-    });
+        await expectLater(readBalance(pool), throwsA(isA<EvmRpcUnavailable>()));
+        pool.dispose();
+        await first.close();
+        await second.close();
+      },
+    );
   });
 
   group('Erc20Service eth_call', () {
     test('fails over a 503 but not a revert', () async {
-      final broken = await FakeNode.start()..httpFailure = true;
+      final broken = await FakeNode.start()
+        ..httpFailure = true;
       final node = await FakeNode.start();
       final service = Erc20Service(
         rpcUrls: {'eth': broken.url},
@@ -273,7 +285,8 @@ void main() {
       );
       expect(node.requests, 1);
 
-      final reverting = await FakeNode.start()..revertMethods.add('eth_call');
+      final reverting = await FakeNode.start()
+        ..revertMethods.add('eth_call');
       final untouched = await FakeNode.start();
       final revertService = Erc20Service(
         rpcUrls: {'eth': reverting.url},
