@@ -206,6 +206,77 @@ void main() {
     expect(j.records.map((r) => r.hash), ['0xnew', '0xold']);
   });
 
+  test(
+    'a new session appends to the saved file instead of overwriting it',
+    () async {
+      final previous = journal();
+      previous.record(
+        chainKey: 'eth',
+        hash: '0xsaved',
+        kind: EvmTxKind.nativeSend,
+        from: _from,
+      );
+      await previous.flush();
+
+      // Nothing calls load() at startup: the first record of the session is what
+      // must read the file, or this session's single entry replaces the file.
+      final next = journal();
+      next.record(
+        chainKey: 'base',
+        hash: '0xfresh',
+        kind: EvmTxKind.tokenSend,
+        from: _from,
+      );
+      await next.flush();
+
+      final reloaded = journal();
+      await reloaded.load();
+      expect(reloaded.records.map((r) => r.hash), ['0xfresh', '0xsaved']);
+    },
+  );
+
+  test('a record read from the file keeps the better-known status', () async {
+    final previous = journal();
+    previous.record(
+      chainKey: 'eth',
+      hash: '0x11',
+      kind: EvmTxKind.nativeSend,
+      from: _from,
+      status: EvmTxStatus.confirmed,
+    );
+    await previous.flush();
+
+    final next = journal();
+    next.record(
+      chainKey: 'eth',
+      hash: '0x11',
+      kind: EvmTxKind.nativeSend,
+      from: _from,
+    );
+    await next.flush();
+    final reloaded = journal();
+    await reloaded.load();
+    expect(reloaded.records.single.status, EvmTxStatus.confirmed);
+  });
+
+  test('clear removes the file even when nothing loaded it first', () async {
+    final previous = journal();
+    previous.record(
+      chainKey: 'eth',
+      hash: '0xsaved',
+      kind: EvmTxKind.nativeSend,
+      from: _from,
+    );
+    await previous.flush();
+
+    final next = journal();
+    await next.clear();
+
+    final reloaded = journal();
+    await reloaded.load();
+    expect(reloaded.records, isEmpty);
+  });
+
   test('clear empties memory and the file', () async {
     final j = journal();
     j.record(

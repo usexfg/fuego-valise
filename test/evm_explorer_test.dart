@@ -39,6 +39,37 @@ void main() {
       expect(EvmExplorer.txUrl('not-a-chain', _hash), isNull);
     });
 
+    test('chains whose explorer could not be verified get no link', () {
+      // Dropped on purpose: scan.pulsechain.com is a link directory,
+      // Moonscan stopped serving Moonriver data in August 2026, and peaq
+      // documents Subscan only. A hidden link beats a broken one.
+      for (final key in ['pls', 'moonriver', 'peaq', 'rh', 'doma', 'beam']) {
+        expect(EvmExplorer.supports(key), isFalse, reason: key);
+        expect(EvmExplorer.txUrl(key, _hash), isNull, reason: key);
+      }
+    });
+
+    test('replaced explorers point at the host the chain documents', () {
+      // Cronoscan was deprecated in October 2025, Plasma never used
+      // explorer.plasma.to, and Seitrace is archived.
+      expect(
+        EvmExplorer.txUrl('cro', _hash),
+        startsWith('https://explorer.cronos.com/tx/'),
+      );
+      expect(
+        EvmExplorer.txUrl('monad', _hash),
+        startsWith('https://monadscan.com/tx/'),
+      );
+      expect(
+        EvmExplorer.txUrl('xpl', _hash),
+        startsWith('https://plasmascan.to/tx/'),
+      );
+      expect(
+        EvmExplorer.txUrl('sei', _hash),
+        startsWith('https://seiscan.io/tx/'),
+      );
+    });
+
     test('a malformed hash or address gets no link', () {
       expect(EvmExplorer.txUrl('eth', ''), isNull);
       expect(EvmExplorer.txUrl('eth', '0x1234'), isNull);

@@ -1,13 +1,25 @@
 /// Block-explorer links for the EVM chains the wallet supports.
 ///
-/// Only chains whose explorer host is known are listed. A chain that is not
-/// listed returns `null`, so a caller hides the link instead of guessing a host
-/// that would 404 or, worse, resolve to a different chain and show someone
-/// else's transaction for the same hash.
+/// Only chains whose explorer host is listed in that chain's own documentation
+/// are listed. A chain that is not listed returns `null`, so a caller hides the
+/// link instead of guessing a host that would 404 or, worse, resolve to a
+/// different chain and show someone else's transaction for the same hash.
 ///
 /// The list is hand-written because `chains.yaml` carries no explorer field:
 /// adding one would make every chain entry require a URL the generator cannot
 /// verify, and a wrong-but-present URL is worse than a missing link.
+///
+/// Checked against each chain's docs in December 2026. Hosts that could not be
+/// confirmed are deliberately absent rather than guessed:
+///
+/// - `pls`: scan.pulsechain.com is a directory of links, not an explorer, so it
+///   has no transaction page.
+/// - `moonriver`: Moonscan entered maintenance mode on 2026-08-01 and stopped
+///   serving network data, and no replacement is documented.
+/// - `peaq`: docs list Subscan only, which has no documented EVM `/tx/` path.
+///
+/// `rh`, `hyperevm`, `doma`, `beam` and `tempo` are also absent: no explorer is
+/// documented for them in the registry here, and tempo is not EVM at all.
 class EvmExplorer {
   const EvmExplorer._();
 
@@ -20,16 +32,22 @@ class EvmExplorer {
     'poly': 'https://polygonscan.com',
     'op': 'https://optimistic.etherscan.io',
     'avax': 'https://snowtrace.io',
-    'cro': 'https://cronoscan.com',
-    'monad': 'https://explorer.monad.xyz',
-    'xpl': 'https://explorer.plasma.to',
-    'pls': 'https://scan.pulsechain.com',
+    // Cronoscan was deprecated on 2025-10-06; explorer.cronos.com replaced it.
+    'cro': 'https://explorer.cronos.com',
+    // monadscan.com is the Etherscan-powered explorer in Monad's docs;
+    // monadvision.com is the other listed one, but this one has /tx/ pages.
+    'monad': 'https://monadscan.com',
+    // plasmascan.to is the explorer in Plasma's docs; explorer.plasma.to does
+    // not exist.
+    'xpl': 'https://plasmascan.to',
     'uni': 'https://uniscan.xyz',
     'bob': 'https://explorer.gobob.xyz',
     'linea': 'https://lineascan.build',
     'zksync': 'https://explorer.zksync.io',
     'ink': 'https://explorer.inkonchain.com',
-    'rsk': 'https://explorer.rsk.co',
+    // Rootstock's docs now name explorer.rootstock.io; the old explorer.rsk.co
+    // host still serves the same app.
+    'rsk': 'https://explorer.rootstock.io',
     'gnosis': 'https://gnosisscan.io',
     'flare': 'https://flarescan.com',
     'kaia': 'https://kaiascan.io',
@@ -37,9 +55,8 @@ class EvmExplorer {
     'abstract': 'https://abscan.org',
     'plume': 'https://explorer.plume.org',
     'soneium': 'https://soneium.blockscout.com',
-    'moonriver': 'https://moonriver.moonscan.io',
-    'peaq': 'https://explorer.peaq.xyz',
-    'sei': 'https://seitrace.com',
+    // Seitrace is archived; Seiscan is the explorer Sei's docs list.
+    'sei': 'https://seiscan.io',
   };
 
   /// The explorer host for [chainKey], or null when none is known.

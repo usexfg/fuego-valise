@@ -138,6 +138,9 @@ class EvmTxRecord {
 /// - [record] adds to memory and returns immediately, so it cannot fail or
 ///   delay a send that has already happened; the file write is queued behind
 ///   the previous one and its errors are swallowed.
+/// - The first write reads the file if nothing has loaded yet. Without that a
+///   new session (nothing calls [load] at startup) would replace the previous
+///   session's journal with only its own first record.
 /// - One hash is one entry. Retrying a broadcast across endpoints produces the
 ///   same hash, so a retry does not double-count a send.
 class EvmTxJournal {
@@ -185,8 +188,20 @@ class EvmTxJournal {
         for (final raw in decoded) {
           if (raw is! Map<String, dynamic>) continue;
           final record = EvmTxRecord.fromJson(raw);
-          if (record.hash.isEmpty ||
-              _indexOf(record.chainKey, record.hash) >= 0) {
+          if (record.hash.isEmpty) continue;
+          // Already in memory because a send was recorded before the file was
+          // read: keep the better-known status instead of dropping the file's.
+          final existing = _indexOf(record.chainKey, record.hash);
+          if (existing >= 0) {
+            final current = _records[existing];
+            if (record.status != EvmTxStatus.broadcast || record.note != null) {
+              _records[existing] = current.copyWith(
+                status: record.status == EvmTxStatus.broadcast
+                    ? current.status
+                    : record.status,
+                note: current.note ?? record.note,
+              );
+            }
             continue;
           }
           _records.add(record);
@@ -290,6 +305,9 @@ class EvmTxJournal {
 
   /// Drop everything, in memory and on disk.
   Future<void> clear() async {
+    // Read first, so the queued write does not load the old entries back in
+    // between the clear and the write.
+    await load();
     _records.clear();
     _persist();
     await flush();
@@ -304,7 +322,10 @@ class EvmTxJournal {
   }
 
   void _persist() {
-    _writes = _writes.then((_) => _write()).catchError((Object _) {});
+    _writes = _writes
+        .then((_) => load())
+        .then((_) => _write())
+        .catchError((Object _) {});
   }
 
   Future<void> _write() async {
