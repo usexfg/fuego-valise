@@ -4,20 +4,27 @@ import 'package:http/http.dart' as http;
 import 'package:web3dart/web3dart.dart';
 import '../models/chain_registry.g.dart';
 import '../models/erc20_token.dart';
+import 'evm_endpoint_overrides.dart';
 import 'evm_rpc_pool.dart';
+import 'evm_signer.dart';
 
 /// ERC20 service for EVM chains (33 chains at 2026-08-25).
 ///
 /// Read path uses raw `eth_call` via HTTP to avoid web3dart ABI quirks
 /// and to keep raw selector control (USDT returns non-standard bool).
-/// Write path uses web3dart's signed `sendTransaction`.
+/// Write path goes through an [EvmSigner] and the chain's [EvmRpcPool], so a
+/// local key, a watch-only address and a WalletConnect or hardware account all
+/// take the same route and a broadcast is not pinned to one provider.
 ///
 /// All amounts are base units (BigInt). Use [Erc20Amount] helpers for
 /// display <-> base conversion.
 class Erc20Service {
-  final Map<String, Web3Client> _clients = {};
   final Map<String, String> _rpcUrls = {};
   final Map<String, List<String>> _rpcUrlLists = {};
+
+  /// One pool per chain for the write path: a broadcast that only ever reached
+  /// the first endpoint could not use the second one when the first is down.
+  final Map<String, EvmRpcPool> _pools = {};
   final http.Client _http = http.Client();
 
   /// Canonical per-chain defaults — generated from chains.yaml via
@@ -37,24 +44,21 @@ class Erc20Service {
       final k = e.key.toLowerCase();
       final primary = (primaries[k] ?? e.value).trim();
       final shipped = rpcLists?[k] ?? kChainRpcLists[k] ?? [e.value];
-      _rpcUrls[k] = primary;
-      _rpcUrlLists[k] = [
-        if (primary.isNotEmpty) primary,
-        ...shipped.where((url) => url != primary),
-      ];
-      _clients[k] = Web3Client(primary, http.Client());
+      // The pair saved in swap settings wins over everything shipped, so a
+      // token transfer goes to the endpoints the user actually configured.
+      final configured = EvmEndpointOverrides.forChain(k);
+      _rpcUrls[k] = configured?.first ?? primary;
+      _rpcUrlLists[k] =
+          configured ??
+          [
+            if (primary.isNotEmpty) primary,
+            ...shipped.where((url) => url != primary),
+          ];
     }
   }
 
   List<String> _urlsFor(String chainKey) =>
       _rpcUrlLists[chainKey.toLowerCase()] ?? const [];
-
-  Web3Client _clientFor(String chainKey) {
-    final k = chainKey.toLowerCase();
-    final c = _clients[k];
-    if (c == null) throw ArgumentError('Unknown EVM chain: $chainKey');
-    return c;
-  }
 
   String rpcUrlFor(String chainKey) =>
       _rpcUrls[chainKey.toLowerCase()] ??
@@ -63,18 +67,52 @@ class Erc20Service {
 
   int chainIdFor(String chainKey) => _chainIds[chainKey.toLowerCase()] ?? 1;
 
-  void setRpcUrl(String chainKey, String rpcUrl) {
+  /// The endpoint pool a write for [chainKey] goes through.
+  EvmRpcPool poolFor(String chainKey) {
     final k = chainKey.toLowerCase();
-    final url = rpcUrl.trim().isEmpty
-        ? (_defaultRpcs[k] ?? rpcUrl)
-        : rpcUrl.trim();
-    if (url.isEmpty) return;
-    _clients[k]?.dispose();
-    // An explicit endpoint is the only one used: someone who configured their
-    // own node should not silently fall back to a public provider.
-    _rpcUrls[k] = url;
-    _rpcUrlLists[k] = [url];
-    _clients[k] = Web3Client(url, http.Client());
+    final existing = _pools[k];
+    if (existing != null) return existing;
+    final urls = _urlsFor(k);
+    if (urls.isEmpty) throw ArgumentError('No RPC URL for $chainKey');
+    final pool = EvmRpcPool(k, urls, chainId: _chainIds[k]);
+    _pools[k] = pool;
+    return pool;
+  }
+
+  void setRpcUrl(String chainKey, String rpcUrl) =>
+      setRpcUrls(chainKey, [rpcUrl]);
+
+  /// Point one chain at the given endpoints, in preference order.
+  ///
+  /// An explicit list is the only thing used: someone who configured their own
+  /// node should not silently fall back to a public provider. An empty list
+  /// restores the shipped defaults.
+  void setRpcUrls(String chainKey, List<String> rpcUrls) {
+    final k = chainKey.toLowerCase();
+    final urls = rpcUrls
+        .map((url) => url.trim())
+        .where((url) => url.isNotEmpty)
+        .toList(growable: false);
+    if (urls.isEmpty) {
+      final primary = _defaultRpcs[k];
+      if (primary == null) return;
+      _replaceEndpoints(k, [primary, ...?kChainRpcLists[k]]);
+      return;
+    }
+    _replaceEndpoints(k, urls);
+  }
+
+  void _replaceEndpoints(String k, List<String> urls) {
+    final unique = <String>[];
+    for (final url in urls) {
+      final trimmed = url.trim();
+      if (trimmed.isNotEmpty && !unique.contains(trimmed)) unique.add(trimmed);
+    }
+    if (unique.isEmpty) return;
+    _rpcUrls[k] = unique.first;
+    _rpcUrlLists[k] = unique;
+    // The cached pool still holds the endpoints this call replaced.
+    _pools.remove(k)?.dispose();
   }
 
   // ── Read: eth_call ───────────────────────────────────────────────
@@ -165,21 +203,43 @@ class Erc20Service {
     required String tokenAddress,
     required String toAddress,
     required BigInt amountBaseUnits,
-  }) async {
+  }) => transferWithSigner(
+    signer: LocalEvmSigner(privateKey),
+    chainKey: chainKey,
+    tokenAddress: tokenAddress,
+    toAddress: toAddress,
+    amountBaseUnits: amountBaseUnits,
+  );
+
+  /// `transfer(to, amount)` sent by whichever signer the account uses.
+  ///
+  /// A watch-only signer refuses before any request is made, and an external
+  /// signer hands the same calldata to its bridge instead of broadcasting here.
+  Future<String> transferWithSigner({
+    required EvmSigner signer,
+    required String chainKey,
+    required String tokenAddress,
+    required String toAddress,
+    required BigInt amountBaseUnits,
+  }) {
     _assertAddress(tokenAddress, 'tokenAddress');
     _assertAddress(toAddress, 'toAddress');
+    _assertAddress(signer.address, 'signer.address');
     if (amountBaseUnits <= BigInt.zero) {
       throw ArgumentError('amount must be > 0');
     }
-    final client = _clientFor(chainKey);
-    final creds = EthPrivateKey.fromHex(_strip0x(privateKey));
-    final token = EthereumAddress.fromHex(tokenAddress);
-    final to = EthereumAddress.fromHex(toAddress);
-    final data = _encodeTransfer(to, amountBaseUnits);
-    return client.sendTransaction(
-      creds,
-      Transaction(to: token, data: Uint8List.fromList(data)),
+    final data = _encodeTransfer(
+      EthereumAddress.fromHex(toAddress),
+      amountBaseUnits,
+    );
+    return signer.send(
+      pool: poolFor(chainKey),
       chainId: chainIdFor(chainKey),
+      transaction: Transaction(
+        from: EthereumAddress.fromHex(signer.address),
+        to: EthereumAddress.fromHex(tokenAddress),
+        data: Uint8List.fromList(data),
+      ),
     );
   }
 
@@ -189,21 +249,40 @@ class Erc20Service {
     required String tokenAddress,
     required String spender,
     required BigInt amountBaseUnits,
-  }) async {
+  }) => approveWithSigner(
+    signer: LocalEvmSigner(privateKey),
+    chainKey: chainKey,
+    tokenAddress: tokenAddress,
+    spender: spender,
+    amountBaseUnits: amountBaseUnits,
+  );
+
+  /// `approve(spender, amount)` sent by whichever signer the account uses.
+  Future<String> approveWithSigner({
+    required EvmSigner signer,
+    required String chainKey,
+    required String tokenAddress,
+    required String spender,
+    required BigInt amountBaseUnits,
+  }) {
     _assertAddress(tokenAddress, 'tokenAddress');
     _assertAddress(spender, 'spender');
+    _assertAddress(signer.address, 'signer.address');
     if (amountBaseUnits < BigInt.zero) {
       throw ArgumentError('amount must be >= 0');
     }
-    final client = _clientFor(chainKey);
-    final creds = EthPrivateKey.fromHex(_strip0x(privateKey));
-    final token = EthereumAddress.fromHex(tokenAddress);
-    final sp = EthereumAddress.fromHex(spender);
-    final data = _encodeApprove(sp, amountBaseUnits);
-    return client.sendTransaction(
-      creds,
-      Transaction(to: token, data: Uint8List.fromList(data)),
+    final data = _encodeApprove(
+      EthereumAddress.fromHex(spender),
+      amountBaseUnits,
+    );
+    return signer.send(
+      pool: poolFor(chainKey),
       chainId: chainIdFor(chainKey),
+      transaction: Transaction(
+        from: EthereumAddress.fromHex(signer.address),
+        to: EthereumAddress.fromHex(tokenAddress),
+        data: Uint8List.fromList(data),
+      ),
     );
   }
 
@@ -393,8 +472,6 @@ class Erc20Service {
   static String _bytesToHex(Uint8List bytes) =>
       bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
 
-  static String _strip0x(String s) => s.startsWith('0x') ? s.substring(2) : s;
-
   static void _assertAddress(String addr, String label) {
     if (!RegExp(r'^0x[0-9a-fA-F]{40}$').hasMatch(addr)) {
       throw ArgumentError('$label must be 0x 20-byte hex, got: $addr');
@@ -450,10 +527,10 @@ class Erc20Service {
   }
 
   void dispose() {
-    for (final c in _clients.values) {
-      c.dispose();
+    for (final pool in _pools.values) {
+      pool.dispose();
     }
-    _clients.clear();
+    _pools.clear();
     _http.close();
   }
 }

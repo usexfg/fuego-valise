@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../bloc/erc20/erc20_cubit.dart';
 import '../../models/erc20_token.dart';
 import '../../services/custom_token_store.dart';
+import '../../services/evm_account_service.dart';
 import '../../utils/theme.dart';
 
 class TokenOverviewScreen extends StatefulWidget {
@@ -32,7 +33,11 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
-      create: (_) => Erc20Cubit(),
+      // With the account registry available, transfers and approvals run
+      // through the active account's signer: a local key, an external
+      // (WalletConnect/hardware) account, or a watch-only account that refuses.
+      create: (context) =>
+          Erc20Cubit(accounts: context.read<EvmAccountService>()),
       child: Scaffold(
         backgroundColor: AppTheme.backgroundColor,
         appBar: AppBar(
@@ -694,9 +699,14 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
     final to = _toCtrl.text.trim();
     final amount = _amountCtrl.text.trim();
     final pk = _pkCtrl.text.trim();
-    if (to.isEmpty || amount.isEmpty || pk.isEmpty) {
+    final hasAccount = context.read<EvmAccountService>().activeAccount != null;
+    if (to.isEmpty || amount.isEmpty || (pk.isEmpty && !hasAccount)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Fill to, amount, and private key')),
+        const SnackBar(
+          content: Text(
+            'Fill in the recipient and amount, then add an EVM wallet or paste a key',
+          ),
+        ),
       );
       return;
     }
@@ -732,9 +742,12 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
     final amount = _amountCtrl.text.trim().isEmpty
         ? '1000000'
         : _amountCtrl.text.trim();
-    if (pk.isEmpty) {
+    final hasAccount = context.read<EvmAccountService>().activeAccount != null;
+    if (pk.isEmpty && !hasAccount) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter private key to approve')),
+        const SnackBar(
+          content: Text('Add an EVM wallet or paste a private key to approve'),
+        ),
       );
       return;
     }

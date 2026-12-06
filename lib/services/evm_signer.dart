@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:web3dart/web3dart.dart';
 
 import 'evm_rpc_pool.dart';
@@ -58,30 +60,31 @@ class LocalEvmSigner extends EvmSigner {
   @override
   String get address => _credentials.address.hexEip55;
 
+  /// Tip used when no endpoint suggests one: 1 gwei, low enough to be
+  /// accepted on every chain this app supports and high enough to be mined.
+  static final BigInt defaultPriorityFeeWei = BigInt.from(1000000000);
+
   @override
   Future<String> send({
     required EvmRpcPool pool,
     required int chainId,
     required Transaction transaction,
   }) async {
-    final client = pool.primaryClient;
-    if (client == null) {
-      throw EvmRpcUnavailable(pool.chain, 'no endpoint configured');
-    }
-    var signed = await client.signTransaction(
-      _credentials,
-      transaction,
-      chainId: chainId,
+    final prepared = await fillTransactionDefaults(
+      pool: pool,
+      transaction: transaction,
+      from: transaction.from ?? _credentials.address,
     );
+    var signed = signTransactionRaw(prepared, _credentials, chainId: chainId);
     // web3dart returns the EIP-1559 payload without its transaction-type byte;
     // broadcasting that is rejected as a malformed legacy transaction. Its own
     // sendTransaction() prepends 0x02 for the same reason.
-    if (transaction.isEIP1559) {
+    if (prepared.isEIP1559) {
       signed = prependTransactionType(0x02, signed);
     }
-    // Rebroadcasting the same signed bytes is idempotent (same hash, same
-    // nonce), so failover here cannot produce a second transaction.
-    return pool.read((candidate) => candidate.sendRawTransaction(signed));
+    // Broadcasting already-signed bytes is idempotent (same hash, same nonce),
+    // so moving to the next endpoint cannot produce a second transaction.
+    return pool.broadcast(signed);
   }
 
   static EthPrivateKey _parse(String privateKeyHex) {
@@ -161,6 +164,96 @@ class ExternalEvmSigner extends EvmSigner {
     chainId: chainId,
     transaction: describeTransaction(transaction),
   );
+}
+
+/// Fill the fields a transaction cannot be signed without.
+///
+/// A caller that hands over [Transaction] with only `to`/`value`/`data` is the
+/// normal case in this app, and signing that unchanged produces a transaction
+/// with nonce 0 that every node rejects (or worse, replays an old slot). So:
+///
+/// - nonce comes from `eth_getTransactionCount` at `pending`, not `latest`, or
+///   two sends in a row reuse the same nonce;
+/// - gas units come from `eth_estimateGas` against the same endpoint set, so a
+///   call that would revert fails here, before any gas is spent;
+/// - fees follow the chain: an EIP-1559 block gets `maxFeePerGas =
+///   2 × baseFee + tip` (a fee that survives six blocks of base-fee growth),
+///   a pre-1559 block gets `eth_gasPrice`. A caller who sets any fee field is
+///   left alone, and `gasPrice` means a legacy transaction on purpose.
+///
+/// Every one of these goes through [EvmRpcPool], so each read fails over
+/// instead of depending on the first endpoint being up.
+Future<Transaction> fillTransactionDefaults({
+  required EvmRpcPool pool,
+  required Transaction transaction,
+  required EthereumAddress from,
+}) async {
+  // RLP cannot encode an absent value or data field, so they are defaulted
+  // before anything else; a native transfer simply carries no data.
+  var prepared = transaction.copyWith(
+    value: transaction.value ?? EtherAmount.zero(),
+    data: transaction.data ?? Uint8List(0),
+  );
+  if (prepared.nonce == null) {
+    final nonce = await pool.read(
+      (client) =>
+          client.getTransactionCount(from, atBlock: const BlockNum.pending()),
+    );
+    prepared = prepared.copyWith(nonce: nonce);
+  }
+  // Fees before gas: some nodes refuse to estimate without a price, so the
+  // estimate has to carry whatever the fee step decided.
+  if (prepared.gasPrice == null) {
+    final baseFee = await pool
+        .read((client) => client.getBlockInformation())
+        .then((block) => block.baseFeePerGas?.getInWei);
+    if (baseFee == null) {
+      // Pre-1559 chain: a max fee would be ignored at best, rejected at worst.
+      final gasPrice = await pool.read((client) => client.getGasPrice());
+      prepared = prepared.copyWith(gasPrice: gasPrice);
+    } else {
+      final tip =
+          prepared.maxPriorityFeePerGas?.getInWei ??
+          await _suggestPriorityFee(pool);
+      final maxFee =
+          prepared.maxFeePerGas?.getInWei ?? (baseFee * BigInt.two + tip);
+      prepared = prepared.copyWith(
+        maxPriorityFeePerGas: EtherAmount.inWei(tip),
+        maxFeePerGas: EtherAmount.inWei(maxFee),
+      );
+    }
+  }
+
+  if (prepared.maxGas == null) {
+    final gas = await pool.read(
+      (client) => client.estimateGas(
+        sender: from,
+        to: prepared.to,
+        value: prepared.value,
+        data: prepared.data,
+        gasPrice: prepared.gasPrice,
+      ),
+    );
+    prepared = prepared.copyWith(maxGas: gas.toInt());
+  }
+  return prepared;
+}
+
+/// `eth_maxPriorityFeePerGas` when the endpoint offers it, else the default.
+///
+/// Endpoints that do not implement the method answer with a JSON-RPC error, so
+/// this never marks the endpoint down and never blocks a send.
+Future<BigInt> _suggestPriorityFee(EvmRpcPool pool) async {
+  try {
+    final raw = await pool.rpc('eth_maxPriorityFeePerGas');
+    if (raw is String && raw.startsWith('0x')) {
+      final clean = raw.substring(2);
+      if (clean.isNotEmpty) return BigInt.parse(clean, radix: 16);
+    }
+  } on Object {
+    // Not every chain implements the method; the default is the fallback.
+  }
+  return LocalEvmSigner.defaultPriorityFeeWei;
 }
 
 String _hexData(List<int> bytes) =>

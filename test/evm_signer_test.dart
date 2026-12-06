@@ -11,17 +11,35 @@ const _to = '0x2222222222222222222222222222222222222222';
 const _hash =
     '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 
-/// Minimal JSON-RPC node: chain id plus a broadcast that echoes [_hash].
+/// Minimal JSON-RPC node: chain id, fee/gas/nonce answers, and a broadcast
+/// that echoes [_hash].
 class SigningNode {
-  SigningNode._(this._server);
+  SigningNode._(this._server, {this.status = 200, this.supports1559 = true});
 
   final HttpServer _server;
+
+  /// HTTP status to answer with; anything but 200 simulates a provider outage.
+  final int status;
+
+  /// Whether `eth_getBlockByNumber` carries a base fee (EIP-1559 chain).
+  final bool supports1559;
+
   int broadcasts = 0;
   String? lastRawTransaction;
 
-  static Future<SigningNode> start() async {
+  /// Every method the node was asked for, in order.
+  final List<String> calls = [];
+
+  static Future<SigningNode> start({
+    int status = 200,
+    bool supports1559 = true,
+  }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final node = SigningNode._(server);
+    final node = SigningNode._(
+      server,
+      status: status,
+      supports1559: supports1559,
+    );
     server.listen(node._handle);
     return node;
   }
@@ -33,10 +51,30 @@ class SigningNode {
     final call = jsonDecode(body) as Map<String, dynamic>;
     final method = call['method'] as String?;
     final params = (call['params'] as List<dynamic>?) ?? const [];
+    calls.add(method ?? '');
+    request.response.statusCode = status;
+    if (status != 200) {
+      request.response.write('upstream unavailable');
+      await request.response.close();
+      return;
+    }
     Object? result;
     switch (method) {
       case 'eth_chainId':
         result = '0x1';
+      case 'eth_getTransactionCount':
+        result = '0x7';
+      case 'eth_estimateGas':
+        result = '0x5208';
+      case 'eth_maxPriorityFeePerGas':
+        result = '0x3b9aca00';
+      case 'eth_gasPrice':
+        result = '0x77359400';
+      case 'eth_getBlockByNumber':
+        result = {
+          'timestamp': '0x0',
+          if (supports1559) 'baseFeePerGas': '0x3b9aca00',
+        };
       case 'eth_sendRawTransaction':
         broadcasts++;
         lastRawTransaction = params.first as String?;
@@ -82,6 +120,13 @@ class FakeBridge implements ExternalSignerBridge {
   Future<void> disconnect() async => disconnected = true;
 }
 
+/// Only what the caller knows: recipient and amount. Nonce, gas and fees are
+/// the signer's job.
+Transaction _bareTransfer() => Transaction(
+  to: EthereumAddress.fromHex(_to),
+  value: EtherAmount.inWei(BigInt.from(1000)),
+);
+
 Transaction _fundedTransfer() => Transaction(
   to: EthereumAddress.fromHex(_to),
   value: EtherAmount.inWei(BigInt.from(1000)),
@@ -125,6 +170,65 @@ void main() {
       expect(node.lastRawTransaction, startsWith('0x02'));
       pool.dispose();
       await node.close();
+    });
+
+    test('fills nonce, gas and both fees through the pool', () async {
+      final node = await SigningNode.start();
+      final pool = EvmRpcPool('eth', [node.url], chainId: 1);
+      final signer = LocalEvmSigner('0' * 63 + '1');
+
+      final hash = await signer.send(
+        pool: pool,
+        chainId: 1,
+        transaction: _bareTransfer(),
+      );
+
+      expect(hash, _hash);
+      expect(node.broadcasts, 1);
+      // A transaction signed without these would carry nonce 0 and no gas
+      // limit, which every node rejects.
+      expect(node.calls, contains('eth_getTransactionCount'));
+      expect(node.calls, contains('eth_estimateGas'));
+      expect(node.calls, contains('eth_getBlockByNumber'));
+      expect(node.calls, contains('eth_maxPriorityFeePerGas'));
+      expect(node.lastRawTransaction, startsWith('0x02'));
+      pool.dispose();
+      await node.close();
+    });
+
+    test('prices a pre-1559 chain as a legacy transaction', () async {
+      final node = await SigningNode.start(supports1559: false);
+      final pool = EvmRpcPool('eth', [node.url], chainId: 1);
+      final signer = LocalEvmSigner('0' * 63 + '1');
+
+      await signer.send(pool: pool, chainId: 1, transaction: _bareTransfer());
+
+      // No base fee on the block: a typed transaction would be rejected, so
+      // the signer must fall back to eth_gasPrice and a legacy payload.
+      expect(node.calls, contains('eth_gasPrice'));
+      expect(node.lastRawTransaction, isNot(startsWith('0x02')));
+      pool.dispose();
+      await node.close();
+    });
+
+    test('broadcasts to the next endpoint when the first is down', () async {
+      final dead = await SigningNode.start(status: 503);
+      final live = await SigningNode.start();
+      final pool = EvmRpcPool('eth', [dead.url, live.url], chainId: 1);
+      final signer = LocalEvmSigner('0' * 63 + '1');
+
+      final hash = await signer.send(
+        pool: pool,
+        chainId: 1,
+        transaction: _bareTransfer(),
+      );
+
+      expect(hash, _hash);
+      expect(dead.broadcasts, 0);
+      expect(live.broadcasts, 1);
+      pool.dispose();
+      await dead.close();
+      await live.close();
     });
   });
 

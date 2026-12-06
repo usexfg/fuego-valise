@@ -1,7 +1,10 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import '../../services/evm_account_service.dart';
+import '../../services/evm_endpoint_overrides.dart';
 import '../../models/chain_registry.g.dart';
 import '../../models/network_config.dart';
 import '../../services/swap_config_service.dart';
@@ -54,6 +57,7 @@ class SwapSettingsScreen extends StatefulWidget {
 
 class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
   final SwapConfigService _swapService = SwapConfigService();
+  late final EvmAccountService _accountService;
   final FlutterSecureStorage _secureStorage = const FlutterSecureStorage();
   final Map<String, TextEditingController> _wifControllers = {};
   final Map<String, TextEditingController> _serverControllers = {};
@@ -66,6 +70,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
   final Map<String, TextEditingController> _checkpointHeightControllers = {};
   final Map<String, TextEditingController> _checkpointHashControllers = {};
   final Map<String, TextEditingController> _rpcControllers = {};
+  final Map<String, TextEditingController> _rpcFallbackControllers = {};
   final Map<String, TextEditingController> _chainIdControllers = {};
   final Map<String, TextEditingController> _htlcRegistryControllers = {};
   final Map<String, TextEditingController> _ptlcRegistryControllers = {};
@@ -85,6 +90,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _accountService = context.read<EvmAccountService>();
     if (!_isTestnet) {
       for (final chain in SwapConfigService.utxoSwapChains) {
         _initUtxoChain(chain);
@@ -94,10 +100,14 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       _wifControllers[chain] = TextEditingController();
       _serverControllers[chain] = TextEditingController();
       _serverLists[chain] = [];
-      if (_defaultRpcUrls.containsKey(chain))
+      if (_defaultRpcUrls.containsKey(chain)) {
         _rpcControllers[chain] = TextEditingController(
           text: _defaultRpcUrls[chain]!,
         );
+        if (chain != 'sol') {
+          _rpcFallbackControllers[chain] = TextEditingController();
+        }
+      }
       if (chain != 'sol') {
         _chainIdControllers[chain] = TextEditingController(
           text: _isTestnet ? '' : kChainIds[chain]!.toString(),
@@ -153,6 +163,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
     for (final c in _wifControllers.values) c.dispose();
     for (final c in _serverControllers.values) c.dispose();
     for (final c in _rpcControllers.values) c.dispose();
+    for (final c in _rpcFallbackControllers.values) c.dispose();
     for (final c in _chainIdControllers.values) c.dispose();
     for (final c in _htlcRegistryControllers.values) c.dispose();
     for (final c in _ptlcRegistryControllers.values) c.dispose();
@@ -210,7 +221,22 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       final rpcUrl = await _secureStorage.read(key: 'swap_rpc_url_$chain');
       if (rpcUrl != null && rpcUrl.isNotEmpty)
         _rpcControllers[chain]!.text = rpcUrl;
+      final fallbackUrl = await _secureStorage.read(
+        key: SwapConfigService.rpcFallbackStorageKey(chain),
+      );
+      if (fallbackUrl != null && fallbackUrl.isNotEmpty) {
+        _rpcFallbackControllers[chain]?.text = fallbackUrl;
+      }
       if (chain != 'sol') {
+        // Wallet services are built in several places, so the saved pair is
+        // recorded here for every one of them, not just for this screen.
+        EvmEndpointOverrides.remember(
+          chain,
+          SwapConfigService.walletEndpoints(
+            primary: rpcUrl,
+            fallback: fallbackUrl,
+          ),
+        );
         final chainId = await _secureStorage.read(key: 'swap_chain_id_$chain');
         if (chainId != null && chainId.isNotEmpty) {
           _chainIdControllers[chain]!.text = chainId;
@@ -246,8 +272,29 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
     }
     final xfgKey = await _secureStorage.read(key: 'swap_xfg_secret_key');
     if (xfgKey != null) _xfgSecretController.text = xfgKey;
+    await _prefillFromWalletAccount();
     _swapdRunning = _swapService.isRunning;
     if (mounted) setState(() {});
+  }
+
+  /// A wallet the app already holds should not be pasted in by hand again.
+  ///
+  /// Only the active account's own chain is filled, and only while its field
+  /// is still empty, so typed input is never overwritten and chains the user
+  /// has not touched stay unconfigured. The key is never logged.
+  Future<void> _prefillFromWalletAccount() async {
+    final account = _accountService.activeAccount;
+    if (account == null) return;
+    final wif = _wifControllers[account.chainKey];
+    if (wif == null || wif.text.isNotEmpty) return;
+    final key = await _accountService.getPrivateKey();
+    if (key == null || key.isEmpty) return;
+    wif.text = key;
+    final chainId = _chainIdControllers[account.chainKey];
+    if (chainId != null && chainId.text.isEmpty) {
+      final known = kChainIds[account.chainKey];
+      if (known != null) chainId.text = '$known';
+    }
   }
 
   Future<SwapChainConfig?> _saveUtxoChain(String chain) async {
@@ -304,25 +351,22 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
     for (final chain in _evmSwapChainKeys) {
       final wif = _wifControllers[chain]!.text.trim();
       final rpcUrl = _rpcControllers[chain]?.text.trim() ?? '';
+      final rpcUrlFallback = _rpcFallbackControllers[chain]?.text.trim() ?? '';
       final chainIdText = _chainIdControllers[chain]!.text.trim();
       final htlcRegistry = _htlcRegistryControllers[chain]!.text.trim();
       final ptlcRegistry = _ptlcRegistryControllers[chain]!.text.trim();
-      if (wif.isEmpty &&
-          rpcUrl.isEmpty &&
-          chainIdText.isEmpty &&
-          htlcRegistry.isEmpty &&
-          ptlcRegistry.isEmpty) {
-        continue;
-      }
+      // No key means this chain is not part of the swap config, which is the
+      // same rule buildConfig applies. The RPC and chain ID are prefilled from
+      // the registry, so their presence says nothing about user intent.
+      if (wif.isEmpty) continue;
       if (wif.length != 64 || !RegExp(r'^[0-9a-fA-F]+$').hasMatch(wif)) {
         _showError('${chain.toUpperCase()} key must be 64-char hex');
         return null;
       }
-      final uri = Uri.tryParse(rpcUrl);
-      if (uri == null ||
-          uri.host.isEmpty ||
-          (uri.scheme != 'http' && uri.scheme != 'https')) {
-        _showError('${chain.toUpperCase()} RPC must be an HTTP(S) URL');
+      if (!SwapConfigService.isUsableRpcUrl(rpcUrl)) {
+        _showError(
+          '${chain.toUpperCase()} RPC must be https (http only on this machine)',
+        );
         return null;
       }
       final chainId = int.tryParse(chainIdText);
@@ -332,6 +376,13 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       }
       if (!_isTestnet && chainId != kChainIds[chain]) {
         _showError('${chain.toUpperCase()} chain ID does not match mainnet');
+        return null;
+      }
+      if (rpcUrlFallback.isNotEmpty &&
+          !SwapConfigService.isUsableRpcUrl(rpcUrlFallback)) {
+        _showError(
+          '${chain.toUpperCase()} fallback RPC must be https (http only on this machine)',
+        );
         return null;
       }
       if (!RegExp(r'^0x[0-9a-fA-F]{40}$').hasMatch(htlcRegistry)) {
@@ -346,6 +397,10 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       await _secureStorage.write(key: 'swap_wif_$chain', value: wif);
       await _secureStorage.write(key: 'swap_rpc_url_$chain', value: rpcUrl);
       await _secureStorage.write(
+        key: SwapConfigService.rpcFallbackStorageKey(chain),
+        value: rpcUrlFallback,
+      );
+      await _secureStorage.write(
         key: 'swap_chain_id_$chain',
         value: '$chainId',
       );
@@ -357,9 +412,19 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
         key: 'swap_ptlc_registry_$chain',
         value: ptlcRegistry,
       );
+      // The wallet's reads and broadcasts use both endpoints; xfg-swapd still
+      // receives the primary only, because it takes one URL per chain.
+      EvmEndpointOverrides.remember(
+        chain,
+        SwapConfigService.walletEndpoints(
+          primary: rpcUrl,
+          fallback: rpcUrlFallback,
+        ),
+      );
       chains[chain] = SwapChainConfig(
         wif: wif,
         rpcUrl: rpcUrl,
+        rpcUrlFallback: rpcUrlFallback.isEmpty ? null : rpcUrlFallback,
         chainId: chainId,
         htlcRegistry: htlcRegistry,
         ptlcRegistry: ptlcRegistry.isEmpty ? null : ptlcRegistry,
@@ -1264,6 +1329,52 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
                       : 'RPC transport and deployment identity are both required before the daemon can expose this pair as ready.',
                   style: TextStyle(color: AppTheme.textSecondary, fontSize: 11),
                 ),
+                if (!isSol) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'Fallback JSON-RPC Endpoint (optional)',
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _rpcFallbackControllers[chain],
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: InputDecoration(
+                      hintText: 'https://...',
+                      hintStyle: TextStyle(
+                        color: AppTheme.textSecondary.withOpacity(0.5),
+                        fontFamily: 'IBMPlexMono',
+                        fontSize: 13,
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderSide: BorderSide(
+                          color: AppTheme.textSecondary.withOpacity(0.3),
+                        ),
+                      ),
+                      focusedBorder: const OutlineInputBorder(
+                        borderSide: BorderSide(color: AppTheme.primaryColor),
+                      ),
+                    ),
+                    style: const TextStyle(
+                      color: AppTheme.textPrimary,
+                      fontFamily: 'IBMPlexMono',
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Used only when the primary endpoint fails; xfg-swapd itself uses the primary URL.',
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 if (isSol) ...[
                   _buildConfigInput(

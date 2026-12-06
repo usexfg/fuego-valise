@@ -10,6 +10,7 @@ import '../../models/swap_models.dart';
 import '../../services/bitcoin_reserve_proof.dart';
 import '../../services/reserve_proof_service.dart';
 import '../../services/security_service.dart';
+import '../../services/evm_signer.dart';
 import '../../services/swap_daemon_client.dart';
 import '../../services/web3_multi_chain_service.dart';
 
@@ -201,27 +202,10 @@ class DexCubit extends Cubit<DexState> {
   }
 
   void switchEvmChain(String chain) {
-    if (_web3 == null) return;
-    final k = chain.toLowerCase();
-    // Use per-chain routing — setEthRpc only affects ETH mainnet, not L2s
-    switch (k) {
-      case 'arb':
-        _web3!.setEvmRpc('arb', Web3MultiChainService.defaultArbRpc);
-        break;
-      case 'base':
-        _web3!.setEvmRpc('base', Web3MultiChainService.defaultBaseRpc);
-        break;
-      case 'bsc':
-        _web3!.setEvmRpc('bsc', Web3MultiChainService.defaultBscRpc);
-        break;
-      case 'poly':
-        _web3!.setEvmRpc('poly', Web3MultiChainService.defaultPolyRpc);
-        break;
-      case 'eth':
-      default:
-        _web3!.setEvmRpc('eth', Web3MultiChainService.defaultEthRpc);
-        break;
-    }
+    // Deliberately does no endpoint work. Every chain's pool already carries
+    // its endpoints (the pair saved in swap settings, or the shipped list), so
+    // pointing the chain at a single default here would throw the fallback
+    // away right before the send that needs it.
   }
 
   /// ERC20 helpers delegated to Web3MultiChainService.erc20.
@@ -254,10 +238,15 @@ class DexCubit extends Cubit<DexState> {
     required String tokenAddress,
     required String owner,
     required String spender,
-    required String privateKey,
+    required EvmSigner signer,
     required BigInt amountBaseUnits,
   }) async {
     if (_web3 == null) throw StateError('Web3 not configured');
+    if (owner.toLowerCase() != signer.address.toLowerCase()) {
+      throw StateError(
+        'The allowance owner $owner does not match the signer ${signer.address}',
+      );
+    }
     final current = await erc20Allowance(
       chain: chain,
       tokenAddress: tokenAddress,
@@ -265,8 +254,8 @@ class DexCubit extends Cubit<DexState> {
       spender: spender,
     );
     if (current >= amountBaseUnits) return 'already-approved';
-    return _web3!.approveErc20(
-      privateKey: privateKey,
+    return _web3!.approveErc20WithSigner(
+      signer: signer,
       tokenAddress: tokenAddress,
       spender: spender,
       amountBaseUnits: amountBaseUnits,
@@ -1364,7 +1353,7 @@ class DexCubit extends Cubit<DexState> {
   }
 
   Future<void> evmLockHtlc({
-    required String privateKey,
+    required EvmSigner signer,
     required String htlcAddress,
     required String hashlock,
     required int timelock,
@@ -1379,7 +1368,7 @@ class DexCubit extends Cubit<DexState> {
     try {
       switchEvmChain(chain);
       final txHash = await _web3!.lockHtlc(
-        privateKey: privateKey,
+        signer: signer,
         htlcAddress: htlcAddress,
         hashlock: hashlock,
         timelock: timelock,
@@ -1399,7 +1388,7 @@ class DexCubit extends Cubit<DexState> {
   }
 
   Future<void> evmClaimHtlc({
-    required String privateKey,
+    required EvmSigner signer,
     required String htlcAddress,
     required String preimage,
     String chain = 'eth',
@@ -1409,7 +1398,7 @@ class DexCubit extends Cubit<DexState> {
     try {
       switchEvmChain(chain);
       final txHash = await _web3!.claimHtlc(
-        privateKey: privateKey,
+        signer: signer,
         htlcAddress: htlcAddress,
         preimage: preimage,
         chain: chain,
@@ -1421,7 +1410,7 @@ class DexCubit extends Cubit<DexState> {
   }
 
   Future<void> evmRefundHtlc({
-    required String privateKey,
+    required EvmSigner signer,
     required String htlcAddress,
     String chain = 'eth',
   }) async {
@@ -1430,7 +1419,7 @@ class DexCubit extends Cubit<DexState> {
     try {
       switchEvmChain(chain);
       final txHash = await _web3!.refundHtlc(
-        privateKey: privateKey,
+        signer: signer,
         htlcAddress: htlcAddress,
         chain: chain,
       );

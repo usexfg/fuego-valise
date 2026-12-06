@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
 import 'package:web3dart/json_rpc.dart';
@@ -71,9 +72,9 @@ class _WrongChain implements Exception {
 ///   elsewhere ([EvmRpcRejected]).
 /// - A failing endpoint is skipped for [cooldown] instead of costing a timeout
 ///   on every later call.
-/// - Only calls whose repeat is harmless go through [read]. A broadcast is not
-///   retried: signing again on a second endpoint could produce a second
-///   transaction, so writes use [primaryClient] and the user decides to retry.
+/// - Retries only ever cover work whose repeat cannot change the outcome: a
+///   read, or the broadcast of already-signed bytes (same nonce, same hash).
+///   Signing is never repeated, so a second transaction cannot appear.
 ///
 /// A single provider is still a trust assumption. Reads that decide whether a
 /// swap may proceed (lock state, confirmations) belong on two independent
@@ -103,6 +104,7 @@ class EvmRpcPool {
   final DateTime Function() clock;
 
   final Map<String, Web3Client> _clients = {};
+  final Map<String, _EndpointRpc> _rpcs = {};
   final Map<String, http.Client> _transports = {};
   final Map<String, DateTime> _downUntil = {};
   final Set<String> _rejected = {};
@@ -114,13 +116,6 @@ class EvmRpcPool {
   List<String> get live =>
       urls.where((url) => !_rejected.contains(url)).toList(growable: false);
 
-  /// The endpoint a write should be sent to. Null when none is configured.
-  Web3Client? get primaryClient {
-    final candidates = live;
-    if (candidates.isEmpty) return null;
-    return _clientFor(candidates.first);
-  }
-
   List<String> get _ordered {
     bool down(String url) => _downUntil[url]?.isAfter(clock()) ?? false;
     final ready = live.where((url) => !down(url));
@@ -128,11 +123,13 @@ class EvmRpcPool {
     return [...ready, ...cooling];
   }
 
-  Web3Client _clientFor(String url) => _clients.putIfAbsent(url, () {
-    final transport = http.Client();
-    _transports[url] = transport;
-    return Web3Client.custom(_EndpointRpc(url, transport));
-  });
+  Web3Client _clientFor(String url) =>
+      _clients.putIfAbsent(url, () => Web3Client.custom(_rpcFor(url)));
+
+  _EndpointRpc _rpcFor(String url) => _rpcs.putIfAbsent(
+    url,
+    () => _EndpointRpc(url, _transports.putIfAbsent(url, () => http.Client())),
+  );
 
   /// Run a read against the first endpoint that answers, verifying its chain
   /// id once per session. Throws [EvmRpcUnavailable] when none answers and
@@ -168,6 +165,52 @@ class EvmRpcPool {
     throw EvmRpcUnavailable(chain, last);
   }
 
+  /// A raw JSON-RPC call with the same failover and error rules as [read].
+  ///
+  /// Fee suggestions are not wrapped by web3dart, and hard-coding them would
+  /// mean quoting a price no endpoint agreed to.
+  Future<Object?> rpc(String method, [List<Object?> params = const []]) async {
+    Object? last;
+    for (final url in _ordered) {
+      final endpoint = _rpcFor(url);
+      try {
+        await _acceptChainIdRaw(url, endpoint);
+        final response = await endpoint.call(
+          method,
+          List<Object?>.from(params),
+        );
+        _downUntil.remove(url);
+        return response.result;
+      } on _WrongChain catch (error) {
+        _rejected.add(url);
+        last = error;
+      } on RPCError catch (error) {
+        throw EvmRpcRejected(chain, url, error.toString());
+      } on EvmEndpointHttpFailure catch (error) {
+        last = error;
+        _cool(url);
+      } on FormatException catch (error) {
+        last = error;
+        _cool(url);
+      } on Object catch (error) {
+        if (!_isTransportFailure(error)) rethrow;
+        last = error;
+        _cool(url);
+      }
+    }
+    throw EvmRpcUnavailable(chain, last);
+  }
+
+  /// Send already-signed bytes to the first endpoint that accepts them.
+  ///
+  /// Unlike signing, this is safe to move on from: the bytes carry a fixed
+  /// nonce and signature, so every endpoint that accepts them produces the
+  /// same transaction hash. A JSON-RPC error (nonce too low, already known,
+  /// insufficient funds) is the chain's verdict and is thrown unchanged as
+  /// [EvmRpcRejected], because asking a second provider would only repeat it.
+  Future<String> broadcast(Uint8List signedTransaction) =>
+      read((client) => client.sendRawTransaction(signedTransaction));
+
   Future<void> _acceptChainId(String url, Web3Client client) async {
     final expected = chainId;
     if (expected == null || _verified.contains(url)) return;
@@ -178,6 +221,23 @@ class EvmRpcPool {
     _verified.add(url);
   }
 
+  Future<void> _acceptChainIdRaw(String url, _EndpointRpc endpoint) async {
+    final expected = chainId;
+    if (expected == null || _verified.contains(url)) return;
+    final response = await endpoint.call('eth_chainId');
+    final raw = response.result;
+    final answered = raw is String ? _hexToInt(raw).toInt() : -1;
+    if (answered != expected) {
+      throw _WrongChain('$url answers chain id $answered, expected $expected');
+    }
+    _verified.add(url);
+  }
+
+  static BigInt _hexToInt(String hex) {
+    final clean = hex.startsWith('0x') ? hex.substring(2) : hex;
+    return clean.isEmpty ? BigInt.zero : BigInt.parse(clean, radix: 16);
+  }
+
   void _cool(String url) => _downUntil[url] = clock().add(cooldown);
 
   void dispose() {
@@ -185,6 +245,7 @@ class EvmRpcPool {
       client.dispose();
     }
     _clients.clear();
+    _rpcs.clear();
     for (final transport in _transports.values) {
       transport.close();
     }

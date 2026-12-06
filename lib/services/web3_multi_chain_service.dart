@@ -1,6 +1,5 @@
 import 'dart:developer' as dev;
 import 'dart:typed_data';
-import 'package:http/http.dart' as http;
 import 'package:web3dart/web3dart.dart';
 import 'package:solana/solana.dart' as solana;
 import 'package:solana/base58.dart';
@@ -8,7 +7,9 @@ import 'package:solana/encoder.dart' as solana_encoder;
 import '../models/chain_registry.g.dart';
 import '../models/erc20_token.dart';
 import 'erc20_service.dart';
+import 'evm_endpoint_overrides.dart';
 import 'evm_rpc_pool.dart';
+import 'evm_signer.dart';
 
 /// Result of one native-balance probe.
 ///
@@ -23,18 +24,16 @@ class ChainBalanceProbe {
 }
 
 class Web3MultiChainService {
-  Web3Client? _ethClient;
   solana.RpcClient? _solRpcClient;
   String _ethRpcUrl;
   String _solRpcUrl;
 
-  // Per-chain EVM clients — fixes single-client bug where getEvmBalance(chain:'poly')
-  // still queried ETH mainnet. Keys: eth/arb/base/bsc/poly.
-  final Map<String, Web3Client> _evmClients = {};
+  /// Public primary endpoint per chain, for display (keys: eth/arb/base/…).
   final Map<String, String> _evmRpcUrls = {};
 
-  /// Every chain's public endpoints, with failover and chain-id checks. Reads
-  /// go through here; writes stay on the primary client (see [EvmRpcPool]).
+  /// Every chain's endpoints, with failover and chain-id checks. Reads and
+  /// writes both go through here: a broadcast of already-signed bytes is
+  /// idempotent, so a fallback endpoint can carry it when the primary is down.
   final Map<String, EvmRpcPool> _evmPools = {};
   Erc20Service? _erc20;
   Erc20Service get erc20 {
@@ -64,10 +63,12 @@ class Web3MultiChainService {
   Web3MultiChainService({String ethRpcUrl = '', String solRpcUrl = ''})
     : _ethRpcUrl = ethRpcUrl.isEmpty ? defaultEthRpc : ethRpcUrl,
       _solRpcUrl = solRpcUrl.isEmpty ? defaultSolRpc : solRpcUrl {
-    _ethClient = Web3Client(_ethRpcUrl, http.Client());
     _solRpcClient = solana.RpcClient(_solRpcUrl);
     for (final e in _defaultEvmRpcs.entries) {
-      _configureChain(e.key, e.key == 'eth' ? ethRpcUrl : '');
+      final override = e.key == 'eth' ? ethRpcUrl.trim() : '';
+      // Empty means "whatever this chain is configured for", which is the user's
+      // saved pair when there is one and the shipped endpoints otherwise.
+      _configureChain(e.key, override.isEmpty ? const [] : [override]);
     }
     _erc20 = Erc20Service(
       rpcUrls: Map<String, String>.from(_evmRpcUrls),
@@ -80,42 +81,59 @@ class Web3MultiChainService {
       kChainRpcLists[chain] ??
       [if (kChainRpcs[chain] != null) kChainRpcs[chain]!];
 
-  /// Point one chain at a single override (a node of the user's own) or, for
-  /// an empty [overrideUrl], at the shipped public endpoints. No EVM chain
-  /// needs a node of its own to be readable.
-  void _configureChain(String chain, String overrideUrl) {
-    final typed = overrideUrl.trim();
-    final endpoints = typed.isNotEmpty ? [typed] : _shippedEndpoints(chain);
-    if (endpoints.isEmpty) return;
-    final primary = endpoints.first;
-    _evmPools[chain]?.dispose();
-    _evmPools[chain] = EvmRpcPool(chain, endpoints, chainId: chainIds[chain]);
-    _evmRpcUrls[chain] = primary;
-    if (chain == 'eth') {
-      if (primary != _ethRpcUrl) {
-        _ethClient?.dispose();
-        _ethRpcUrl = primary;
-        _ethClient = Web3Client(primary, http.Client());
-      }
-      _evmClients[chain] = _ethClient!;
-    } else {
-      _evmClients[chain]?.dispose();
-      _evmClients[chain] = Web3Client(primary, http.Client());
+  /// Point one chain at the given endpoints, in preference order — a node of
+  /// the user's own, a primary plus a fallback, or (empty) the shipped ones.
+  /// No EVM chain needs a node of its own to be readable.
+  void _configureChain(String chain, List<String> endpoints) {
+    final typed = endpoints
+        .map((url) => url.trim())
+        .where((url) => url.isNotEmpty)
+        .toList(growable: false);
+    // A chain the user pointed somewhere in swap settings keeps that
+    // destination for every service built in this session, not just the one
+    // that happened to receive the call.
+    final configured = typed.isEmpty
+        ? EvmEndpointOverrides.forChain(chain)
+        : null;
+    final list =
+        configured ?? (typed.isEmpty ? _shippedEndpoints(chain) : typed);
+    if (list.isEmpty) return;
+    final pool = EvmRpcPool(chain, list, chainId: chainIds[chain]);
+    if (pool.isEmpty) {
+      // The pool keeps only https endpoints (http on loopback). Saying so here
+      // beats saving a setting that can never be contacted.
+      throw ArgumentError(
+        '$chain endpoints must be https, or http on this machine: $list',
+      );
     }
-    _erc20?.setRpcUrl(chain, primary);
+    _evmPools[chain]?.dispose();
+    _evmPools[chain] = pool;
+    _evmRpcUrls[chain] = list.first;
+    if (chain == 'eth') _ethRpcUrl = list.first;
+    _erc20?.setRpcUrls(chain, list);
   }
 
-  Web3Client _evmClientFor(String chain) {
-    final k = chain.toLowerCase();
-    return _evmClients[k] ?? _ethClient!;
-  }
-
-  void setEthRpc(String rpcUrl) => _configureChain('eth', rpcUrl);
+  void setEthRpc(String rpcUrl) => setEvmRpc('eth', rpcUrl);
 
   /// Set RPC for a specific EVM chain. An empty URL restores the shipped
   /// public endpoints.
   void setEvmRpc(String chain, String rpcUrl) =>
-      _configureChain(chain.toLowerCase(), rpcUrl);
+      setEvmEndpoints(chain, rpcUrl.trim().isEmpty ? const [] : [rpcUrl]);
+
+  /// Set the primary endpoint and its fallbacks for one chain.
+  ///
+  /// Both the wallet's reads and its broadcasts walk this list, so a dead
+  /// primary does not stop a swap from being sent. An empty list restores the
+  /// shipped public endpoints.
+  void setEvmEndpoints(String chain, List<String> urls) =>
+      _configureChain(chain.toLowerCase(), urls);
+
+  /// The endpoint pool of one chain, for a signer that needs to send.
+  EvmRpcPool? poolFor(String chain) => _evmPools[chain.toLowerCase()];
+
+  EvmRpcPool _requirePool(String chain) =>
+      poolFor(chain) ??
+      (throw EvmRpcUnavailable(chain, 'no endpoint configured'));
 
   void setSolRpc(String rpcUrl) {
     _solRpcUrl = rpcUrl.isEmpty ? defaultSolRpc : rpcUrl;
@@ -233,6 +251,22 @@ class Web3MultiChainService {
     amountBaseUnits: amountBaseUnits,
   );
 
+  /// Approve from any signer: a local key, or an external/watched account that
+  /// only produces a hash.
+  Future<String> approveErc20WithSigner({
+    required EvmSigner signer,
+    required String tokenAddress,
+    required String spender,
+    required BigInt amountBaseUnits,
+    String chain = 'eth',
+  }) => erc20.approveWithSigner(
+    signer: signer,
+    chainKey: chain,
+    tokenAddress: tokenAddress,
+    spender: spender,
+    amountBaseUnits: amountBaseUnits,
+  );
+
   Future<double> getSolBalance(String address) async {
     try {
       final balance = await _solRpcClient!.getBalance(address);
@@ -290,29 +324,35 @@ class Web3MultiChainService {
     return 0.0;
   }
 
+  /// Send the chain's native token from [signer].
+  ///
+  /// The signer decides where the key lives: a local key signs here and the
+  /// pool broadcasts; a watch-only account refuses; an external signer asks
+  /// its bridge. Nonce, gas and fees are filled by the signer, not here.
   Future<String> sendEth(
-    String privateKey,
+    EvmSigner signer,
     String toAddress,
     double amount, {
     String chain = 'eth',
   }) async {
     try {
-      final credentials = EthPrivateKey.fromHex(privateKey);
       final receiver = EthereumAddress.fromHex(toAddress);
       final weiAmount = BigInt.from(amount * 1e18);
-      final txHash = await _evmClientFor(chain).sendTransaction(
-        credentials,
-        Transaction(to: receiver, value: EtherAmount.inWei(weiAmount)),
+      return await signer.send(
+        pool: _requirePool(chain),
         chainId: getChainId(chain),
+        transaction: Transaction(
+          to: receiver,
+          value: EtherAmount.inWei(weiAmount),
+        ),
       );
-      return txHash;
     } catch (e) {
       throw Exception('$chain transfer failed: $e');
     }
   }
 
   Future<String> lockHtlc({
-    required String privateKey,
+    required EvmSigner signer,
     required String htlcAddress,
     required String hashlock,
     required int timelock,
@@ -320,62 +360,56 @@ class Web3MultiChainService {
     String chain = 'eth',
   }) async {
     try {
-      final credentials = EthPrivateKey.fromHex(privateKey);
       final receiver = EthereumAddress.fromHex(htlcAddress);
       final weiAmount = BigInt.from(amount * 1e18);
-      final txHash = await _evmClientFor(chain).sendTransaction(
-        credentials,
-        Transaction(
+      return await signer.send(
+        pool: _requirePool(chain),
+        chainId: getChainId(chain),
+        transaction: Transaction(
           to: receiver,
           value: EtherAmount.inWei(weiAmount),
           data: Uint8List.fromList(_encodeLockCall(hashlock, timelock)),
         ),
-        chainId: getChainId(chain),
       );
-      return txHash;
     } catch (e) {
       throw Exception('$chain HTLC lock failed: $e');
     }
   }
 
   Future<String> claimHtlc({
-    required String privateKey,
+    required EvmSigner signer,
     required String htlcAddress,
     required String preimage,
     String chain = 'eth',
   }) async {
     try {
-      final credentials = EthPrivateKey.fromHex(privateKey);
-      final txHash = await _evmClientFor(chain).sendTransaction(
-        credentials,
-        Transaction(
+      return await signer.send(
+        pool: _requirePool(chain),
+        chainId: getChainId(chain),
+        transaction: Transaction(
           to: EthereumAddress.fromHex(htlcAddress),
           data: Uint8List.fromList(_encodeClaimCall(preimage)),
         ),
-        chainId: getChainId(chain),
       );
-      return txHash;
     } catch (e) {
       throw Exception('$chain HTLC claim failed: $e');
     }
   }
 
   Future<String> refundHtlc({
-    required String privateKey,
+    required EvmSigner signer,
     required String htlcAddress,
     String chain = 'eth',
   }) async {
     try {
-      final credentials = EthPrivateKey.fromHex(privateKey);
-      final txHash = await _evmClientFor(chain).sendTransaction(
-        credentials,
-        Transaction(
+      return await signer.send(
+        pool: _requirePool(chain),
+        chainId: getChainId(chain),
+        transaction: Transaction(
           to: EthereumAddress.fromHex(htlcAddress),
           data: Uint8List.fromList(_encodeRefundCall()),
         ),
-        chainId: getChainId(chain),
       );
-      return txHash;
     } catch (e) {
       throw Exception('$chain HTLC refund failed: $e');
     }
@@ -457,11 +491,6 @@ class Web3MultiChainService {
       pool.dispose();
     }
     _evmPools.clear();
-    _ethClient?.dispose();
-    for (final c in _evmClients.values) {
-      if (c != _ethClient) c.dispose();
-    }
-    _evmClients.clear();
     _erc20?.dispose();
   }
 
