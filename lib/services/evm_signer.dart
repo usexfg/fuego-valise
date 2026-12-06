@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:web3dart/web3dart.dart';
 
+import 'evm_fee_presets.dart';
 import 'evm_rpc_pool.dart';
 
 /// How an account authorises a transaction.
@@ -210,13 +211,26 @@ Future<Transaction> fillTransactionDefaults({
     if (baseFee == null) {
       // Pre-1559 chain: a max fee would be ignored at best, rejected at worst.
       final gasPrice = await pool.read((client) => client.getGasPrice());
-      prepared = prepared.copyWith(gasPrice: gasPrice);
+      // The normal tier pays the quote as-is, which is what this path always
+      // did; going through the calculator keeps the UI's three tiers and this
+      // fill from drifting apart.
+      prepared = prepared.copyWith(
+        gasPrice: EtherAmount.inWei(
+          EvmFeePresets.legacy(
+            gasPrice: gasPrice.getInWei,
+          ).normal.effectiveGasPrice,
+        ),
+      );
     } else {
       final tip =
           prepared.maxPriorityFeePerGas?.getInWei ??
           await _suggestPriorityFee(pool);
       final maxFee =
-          prepared.maxFeePerGas?.getInWei ?? (baseFee * BigInt.two + tip);
+          prepared.maxFeePerGas?.getInWei ??
+          EvmFeePresets.eip1559(
+            baseFee: baseFee,
+            priorityFee: tip,
+          ).normal.maxFeePerGas;
       prepared = prepared.copyWith(
         maxPriorityFeePerGas: EtherAmount.inWei(tip),
         maxFeePerGas: EtherAmount.inWei(maxFee),

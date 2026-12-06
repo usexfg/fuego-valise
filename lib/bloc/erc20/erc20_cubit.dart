@@ -308,6 +308,54 @@ class Erc20Cubit extends Cubit<Erc20State> {
     );
   }
 
+  /// Withdraw an allowance entirely (`approve(spender, 0)`).
+  ///
+  /// Uses the active account's signer like [approveIfNeeded], and falls back to
+  /// a pasted key only when no account is loaded.
+  Future<String> revokeApproval({
+    required String privateKey,
+    required Erc20Token token,
+    required String spender,
+  }) async {
+    final owner = state.address;
+    if (owner == null || owner.isEmpty) {
+      throw StateError('No holder address set');
+    }
+    emit(state.copyWith(isLoading: true, clearError: true));
+    try {
+      final signer = await _signerForActiveAccount();
+      final String tx;
+      if (signer != null) {
+        tx = await _erc20.revokeApprovalWithSigner(
+          signer: signer,
+          chainKey: token.chainKey,
+          tokenAddress: token.address,
+          spender: spender,
+        );
+      } else {
+        tx = await _erc20.revokeApproval(
+          chainKey: token.chainKey,
+          privateKey: privateKey,
+          tokenAddress: token.address,
+          spender: spender,
+        );
+      }
+      // The cached allowance is now stale in the other direction: a zero is
+      // known for certain, so write it instead of leaving a value that would
+      // make the next approve read as "already approved".
+      final key =
+          '${token.chainKey.toLowerCase()}:${token.address.toLowerCase()}:$spender'
+              .toLowerCase();
+      final next = Map<String, BigInt>.from(state.allowances);
+      next[key] = BigInt.zero;
+      emit(state.copyWith(isLoading: false, allowances: next));
+      return tx;
+    } catch (e) {
+      emit(state.copyWith(isLoading: false, error: 'Revoke failed: $e'));
+      rethrow;
+    }
+  }
+
   Future<String> transfer({
     required String privateKey,
     required Erc20Token token,

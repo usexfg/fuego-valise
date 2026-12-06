@@ -7,6 +7,7 @@ import '../models/erc20_token.dart';
 import 'evm_endpoint_overrides.dart';
 import 'evm_rpc_pool.dart';
 import 'evm_signer.dart';
+import 'evm_tx_journal.dart';
 
 /// ERC20 service for EVM chains (33 chains at 2026-08-25).
 ///
@@ -25,6 +26,17 @@ class Erc20Service {
   /// One pool per chain for the write path: a broadcast that only ever reached
   /// the first endpoint could not use the second one when the first is down.
   final Map<String, EvmRpcPool> _pools = {};
+
+  /// Where broadcasts are logged. A test supplies its own; production uses the
+  /// process journal, looked up lazily so a journal set after construction is
+  /// still the one that is written.
+  final EvmTxJournal? _journalOverride;
+  EvmTxJournal get journal => _journalOverride ?? EvmTxJournal.instance;
+
+  /// An allowance at or above this is "unlimited" in practice: every token in
+  /// circulation fits under 2^255, and unlimited approvals use `2^256 - 1`.
+  static bool isUnlimitedAllowance(BigInt allowance) =>
+      allowance >= (BigInt.one << 255);
   final http.Client _http = http.Client();
 
   /// Canonical per-chain defaults — generated from chains.yaml via
@@ -38,7 +50,8 @@ class Erc20Service {
   Erc20Service({
     Map<String, String>? rpcUrls,
     Map<String, List<String>>? rpcLists,
-  }) {
+    EvmTxJournal? journal,
+  }) : _journalOverride = journal {
     final primaries = rpcUrls ?? _defaultRpcs;
     for (final e in _defaultRpcs.entries) {
       final k = e.key.toLowerCase();
@@ -221,7 +234,7 @@ class Erc20Service {
     required String tokenAddress,
     required String toAddress,
     required BigInt amountBaseUnits,
-  }) {
+  }) async {
     _assertAddress(tokenAddress, 'tokenAddress');
     _assertAddress(toAddress, 'toAddress');
     _assertAddress(signer.address, 'signer.address');
@@ -232,7 +245,7 @@ class Erc20Service {
       EthereumAddress.fromHex(toAddress),
       amountBaseUnits,
     );
-    return signer.send(
+    final hash = await signer.send(
       pool: poolFor(chainKey),
       chainId: chainIdFor(chainKey),
       transaction: Transaction(
@@ -241,6 +254,18 @@ class Erc20Service {
         data: Uint8List.fromList(data),
       ),
     );
+    // Logged after the hash exists, never before: a journal entry is a receipt
+    // for something that happened, and record() cannot throw or wait on disk.
+    journal.record(
+      chainKey: chainKey,
+      hash: hash,
+      kind: EvmTxKind.tokenSend,
+      from: signer.address,
+      to: toAddress,
+      tokenAddress: tokenAddress,
+      amountBaseUnits: amountBaseUnits.toString(),
+    );
+    return hash;
   }
 
   Future<String> approve({
@@ -264,7 +289,7 @@ class Erc20Service {
     required String tokenAddress,
     required String spender,
     required BigInt amountBaseUnits,
-  }) {
+  }) async {
     _assertAddress(tokenAddress, 'tokenAddress');
     _assertAddress(spender, 'spender');
     _assertAddress(signer.address, 'signer.address');
@@ -275,7 +300,7 @@ class Erc20Service {
       EthereumAddress.fromHex(spender),
       amountBaseUnits,
     );
-    return signer.send(
+    final hash = await signer.send(
       pool: poolFor(chainKey),
       chainId: chainIdFor(chainKey),
       transaction: Transaction(
@@ -284,7 +309,53 @@ class Erc20Service {
         data: Uint8List.fromList(data),
       ),
     );
+    journal.record(
+      chainKey: chainKey,
+      hash: hash,
+      // Zeroing an allowance is a revoke, and the journal says so: the two
+      // are the same call on chain but different things to the user.
+      kind: amountBaseUnits == BigInt.zero
+          ? EvmTxKind.revoke
+          : EvmTxKind.approve,
+      from: signer.address,
+      to: spender,
+      tokenAddress: tokenAddress,
+      amountBaseUnits: amountBaseUnits.toString(),
+    );
+    return hash;
   }
+
+  /// Set an allowance back to zero, from a pasted key.
+  Future<String> revokeApproval({
+    required String chainKey,
+    required String privateKey,
+    required String tokenAddress,
+    required String spender,
+  }) => revokeApprovalWithSigner(
+    signer: LocalEvmSigner(privateKey),
+    chainKey: chainKey,
+    tokenAddress: tokenAddress,
+    spender: spender,
+  );
+
+  /// `approve(spender, 0)` from any signer.
+  ///
+  /// This is the only way to withdraw an allowance: ERC20 has no revoke, so a
+  /// contract that was approved once keeps the right to pull the tokens until
+  /// the owner writes the allowance back down. Sending zero is cheaper than a
+  /// re-approval and cannot be mistaken for a new grant.
+  Future<String> revokeApprovalWithSigner({
+    required EvmSigner signer,
+    required String chainKey,
+    required String tokenAddress,
+    required String spender,
+  }) => approveWithSigner(
+    signer: signer,
+    chainKey: chainKey,
+    tokenAddress: tokenAddress,
+    spender: spender,
+    amountBaseUnits: BigInt.zero,
+  );
 
   // ── Token-object convenience ─────────────────────────────────────
 

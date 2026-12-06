@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuego/services/erc20_service.dart';
 import 'package:fuego/services/evm_signer.dart';
+import 'package:fuego/services/evm_tx_journal.dart';
 
 const _tokenAddress = '0x2222222222222222222222222222222222222222';
 const _recipient = '0x3333333333333333333333333333333333333333';
@@ -201,6 +202,88 @@ void main() {
     service.dispose();
     await node.close();
   });
+
+  test('revoke clears the allowance with approve(spender, 0) and logs a '
+      'revoke', () async {
+    final directory = await Directory.systemTemp.createTemp('evm_revoke_test');
+    final previousJournal = EvmTxJournal.instance;
+    EvmTxJournal.instance = EvmTxJournal(
+      directory: () async => directory,
+      clock: () => 7,
+    );
+    final node = await _FakeNode.start();
+    final service = _serviceFor(node.url);
+    final bridge = _RecordingBridge(_watchAddress);
+    addTearDown(() async {
+      EvmTxJournal.instance = previousJournal;
+      service.dispose();
+      await node.close();
+      await directory.delete(recursive: true);
+    });
+
+    final hash = await service.revokeApprovalWithSigner(
+      signer: ExternalEvmSigner(bridge: bridge, address: _watchAddress),
+      chainKey: 'eth',
+      tokenAddress: _tokenAddress,
+      spender: _recipient,
+    );
+
+    expect(hash, _broadcastHash);
+    // approve(address,uint256) with a zero amount is the ERC20 revoke.
+    final data = bridge.sent.single['data'] as String;
+    expect(data.startsWith('0x095ea7b3'), isTrue);
+    expect(data.length, 2 + 8 + 64 + 64);
+    expect(data.substring(10, 74), contains(_recipient.substring(2)));
+    expect(data.substring(74), '0' * 64);
+
+    final entry = EvmTxJournal.instance.records.single;
+    expect(entry.kind, EvmTxKind.revoke);
+    expect(entry.hash, _broadcastHash);
+    expect(entry.chainKey, 'eth');
+    expect(entry.tokenAddress, _tokenAddress);
+    expect(entry.to, _recipient);
+    expect(entry.amountBaseUnits, '0');
+    expect(entry.explorerUrl, isNotNull);
+  });
+
+  test(
+    'a broadcast transfer is logged with its amount in base units',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'evm_send_log_test',
+      );
+      final previousJournal = EvmTxJournal.instance;
+      EvmTxJournal.instance = EvmTxJournal(
+        directory: () async => directory,
+        clock: () => 9,
+      );
+      final node = await _FakeNode.start();
+      final service = _serviceFor(node.url);
+      final bridge = _RecordingBridge(_watchAddress);
+      addTearDown(() async {
+        EvmTxJournal.instance = previousJournal;
+        service.dispose();
+        await node.close();
+        await directory.delete(recursive: true);
+      });
+
+      await service.transferWithSigner(
+        signer: ExternalEvmSigner(bridge: bridge, address: _watchAddress),
+        chainKey: 'eth',
+        tokenAddress: _tokenAddress,
+        toAddress: _recipient,
+        amountBaseUnits: BigInt.from(12345),
+      );
+
+      final entry = EvmTxJournal.instance.records.single;
+      expect(entry.kind, EvmTxKind.tokenSend);
+      expect(entry.from, _watchAddress);
+      expect(entry.to, _recipient);
+      expect(entry.tokenAddress, _tokenAddress);
+      expect(entry.amountBaseUnits, '12345');
+      expect(entry.status, EvmTxStatus.broadcast);
+    },
+  );
 
   test(
     'a local account fills the transaction and broadcasts through the pool',

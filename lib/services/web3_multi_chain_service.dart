@@ -10,6 +10,7 @@ import 'erc20_service.dart';
 import 'evm_endpoint_overrides.dart';
 import 'evm_rpc_pool.dart';
 import 'evm_signer.dart';
+import 'evm_tx_journal.dart';
 
 /// Result of one native-balance probe.
 ///
@@ -338,7 +339,7 @@ class Web3MultiChainService {
     try {
       final receiver = EthereumAddress.fromHex(toAddress);
       final weiAmount = BigInt.from(amount * 1e18);
-      return await signer.send(
+      final hash = await signer.send(
         pool: _requirePool(chain),
         chainId: getChainId(chain),
         transaction: Transaction(
@@ -346,6 +347,15 @@ class Web3MultiChainService {
           value: EtherAmount.inWei(weiAmount),
         ),
       );
+      _logSend(
+        chain: chain,
+        hash: hash,
+        kind: EvmTxKind.nativeSend,
+        from: signer.address,
+        to: toAddress,
+        amountBaseUnits: weiAmount,
+      );
+      return hash;
     } catch (e) {
       throw Exception('$chain transfer failed: $e');
     }
@@ -362,7 +372,7 @@ class Web3MultiChainService {
     try {
       final receiver = EthereumAddress.fromHex(htlcAddress);
       final weiAmount = BigInt.from(amount * 1e18);
-      return await signer.send(
+      final hash = await signer.send(
         pool: _requirePool(chain),
         chainId: getChainId(chain),
         transaction: Transaction(
@@ -371,6 +381,16 @@ class Web3MultiChainService {
           data: Uint8List.fromList(_encodeLockCall(hashlock, timelock)),
         ),
       );
+      _logSend(
+        chain: chain,
+        hash: hash,
+        kind: EvmTxKind.htlcLock,
+        from: signer.address,
+        to: htlcAddress,
+        amountBaseUnits: weiAmount,
+        note: hashlock,
+      );
+      return hash;
     } catch (e) {
       throw Exception('$chain HTLC lock failed: $e');
     }
@@ -383,7 +403,7 @@ class Web3MultiChainService {
     String chain = 'eth',
   }) async {
     try {
-      return await signer.send(
+      final hash = await signer.send(
         pool: _requirePool(chain),
         chainId: getChainId(chain),
         transaction: Transaction(
@@ -391,6 +411,14 @@ class Web3MultiChainService {
           data: Uint8List.fromList(_encodeClaimCall(preimage)),
         ),
       );
+      _logSend(
+        chain: chain,
+        hash: hash,
+        kind: EvmTxKind.htlcClaim,
+        from: signer.address,
+        to: htlcAddress,
+      );
+      return hash;
     } catch (e) {
       throw Exception('$chain HTLC claim failed: $e');
     }
@@ -402,7 +430,7 @@ class Web3MultiChainService {
     String chain = 'eth',
   }) async {
     try {
-      return await signer.send(
+      final hash = await signer.send(
         pool: _requirePool(chain),
         chainId: getChainId(chain),
         transaction: Transaction(
@@ -410,9 +438,42 @@ class Web3MultiChainService {
           data: Uint8List.fromList(_encodeRefundCall()),
         ),
       );
+      _logSend(
+        chain: chain,
+        hash: hash,
+        kind: EvmTxKind.htlcRefund,
+        from: signer.address,
+        to: htlcAddress,
+      );
+      return hash;
     } catch (e) {
       throw Exception('$chain HTLC refund failed: $e');
     }
+  }
+
+  /// Record a broadcast hash in the journal.
+  ///
+  /// Every send path here ends with one of these, so the user can find a
+  /// transaction again after the app that sent it is gone. The journal keeps a
+  /// hash even when it cannot write its file, and never throws.
+  static void _logSend({
+    required String chain,
+    required String hash,
+    required EvmTxKind kind,
+    required String from,
+    String? to,
+    BigInt? amountBaseUnits,
+    String? note,
+  }) {
+    EvmTxJournal.instance.record(
+      chainKey: chain.toLowerCase(),
+      hash: hash,
+      kind: kind,
+      from: from,
+      to: to,
+      amountBaseUnits: amountBaseUnits?.toString(),
+      note: note,
+    );
   }
 
   Future<String> sendSol(
