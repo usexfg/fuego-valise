@@ -31,6 +31,7 @@ const Set<String> requiredFields = {
   'confirmBlocks',
 };
 const Set<String> allowedFamilies = {'evm', 'utxo', 'cryptonote', 'sol'};
+final RegExp _httpUrl = RegExp(r'^https?://[^\s/]+');
 const Set<String> allowedTiers = {'swap', 'wallet'};
 
 void main(List<String> args) {
@@ -146,6 +147,14 @@ void validate(List<Map<String, String>> chains) {
     }
     _parseInt(c, key, 'chainId');
     _parseInt(c, key, 'confirmBlocks');
+    for (final url in rpcList(c)) {
+      if (!_httpUrl.hasMatch(url)) {
+        throw StateError('Chain $key: rpcs entry "$url" is not an http(s) URL');
+      }
+    }
+    if (rpcList(c).first != c['rpc']) {
+      throw StateError('Chain $key: rpcs must start with the rpc value');
+    }
     final color = c['color']!;
     if (!RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(color)) {
       throw StateError('Chain $key: color must be "#RRGGBB", got "$color"');
@@ -164,6 +173,20 @@ int _parseInt(Map<String, String> c, String key, String field) {
 }
 
 int _parseColor(String hex) => int.parse(hex.substring(1), radix: 16);
+
+/// Every public endpoint for a chain, primary ([rpc]) first. [rpcs] is
+/// optional: a chain may list only its primary. Used by the wallet's endpoint
+/// failover, so one dead provider does not read as an empty wallet.
+List<String> rpcList(Map<String, String> c) {
+  final out = <String>[];
+  for (final raw in (c['rpcs'] ?? '').split(',')) {
+    final url = raw.trim();
+    if (url.isNotEmpty && !out.contains(url)) out.add(url);
+  }
+  final primary = c['rpc']!;
+  out.remove(primary);
+  return [primary, ...out];
+}
 
 // ── Rendering ─────────────────────────────────────────────────────────
 
@@ -256,6 +279,11 @@ String render(List<Map<String, String>> chains) {
 
   emitMap('kChainIds', 'int', (c) => c['chainId']!);
   emitMap('kChainRpcs', 'String', (c) => "'${_dartStr(c['rpc']!)}'");
+  emitMap(
+    'kChainRpcLists',
+    'List<String>',
+    (c) => '[${rpcList(c).map((u) => "'${_dartStr(u)}'").join(', ')}]',
+  );
   emitMap('kChainNames', 'String', (c) => "'${_dartStr(c['name']!)}'");
   emitMap(
     'kChainColors',

@@ -4,6 +4,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../bloc/erc20/erc20_cubit.dart';
 import '../../models/erc20_token.dart';
 import '../../services/custom_token_store.dart';
+import '../../services/evm_account_service.dart';
+import '../../services/evm_address_book.dart';
+import '../../utils/evm_address.dart';
 import '../../utils/theme.dart';
 
 class TokenOverviewScreen extends StatefulWidget {
@@ -32,7 +35,11 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
-      create: (_) => Erc20Cubit(),
+      // With the account registry available, transfers and approvals run
+      // through the active account's signer: a local key, an external
+      // (WalletConnect/hardware) account, or a watch-only account that refuses.
+      create: (context) =>
+          Erc20Cubit(accounts: context.read<EvmAccountService>()),
       child: Scaffold(
         backgroundColor: AppTheme.backgroundColor,
         appBar: AppBar(
@@ -633,6 +640,36 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
               fontFamily: 'IBMPlexMono',
             ),
           ),
+          Wrap(
+            alignment: WrapAlignment.end,
+            spacing: 8,
+            children: [
+              TextButton.icon(
+                onPressed: () => _pickFromAddressBook(token),
+                icon: const Icon(
+                  Icons.bookmark_border,
+                  size: 16,
+                  color: AppTheme.textMuted,
+                ),
+                label: const Text(
+                  'Saved recipients',
+                  style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: () => _saveRecipient(token),
+                icon: const Icon(
+                  Icons.bookmark_add_outlined,
+                  size: 16,
+                  color: AppTheme.textMuted,
+                ),
+                label: const Text(
+                  'Save this one',
+                  style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 8),
           TextField(
             controller: _amountCtrl,
@@ -681,8 +718,20 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
             ],
           ),
           const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: state.isLoading
+                  ? null
+                  : () => _doRevoke(context, token),
+              child: const Text(
+                'Revoke allowance',
+                style: TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
           const Text(
-            'Send uses your private key locally to sign an ERC20 transfer. Approve grants an HTLC contract allowance — check allowance first.',
+            'Send signs with the active EVM account, or the pasted key when none is loaded. Approve grants an HTLC allowance — revoke it when the swap is done.',
             style: TextStyle(color: AppTheme.textMuted, fontSize: 10),
           ),
         ],
@@ -694,9 +743,14 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
     final to = _toCtrl.text.trim();
     final amount = _amountCtrl.text.trim();
     final pk = _pkCtrl.text.trim();
-    if (to.isEmpty || amount.isEmpty || pk.isEmpty) {
+    final hasAccount = context.read<EvmAccountService>().activeAccount != null;
+    if (to.isEmpty || amount.isEmpty || (pk.isEmpty && !hasAccount)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Fill to, amount, and private key')),
+        const SnackBar(
+          content: Text(
+            'Fill in the recipient and amount, then add an EVM wallet or paste a key',
+          ),
+        ),
       );
       return;
     }
@@ -727,14 +781,175 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
     }
   }
 
+  /// Offer the recipients saved for this chain, then this-account-anywhere
+  /// entries, and fill the recipient field with the one the user picks.
+  Future<void> _pickFromAddressBook(Erc20Token token) async {
+    final book = EvmAddressBook.instance;
+    await book.load();
+    final entries = book.suggestionsFor(token.chainKey);
+    if (!mounted) return;
+    if (entries.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'No saved recipients yet — paste an address and tap Save this one',
+          ),
+        ),
+      );
+      return;
+    }
+    final picked = await showDialog<AddressBookEntry>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        backgroundColor: AppTheme.surfaceColor,
+        title: const Text(
+          'Saved recipients',
+          style: TextStyle(color: AppTheme.textPrimary, fontSize: 16),
+        ),
+        children: [
+          for (final entry in entries)
+            SimpleDialogOption(
+              onPressed: () => Navigator.of(dialogContext).pop(entry),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    entry.name,
+                    style: const TextStyle(color: AppTheme.textPrimary),
+                  ),
+                  Text(
+                    '${entry.address.substring(0, 6)}…'
+                    '${entry.address.substring(entry.address.length - 4)}',
+                    style: const TextStyle(
+                      color: AppTheme.textMuted,
+                      fontSize: 11,
+                      fontFamily: 'IBMPlexMono',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    _toCtrl.text = picked.address;
+  }
+
+  /// Save whatever address is in the recipient field under a name.
+  Future<void> _saveRecipient(Erc20Token token) async {
+    final address = _toCtrl.text.trim();
+    if (checksumEvmAddress(address) == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Paste a valid 0x recipient address first'),
+        ),
+      );
+      return;
+    }
+    final nameCtrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppTheme.surfaceColor,
+        title: const Text(
+          'Save recipient',
+          style: TextStyle(color: AppTheme.textPrimary, fontSize: 16),
+        ),
+        content: TextField(
+          controller: nameCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: 'Name'),
+          onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(nameCtrl.text),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    nameCtrl.dispose();
+    if (name == null) return;
+    try {
+      final entry = await EvmAddressBook.instance.add(
+        name: name,
+        address: address,
+        chainKey: token.chainKey,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Saved ${entry.name}'),
+          backgroundColor: AppTheme.successColor,
+        ),
+      );
+    } on ArgumentError catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Not saved: ${e.message}'),
+          backgroundColor: AppTheme.errorColor,
+        ),
+      );
+    }
+  }
+
+  Future<void> _doRevoke(BuildContext context, Erc20Token token) async {
+    final pk = _pkCtrl.text.trim();
+    final hasAccount = context.read<EvmAccountService>().activeAccount != null;
+    if (pk.isEmpty && !hasAccount) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Add an EVM wallet or paste a private key to revoke'),
+        ),
+      );
+      return;
+    }
+    final spender = _toCtrl.text.trim().isEmpty
+        ? token.address
+        : _toCtrl.text.trim();
+    try {
+      final cubit = context.read<Erc20Cubit>();
+      final tx = await cubit.revokeApproval(
+        privateKey: pk,
+        token: token,
+        spender: spender,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Allowance revoked: $tx'),
+          backgroundColor: AppTheme.successColor,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Revoke failed: $e'),
+          backgroundColor: AppTheme.errorColor,
+        ),
+      );
+    }
+  }
+
   Future<void> _doApprove(BuildContext context, Erc20Token token) async {
     final pk = _pkCtrl.text.trim();
     final amount = _amountCtrl.text.trim().isEmpty
         ? '1000000'
         : _amountCtrl.text.trim();
-    if (pk.isEmpty) {
+    final hasAccount = context.read<EvmAccountService>().activeAccount != null;
+    if (pk.isEmpty && !hasAccount) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter private key to approve')),
+        const SnackBar(
+          content: Text('Add an EVM wallet or paste a private key to approve'),
+        ),
       );
       return;
     }

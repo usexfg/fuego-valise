@@ -7,6 +7,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:web3dart/web3dart.dart';
 
 import '../models/chain_registry.g.dart';
+import '../utils/evm_address.dart';
+import 'evm_signer.dart';
 
 /// Public metadata for one saved EVM account.
 ///
@@ -19,12 +21,17 @@ class EvmAccount {
   final String address;
   final int createdAt;
 
+  /// Where the key lives, or that there is none. Missing in older registries,
+  /// which are all local keys.
+  final EvmSignerKind kind;
+
   const EvmAccount({
     required this.id,
     required this.name,
     required this.chainKey,
     required this.address,
     required this.createdAt,
+    this.kind = EvmSignerKind.local,
   });
 
   EvmAccount copyWith({String? name, String? chainKey}) => EvmAccount(
@@ -33,6 +40,7 @@ class EvmAccount {
     chainKey: chainKey ?? this.chainKey,
     address: address,
     createdAt: createdAt,
+    kind: kind,
   );
 
   Map<String, dynamic> toJson() => {
@@ -41,15 +49,23 @@ class EvmAccount {
     'chainKey': chainKey,
     'address': address,
     'createdAt': createdAt,
+    'kind': kind.name,
   };
 
-  factory EvmAccount.fromJson(Map<String, dynamic> json) => EvmAccount(
-    id: json['id'] as String? ?? '',
-    name: json['name'] as String? ?? 'EVM Account',
-    chainKey: (json['chainKey'] as String? ?? 'eth').toLowerCase(),
-    address: json['address'] as String? ?? '',
-    createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
-  );
+  factory EvmAccount.fromJson(Map<String, dynamic> json) {
+    final rawKind = json['kind'] as String?;
+    return EvmAccount(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? 'EVM Account',
+      chainKey: (json['chainKey'] as String? ?? 'eth').toLowerCase(),
+      address: json['address'] as String? ?? '',
+      createdAt: (json['createdAt'] as num?)?.toInt() ?? 0,
+      kind: EvmSignerKind.values.firstWhere(
+        (kind) => kind.name == rawKind,
+        orElse: () => EvmSignerKind.local,
+      ),
+    );
+  }
 }
 
 /// Result returned when a key is first created or imported.
@@ -207,6 +223,106 @@ class EvmAccountService {
   }
 
   Future<String?> getActivePrivateKey() => getPrivateKey();
+
+  /// Add an address the app can watch but not spend.
+  Future<EvmAccount> addWatchOnly({
+    required String name,
+    required String chainKey,
+    required String address,
+  }) => _saveWithoutSecret(
+    kind: EvmSignerKind.watchOnly,
+    name: name,
+    chainKey: chainKey,
+    address: address,
+  );
+
+  /// Add an address whose key lives in an external signer (WalletConnect,
+  /// hardware). The address is checked against the signer's own list by the
+  /// bridge before it is used for a send.
+  Future<EvmAccount> addExternal({
+    required String name,
+    required String chainKey,
+    required String address,
+  }) => _saveWithoutSecret(
+    kind: EvmSignerKind.external,
+    name: name,
+    chainKey: chainKey,
+    address: address,
+  );
+
+  Future<EvmAccount> _saveWithoutSecret({
+    required EvmSignerKind kind,
+    required String name,
+    required String chainKey,
+    required String address,
+  }) async {
+    await init();
+    final chain = _requireEvmChain(chainKey);
+    final checksummed = checksumEvmAddress(address);
+    if (checksummed == null) {
+      throw ArgumentError('Invalid EVM address: $address');
+    }
+    final account = EvmAccount(
+      id: _newId(),
+      name: _accountName(name, chain),
+      chainKey: chain.key,
+      address: checksummed,
+      createdAt: DateTime.now().millisecondsSinceEpoch,
+      kind: kind,
+    );
+    final previousActive = _activeId;
+    _accounts.add(account);
+    _activeId = account.id;
+    try {
+      await _saveRegistry();
+    } catch (_) {
+      _accounts.removeWhere((entry) => entry.id == account.id);
+      _activeId = previousActive;
+      rethrow;
+    }
+    return account;
+  }
+
+  /// The signer for a saved account, whatever kind it is.
+  Future<EvmSigner> signerFor(String id, {ExternalSignerBridge? bridge}) async {
+    await init();
+    final account = _requireAccount(id);
+    final privateKey = account.kind == EvmSignerKind.local
+        ? await getPrivateKey(id)
+        : null;
+    return signerForAccount(
+      account: account,
+      privateKey: privateKey,
+      bridge: bridge,
+    );
+  }
+
+  /// Pure mapping from a saved account to its signer, so the send path never
+  /// assumes a local key.
+  static EvmSigner signerForAccount({
+    required EvmAccount account,
+    String? privateKey,
+    ExternalSignerBridge? bridge,
+  }) {
+    switch (account.kind) {
+      case EvmSignerKind.watchOnly:
+        return WatchOnlyEvmSigner(account.address);
+      case EvmSignerKind.external:
+        if (bridge == null) {
+          throw EvmSignerException(
+            'No external signer is connected for ${account.name}',
+          );
+        }
+        return ExternalEvmSigner(bridge: bridge, address: account.address);
+      case EvmSignerKind.local:
+        if (privateKey == null || privateKey.isEmpty) {
+          throw EvmSignerException(
+            'The key for ${account.name} is missing from secure storage',
+          );
+        }
+        return LocalEvmSigner(privateKey);
+    }
+  }
 
   Future<void> setActive(String id) async {
     await init();

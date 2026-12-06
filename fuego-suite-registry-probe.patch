@@ -1,0 +1,771 @@
+diff --git a/.github/workflows/registry-probe.yml b/.github/workflows/registry-probe.yml
+new file mode 100644
+index 0000000..cd1b60c
+--- /dev/null
++++ b/.github/workflows/registry-probe.yml
+@@ -0,0 +1,53 @@
++name: Registry deployments
++
++# Deliberately not on push: this reads 32 public chains, and one endpoint being
++# rate-limited or down is not a reason to block a commit. The daily run is the
++# monitoring; --require-all on a dispatch is the release gate.
++on:
++  schedule:
++    - cron: "41 5 * * *"
++  workflow_dispatch:
++    inputs:
++      require_all:
++        description: "Fail unless every catalog EVM chain carries the pinned registries"
++        type: boolean
++        default: false
++
++permissions:
++  contents: read
++
++concurrency:
++  group: registry-probe
++  cancel-in-progress: false
++
++jobs:
++  probe:
++    name: Pinned registries on every catalog EVM chain
++    runs-on: ubuntu-24.04
++    timeout-minutes: 20
++    steps:
++      - uses: actions/checkout@v4
++
++      # Same toolchain the EVM transport gate installs; the probe hashes and
++      # reads chains through `cast` and needs nothing else.
++      - name: Install foundry
++        uses: foundry-rs/foundry-toolchain@v1
++
++      - name: Probe
++        env:
++          # A repository variable named after the chain (ETH_RPC_URL,
++          # BASE_RPC_URL, ...) is used ahead of the public endpoints in
++          # scripts/registry-deployments.json; leave them unset to use those.
++          REQUIRE_ALL: ${{ inputs.require_all || 'false' }}
++        run: |
++          args=()
++          if [ "$REQUIRE_ALL" = "true" ]; then args+=(--require-all); fi
++          python3 scripts/check_registry_deployments.py --out registry-probe.json "${args[@]}"
++
++      - name: Upload the report
++        if: always()
++        uses: actions/upload-artifact@v4
++        with:
++          name: registry-probe
++          path: registry-probe.json
++          if-no-files-found: ignore
+diff --git a/scripts/check_registry_deployments.py b/scripts/check_registry_deployments.py
+new file mode 100755
+index 0000000..71aa3aa
+--- /dev/null
++++ b/scripts/check_registry_deployments.py
+@@ -0,0 +1,327 @@
++#!/usr/bin/env python3
++# Copyright (c) 2017-2026 Fuego Developers
++#
++# Probes every catalog EVM pair on its public chain and reports whether the
++# pinned HashedTimelock / PointTimelock runtime code is deployed there.
++#
++# Chain reads and hashing are `cast` (foundry), the toolchain the EVM transport
++# gate already installs: this file carries no JSON-RPC client and no keccak
++# implementation of its own. Nothing but python3 and foundry is needed.
++#
++# The pins are not repeated here: they are read out of
++# src/SwapDaemon/Ethereum/EthRpcClient.h, the constants the daemon uses. The
++# chain list comes from src/SwapDaemon/SwapPairCatalog.h; an EVM pair with no
++# entry in scripts/registry-deployments.json is an error, so the probe cannot
++# silently stop covering a chain that was added to the catalog.
++#
++# Verdicts (exit status in brackets):
++#   OK          both registries present and their code hashes are the pins   [0]
++#   OK-PARTIAL  one registry present, the other missing                      [1]
++#   MISMATCH    code present but the hash is not the pin (real incident)     [1]
++#   MISSING     status "live" but there is no code                           [1]
++#   PENDING     status "pending" and there is no code (expected)             [0]
++#   UNREACHABLE every configured RPC failed (never read as "no code")        [1 for live]
++#   NO-ENTRY    catalog EVM pair absent from the JSON                        [1]
++#
++# --require-all also fails on PENDING, so a release can gate on full coverage.
++# --json prints the same verdicts as JSON. Endpoints are redacted in the output
++# (long path segments and the whole query) because an override usually carries
++# an API key, and the report is uploaded as a CI artifact.
++
++from __future__ import annotations
++
++import argparse
++import json
++import os
++import re
++import subprocess
++import sys
++import time
++import urllib.parse
++from concurrent.futures import ThreadPoolExecutor
++from pathlib import Path
++
++ROOT = Path(__file__).resolve().parent.parent
++CATALOG = ROOT / "src" / "SwapDaemon" / "SwapPairCatalog.h"
++RPC_HEADER = ROOT / "src" / "SwapDaemon" / "Ethereum" / "EthRpcClient.h"
++CHAINS_JSON = ROOT / "scripts" / "registry-deployments.json"
++ARTIFACTS = ROOT / "src" / "SwapDaemon" / "Ethereum"
++
++CAST = os.environ.get("REGISTRY_PROBE_CAST", "cast")
++CAST_TIMEOUT = float(os.environ.get("REGISTRY_PROBE_TIMEOUT", "25"))
++ATTEMPTS = int(os.environ.get("REGISTRY_PROBE_ATTEMPTS", "2"))
++
++
++class Unreachable(Exception):
++    """The chain could not be read. Never conflated with 'no code there'."""
++
++
++def cast(*args: str) -> str:
++    try:
++        proc = subprocess.run(
++            [CAST, *args], capture_output=True, text=True, timeout=CAST_TIMEOUT
++        )
++    except FileNotFoundError:
++        sys.exit(
++            f"error: {CAST} not found; install foundry (foundryup). CI installs "
++            "it with foundry-rs/foundry-toolchain@v1"
++        )
++    except subprocess.TimeoutExpired:
++        raise Unreachable(f"cast {args[0]} timed out") from None
++    if proc.returncode != 0:
++        lines = (proc.stderr or proc.stdout).strip().splitlines()
++        raise Unreachable(lines[-1][:200] if lines else f"cast exit {proc.returncode}")
++    return proc.stdout.strip()
++
++
++def display_url(url: str) -> str:
++    """Keep enough of an endpoint to recognise it, drop anything key-shaped."""
++    parts = urllib.parse.urlsplit(url)
++    path = "/".join("***" if len(s) >= 16 else s for s in parts.path.split("/"))
++    return f"{parts.scheme}://{parts.netloc}{path}" + ("?***" if parts.query else "")
++
++
++def chain_read(urls: list[str], *args: str) -> str:
++    """Run one cast chain read against the first endpoint that answers."""
++    errors: list[str] = []
++    for url in urls:
++        for attempt in range(ATTEMPTS):
++            try:
++                return cast(*args, "--rpc-url", url)
++            except Unreachable as exc:
++                errors.append(f"{display_url(url)}: {exc}")
++                if attempt + 1 < ATTEMPTS:
++                    time.sleep(1.5 * (attempt + 1))
++    raise Unreachable(errors[-1] if errors else "no RPC configured")
++
++
++# ── repo parsing ────────────────────────────────────────────────────────────
++
++_CONST = re.compile(r'CANONICAL_(HTLC|PTLC)_REGISTRY_(ADDRESS|CODE_HASH)\s*=\s*\n?\s*"([^"]+)"')
++# X(SYMBOL, id, "key", "asset", "Name", EVM, chainId, minMs, maxMs, decimals, SUPPORT, ENVELOPE, "icon", "#color")
++_PAIR = re.compile(
++    r"^\s*X\((\w+),\s*(\d+),\s*\"([^\"]+)\",\s*\"([^\"]+)\",\s*\"([^\"]+)\",\s*"
++    r"EVM,\s*(\d+),\s*(\d+),\s*(\d+),\s*(\d+),\s*(\w+),",
++    re.M,
++)
++
++
++def read_pins() -> dict[str, str]:
++    pins: dict[str, str] = {}
++    for kind, field, value in _CONST.findall(RPC_HEADER.read_text()):
++        pins[f"{kind.lower()}_{field.lower()}"] = value.lower()
++    missing = {"htlc_address", "htlc_code_hash", "ptlc_address", "ptlc_code_hash"} - set(pins)
++    if missing:
++        sys.exit(f"error: {RPC_HEADER} is missing {sorted(missing)}")
++    return pins
++
++
++def read_catalog() -> list[dict]:
++    pairs = []
++    for symbol, pid, key, asset, name, chain_id, *_rest in _PAIR.findall(CATALOG.read_text()):
++        pairs.append(
++            dict(symbol=symbol, id=int(pid), key=key, asset=asset, name=name,
++                 chain_id=int(chain_id))
++        )
++    if not pairs:
++        sys.exit(f"error: no EVM pairs parsed from {CATALOG}")
++    return pairs
++
++
++# ── probe ───────────────────────────────────────────────────────────────────
++
++def expand(url: str) -> str:
++    """`${ETH_RPC_URL}` style overrides, so a repository variable can supply a
++    reliable endpoint without editing the JSON."""
++    return re.sub(r"\$\{([A-Z0-9_]+)\}", lambda m: os.environ.get(m.group(1), ""), url).strip()
++
++
++def probe(entry: dict, pins: dict[str, str], catalog_id: int) -> dict:
++    urls = [u for u in (expand(u) for u in entry.get("rpcs", [])) if u]
++    result = dict(
++        symbol=entry["symbol"], name=entry["name"], chain_id=catalog_id,
++        status=entry.get("status", "pending"), verdict="", detail="",
++        endpoints=[display_url(u) for u in urls], contracts={},
++    )
++    if not urls:
++        result.update(verdict="UNREACHABLE", detail="no RPC configured")
++        return result
++
++    try:
++        actual_id = int(chain_read(urls, "chain-id"))
++    except (Unreachable, ValueError) as exc:
++        result.update(verdict="UNREACHABLE", detail=str(exc)[:200])
++        return result
++    if actual_id != catalog_id:
++        result.update(
++            verdict="MISMATCH",
++            detail=f"RPC answers chain id {actual_id}, catalog says {catalog_id}",
++        )
++        return result
++
++    for kind in ("htlc", "ptlc"):
++        address = entry.get(f"{kind}_address", pins[f"{kind}_address"]).lower()
++        expected = (entry.get(f"{kind}_code_hash") or pins[f"{kind}_code_hash"]).lower()
++        if expected.startswith("0x"):
++            expected = expected[2:]
++        try:
++            code = chain_read(urls, "code", address)
++        except Unreachable as exc:
++            result.update(verdict="UNREACHABLE", detail=str(exc)[:200])
++            return result
++        clean = code[2:] if code.startswith("0x") else code
++        size = len(clean) // 2
++        if size == 0:
++            state, digest = "missing", ""
++        else:
++            digest = cast("keccak", "0x" + clean).lower().removeprefix("0x")
++            state = "pinned" if digest == expected else "mismatch"
++        result["contracts"][kind] = dict(
++            address=address, bytes=size, code_hash=digest, expected=expected, state=state
++        )
++
++    states = {c["state"] for c in result["contracts"].values()}
++    if states == {"pinned"}:
++        result["verdict"] = "OK"
++    elif "mismatch" in states:
++        result["verdict"] = "MISMATCH"
++        bad = [k for k, c in result["contracts"].items() if c["state"] == "mismatch"]
++        result["detail"] = "code is not the pin at " + ", ".join(bad)
++    elif "pinned" in states:
++        result["verdict"] = "OK-PARTIAL"
++        result["detail"] = "only " + ", ".join(
++            k for k, c in result["contracts"].items() if c["state"] == "pinned"
++        ) + " deployed"
++    elif result["status"] == "pending":
++        result["verdict"] = "PENDING"
++    else:
++        result["verdict"] = "MISSING"
++        result["detail"] = "marked live but no code at the pinned addresses"
++    return result
++
++
++# ── local artifact cross-check ──────────────────────────────────────────────
++
++def check_artifacts(pins: dict[str, str]) -> list[str]:
++    """The pins must still hash the committed runtime code. A mismatch means the
++    artifacts changed without a re-pin, or the pinned hash is wrong."""
++    errors = []
++    for kind, filename in (
++        ("htlc", "HashedTimelock_sol_HashedTimelock.bin-runtime"),
++        ("ptlc", "PointTimelock_sol_PointTimelock.bin-runtime"),
++    ):
++        path = ARTIFACTS / filename
++        if not path.exists():
++            errors.append(f"{filename} missing")
++            continue
++        raw = path.read_text().strip()
++        raw = raw[2:] if raw.startswith("0x") else raw
++        digest = cast("keccak", "0x" + raw).lower().removeprefix("0x")
++        if digest != pins[f"{kind}_code_hash"]:
++            errors.append(
++                f"{filename} hashes to {digest}, "
++                f"EthRpcClient.h pins {pins[f'{kind}_code_hash']}"
++            )
++    return errors
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser(description=__doc__)
++    ap.add_argument("--json", action="store_true", help="machine readable output")
++    ap.add_argument("--require-all", action="store_true",
++                    help="fail when a chain is still PENDING (release gate)")
++    ap.add_argument("--out", default="", help="also write the JSON report to this path")
++    ap.add_argument("--chain", action="append", default=[],
++                    help="only probe these config keys (repeatable)")
++    args = ap.parse_args()
++
++    pins = read_pins()
++    pairs = read_catalog()
++    config = json.loads(CHAINS_JSON.read_text())
++    entries = {e["key"]: e for e in config["chains"]}
++
++    artifact_errors = check_artifacts(pins)
++
++    selected = pairs
++    if args.chain:
++        wanted = {c.lower() for c in args.chain}
++        selected = [p for p in pairs if p["key"] in wanted]
++        unknown = wanted - {p["key"] for p in pairs}
++        if unknown:
++            sys.exit(f"error: {sorted(unknown)} is not a catalog EVM pair key")
++
++    no_entry = [p["key"] for p in selected if p["key"] not in entries]
++    results: list[dict] = []
++    with ThreadPoolExecutor(max_workers=8) as pool:
++        futures = []
++        for pair in selected:
++            entry = entries.get(pair["key"])
++            if entry is None:
++                continue
++            entry = dict(entry)
++            entry.setdefault("symbol", pair["symbol"])
++            entry.setdefault("name", pair["name"])
++            futures.append(pool.submit(probe, entry, pins, pair["chain_id"]))
++        results = [f.result() for f in futures]
++    results.sort(key=lambda r: r["symbol"])
++
++    failures = [r for r in results if r["verdict"] in ("MISMATCH", "OK-PARTIAL", "MISSING")]
++    unreachable = [r for r in results if r["verdict"] == "UNREACHABLE" and r["status"] == "live"]
++    pending = [r for r in results if r["verdict"] == "PENDING"]
++    ok = [r for r in results if r["verdict"] == "OK"]
++
++    report = dict(
++        pins=pins,
++        cast=cast("--version").splitlines()[0],
++        results=results,
++        no_entry=no_entry,
++        artifact_errors=artifact_errors,
++        summary=dict(
++            total=len(results),
++            ok=len(ok),
++            pending=len(pending),
++            failures=len(failures),
++            unreachable=len(unreachable),
++            unreachable_total=sum(1 for r in results if r["verdict"] == "UNREACHABLE"),
++        ),
++    )
++    if args.out:
++        Path(args.out).write_text(json.dumps(report, indent=2) + "\n")
++    if args.json:
++        print(json.dumps(report, indent=2))
++    else:
++        print(report["cast"])
++        print(f"pins: htlc {pins['htlc_address']} keccak {pins['htlc_code_hash']}")
++        print(f"      ptlc {pins['ptlc_address']} keccak {pins['ptlc_code_hash']}")
++        print(f"{'chain':10}{'status':9}{'verdict':12}{'htlc':>6}{'ptlc':>6}  detail")
++        for r in results:
++            h = r["contracts"].get("htlc", {}).get("bytes", "?")
++            p = r["contracts"].get("ptlc", {}).get("bytes", "?")
++            print(f"{r['symbol']:10}{r['status']:9}{r['verdict']:12}{h:>6}{p:>6}  {r['detail']}")
++        print()
++        print(f"{len(results)} EVM pairs: {len(ok)} pinned, {len(pending)} pending, "
++              f"{len(failures)} failing, "
++              f"{sum(1 for r in results if r['verdict'] == 'UNREACHABLE')} unreachable")
++        if no_entry:
++            print(f"catalog pairs with no JSON entry: {', '.join(sorted(no_entry))}")
++
++    status = 0
++    for err in artifact_errors:
++        print(f"error: {err}", file=sys.stderr)
++        status = 1
++    if no_entry:
++        print(f"error: missing scripts/registry-deployments.json entry for "
++              f"{', '.join(sorted(no_entry))}", file=sys.stderr)
++        status = 1
++    for r in failures + unreachable:
++        print(f"error: {r['symbol']} {r['verdict']}: {r['detail']}", file=sys.stderr)
++        status = 1
++    if args.require_all and pending:
++        print(f"error: {len(pending)} chain(s) still pending: "
++              f"{', '.join(r['symbol'] for r in pending)}", file=sys.stderr)
++        status = 1
++    return status
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/scripts/registry-deployments.json b/scripts/registry-deployments.json
+new file mode 100644
+index 0000000..7d4644f
+--- /dev/null
++++ b/scripts/registry-deployments.json
+@@ -0,0 +1,373 @@
++{
++  "_comment": "One entry per EVM catalog pair (SwapPairCatalog.h). \"status\": \"live\" means the pinned registries are deployed on this chain: the probe fails if the code is missing or is not the pin. \"pending\" means no deployment yet: the probe reports it and does not fail. The first rpcs slot is a repository variable of that name (ETH_RPC_URL, BASE_RPC_URL, ...); leave it unset to use the public endpoints that follow. Override htlc_address / ptlc_address per chain where CREATE2 does not reproduce the canonical address. scripts/check_registry_deployments.py runs daily and on workflow_dispatch (registry-probe.yml), never on a push.",
++  "proxy": "0x4e59b44847b379578588920ca78fbf26c0b4956c",
++  "chains": [
++    {
++      "key": "eth",
++      "chain_id": 1,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${ETH_RPC_URL}",
++        "https://ethereum-rpc.publicnode.com",
++        "https://eth.drpc.org",
++        "https://rpc.flashbots.net",
++        "https://eth.llamarpc.com"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "arb",
++      "chain_id": 42161,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${ARB_RPC_URL}",
++        "https://arb1.arbitrum.io/rpc",
++        "https://arbitrum-one-rpc.publicnode.com",
++        "https://arbitrum.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "base",
++      "chain_id": 8453,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${BASE_RPC_URL}",
++        "https://mainnet.base.org",
++        "https://base-rpc.publicnode.com",
++        "https://base.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "bsc",
++      "chain_id": 56,
++      "gas_token": "BNB",
++      "rpcs": [
++        "${BSC_RPC_URL}",
++        "https://bsc-dataseed.binance.org",
++        "https://bsc-rpc.publicnode.com",
++        "https://bsc.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "poly",
++      "chain_id": 137,
++      "gas_token": "POL",
++      "rpcs": [
++        "${POLY_RPC_URL}",
++        "https://polygon-bor-rpc.publicnode.com",
++        "https://polygon.drpc.org",
++        "https://polygon-rpc.com"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "gleec",
++      "chain_id": 11169,
++      "gas_token": "GLEEC",
++      "rpcs": [
++        "${GLEEC_RPC_URL}",
++        "https://evm-rpc.gleec.com"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "rh",
++      "chain_id": 4663,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${RH_RPC_URL}",
++        "https://rpc.mainnet.chain.robinhood.com"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "avax",
++      "chain_id": 43114,
++      "gas_token": "AVAX",
++      "rpcs": [
++        "${AVAX_RPC_URL}",
++        "https://api.avax.network/ext/bc/C/rpc",
++        "https://avalanche-c-chain-rpc.publicnode.com",
++        "https://avalanche.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "cro",
++      "chain_id": 25,
++      "gas_token": "CRO",
++      "rpcs": [
++        "${CRO_RPC_URL}",
++        "https://evm.cronos.org",
++        "https://cronos-evm-rpc.publicnode.com",
++        "https://cronos.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "bob",
++      "chain_id": 60808,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${BOB_RPC_URL}",
++        "https://rpc.nodeflare.app/bob/public",
++        "https://bob.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "uni",
++      "chain_id": 130,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${UNI_RPC_URL}",
++        "https://mainnet.unichain.org",
++        "https://unichain-rpc.publicnode.com",
++        "https://unichain.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "xpl",
++      "chain_id": 9745,
++      "gas_token": "XPL",
++      "rpcs": [
++        "${XPL_RPC_URL}",
++        "https://rpc.plasma.to"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "pls",
++      "chain_id": 369,
++      "gas_token": "PLS",
++      "rpcs": [
++        "${PLS_RPC_URL}",
++        "https://rpc.pulsechain.com",
++        "https://pulsechain-rpc.publicnode.com"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "monad",
++      "chain_id": 143,
++      "gas_token": "MON",
++      "rpcs": [
++        "${MONAD_RPC_URL}",
++        "https://rpc.monad.xyz",
++        "https://rpc1.monad.xyz",
++        "https://monad.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "op",
++      "chain_id": 10,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${OP_RPC_URL}",
++        "https://mainnet.optimism.io",
++        "https://optimism-rpc.publicnode.com",
++        "https://optimism.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "linea",
++      "chain_id": 59144,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${LINEA_RPC_URL}",
++        "https://rpc.linea.build",
++        "https://linea-rpc.publicnode.com",
++        "https://linea.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "zksync",
++      "chain_id": 324,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${ZKSYNC_RPC_URL}",
++        "https://mainnet.era.zksync.io",
++        "https://zksync.drpc.org"
++      ],
++      "status": "pending",
++      "note": "zkStack: CREATE2 derivation differs from the EVM rule, so the canonical address is only valid here once a deployment has been confirmed on this chain; set htlc_address/ptlc_address to the real deployment."
++    },
++    {
++      "key": "hyperevm",
++      "chain_id": 999,
++      "gas_token": "HYPE",
++      "rpcs": [
++        "${HYPEREVM_RPC_URL}",
++        "https://rpc.hyperliquid.xyz/evm",
++        "https://hyperliquid-rpc.publicnode.com",
++        "https://hyperliquid.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "ink",
++      "chain_id": 57073,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${INK_RPC_URL}",
++        "https://rpc-gel.inkonchain.com",
++        "https://ink-rpc.publicnode.com",
++        "https://ink.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "rsk",
++      "chain_id": 30,
++      "gas_token": "RBTC",
++      "rpcs": [
++        "${RSK_RPC_URL}",
++        "https://public-node.rsk.co"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "gnosis",
++      "chain_id": 100,
++      "gas_token": "XDAI",
++      "rpcs": [
++        "${GNOSIS_RPC_URL}",
++        "https://rpc.gnosischain.com",
++        "https://gnosis-rpc.publicnode.com",
++        "https://gnosis.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "flare",
++      "chain_id": 14,
++      "gas_token": "FLR",
++      "rpcs": [
++        "${FLARE_RPC_URL}",
++        "https://flare-api.flare.network/ext/bc/C/rpc",
++        "https://flare.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "kaia",
++      "chain_id": 8217,
++      "gas_token": "KAIA",
++      "rpcs": [
++        "${KAIA_RPC_URL}",
++        "https://public-en.node.kaia.io",
++        "https://kaia.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "scroll",
++      "chain_id": 534352,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${SCROLL_RPC_URL}",
++        "https://rpc.scroll.io",
++        "https://scroll-rpc.publicnode.com",
++        "https://scroll.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "abstract",
++      "chain_id": 2741,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${ABSTRACT_RPC_URL}",
++        "https://api.mainnet.abs.xyz",
++        "https://abstract.drpc.org"
++      ],
++      "status": "pending",
++      "note": "zkStack: CREATE2 derivation differs from the EVM rule, so the canonical address is only valid here once a deployment has been confirmed on this chain; set htlc_address/ptlc_address to the real deployment."
++    },
++    {
++      "key": "plume",
++      "chain_id": 98866,
++      "gas_token": "PLUME",
++      "rpcs": [
++        "${PLUME_RPC_URL}",
++        "https://rpc.plume.org",
++        "https://plume.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "soneium",
++      "chain_id": 1868,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${SONEIUM_RPC_URL}",
++        "https://rpc.soneium.org",
++        "https://soneium-rpc.publicnode.com",
++        "https://soneium.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "doma",
++      "chain_id": 97477,
++      "gas_token": "ETH",
++      "rpcs": [
++        "${DOMA_RPC_URL}",
++        "https://rpc.doma.xyz",
++        "https://doma.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "beam",
++      "chain_id": 4337,
++      "gas_token": "BEAM",
++      "rpcs": [
++        "${BEAM_RPC_URL}",
++        "https://build.onbeam.com/rpc"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "moonriver",
++      "chain_id": 1285,
++      "gas_token": "MOVR",
++      "rpcs": [
++        "${MOONRIVER_RPC_URL}",
++        "https://moonriver.api.onfinality.io/public",
++        "https://rpc.api.moonriver.moonbeam.network"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "peaq",
++      "chain_id": 3338,
++      "gas_token": "PEAQ",
++      "rpcs": [
++        "${PEAQ_RPC_URL}",
++        "https://peaq.api.onfinality.io/public",
++        "https://peaq-rpc.publicnode.com",
++        "https://peaq.drpc.org"
++      ],
++      "status": "pending"
++    },
++    {
++      "key": "sei",
++      "chain_id": 1329,
++      "gas_token": "SEI",
++      "rpcs": [
++        "${SEI_RPC_URL}",
++        "https://evm-rpc.sei-apis.com",
++        "https://sei.drpc.org"
++      ],
++      "status": "pending"
++    }
++  ]
++}
