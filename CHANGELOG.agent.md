@@ -1,5 +1,19 @@
 # CHANGELOG.agent.md
 
+## [2026-12-06] Valise 12 — maiden-start FFI symbol root cause (stale dylib)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P3-FFI-STALE | Local macOS build carried a **stale `libfuego_ffi.dylib`** that predated the `fuego_vault_get_address_for_network` / `fuego_make_address_for_network` exports added to the Rust SDK — the maiden-start (create wallet) flow failed at the address step with `Failed to lookup symbol 'fuego_vault_get_address_for_network': dlsym(...)` (-34018-adjacent FFI lookup failure). Fix: `cargo build -p fuego-ffi --release` → copy to `macos/Runner/libfuego_ffi.dylib` → `flutter build macos --release`; fresh bundle dylib md5-verified identical across Runner/Frameworks/rust target. FFI boundary checker: 0 errors/0 warnings (24 lookups vs 39 exports); `cargo test -p fuego-ffi`: 6/6 passed |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `python3 .claude/skills/fuego-ffi/scripts/check_ffi_bindings.py` | 0 errors / 0 warnings |
+| `cargo test -p fuego-ffi` | 6 passed / 0 failed |
+| `flutter analyze` | 0 errors / 0 warnings |
+| `flutter test` | 191/191 passed |
+
 ## [2026-12-03] Phase 3 follow-ups round 2 — swap page scaffold, maiden start, home swap removal
 
 | # | Task | Owner | Date | Status |
