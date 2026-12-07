@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Fuego Wallet Build & Run Script
-# Builds unifyd daemon + Flutter app, then runs with debug logging
+# Builds unified (unifyd) + xfg-swapd daemons + Flutter app, then runs with debug logging
 
 set -e
 
@@ -24,8 +24,8 @@ echo " Fuego Wallet Build & Run"
 echo "==========================================="
 echo ""
 
-# ── Step 1: Build unifyd daemon ──
-print_status "Step 1: Building unifyd daemon..."
+# ── Step 1: Build unifyd daemon (C++ unified binary) ──
+print_status "Step 1: Building unified daemon (unifyd)..."
 
 if [ ! -f "fuego-suite/CMakeLists.txt" ]; then
     print_status "Initializing fuego-suite submodule..."
@@ -34,7 +34,7 @@ fi
 
 cd fuego-suite
 
-if [ ! -f "build/src/unifyd" ]; then
+if [ ! -f "build/src/unified" ]; then
     print_status "Configuring build..."
     if [[ "$OSTYPE" == "darwin"* ]]; then
         brew install boost openssl icu4c jsoncpp cmake ninja 2>/dev/null || true
@@ -48,16 +48,28 @@ if [ ! -f "build/src/unifyd" ]; then
     fi
     
     print_status "Building..."
-    ninja -C build unifyd
-    print_success "Unifyd daemon built"
+    ninja -C build unified
+    print_success "Unifyd daemon built at fuego-suite/build/src/unified"
 else
-    print_success "Unifyd daemon already built"
+    print_success "Unifyd daemon already built at fuego-suite/build/src/unified"
 fi
 
 cd ..
 
-# ── Step 2: Build Rust wallet backend ──
-print_status "Step 2: Building Rust wallet backend..."
+# ── Step 2: Build xfg-swapd (Go swap daemon) ──
+print_status "Step 2: Building xfg-swapd (Go)..."
+
+if [ ! -x "fuego-suite/build/src/xfg-swapd" ]; then
+    print_status "Building xfg-swapd from fuego-suite/swapxfg..."
+    mkdir -p fuego-suite/build/src
+    cd fuego-suite/swapxfg
+    go build -o ../build/src/xfg-swapd .
+    cd ..
+fi
+print_success "xfg-swapd built at fuego-suite/build/src/xfg-swapd"
+
+# ── Step 3: Build Rust wallet backend ──
+print_status "Step 3: Building Rust wallet backend..."
 cargo build --manifest-path rust-fuego-wallet/Cargo.toml --release --package rust_fuego_wallet
 print_success "Rust wallet backend built at rust-fuego-wallet/target/release/fuego_walletd"
 
@@ -67,28 +79,31 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
 fi
 print_success "fuego-ffi built from fuego-suite/src/crypto"
 
-# ── Step 3: Build Flutter app ──
-print_status "Step 3: Building Flutter app..."
+# ── Step 4: Build Flutter app ──
+print_status "Step 4: Building Flutter app..."
 
 if [[ "$OSTYPE" == "darwin"* ]]; then
     flutter build macos --release
     APP_PATH="build/macos/Build/Products/Release/fuego-valise.app"
 
-    # Bundle unifyd daemon into app
-    print_status "Bundling unifyd daemon into app..."
-    cp fuego-suite/build/src/unifyd "$APP_PATH/Contents/MacOS/"
-    chmod +x "$APP_PATH/Contents/MacOS/unifyd"
-    print_success "Unifyd daemon bundled at: $APP_PATH/Contents/MacOS/unifyd"
+    # Bundle unifyd daemon + xfg-swapd into app
+    print_status "Bundling unifyd daemon + xfg-swapd into app..."
+    cp fuego-suite/build/src/unified "$APP_PATH/Contents/MacOS/unified"
+    chmod +x "$APP_PATH/Contents/MacOS/unified"
+    cp fuego-suite/build/src/xfg-swapd "$APP_PATH/Contents/MacOS/xfg-swapd"
+    chmod +x "$APP_PATH/Contents/MacOS/xfg-swapd"
+    print_success "Unifyd daemon bundled at: $APP_PATH/Contents/MacOS/unified"
+    print_success "xfg-swapd bundled at: $APP_PATH/Contents/MacOS/xfg-swapd"
 else
     flutter build linux --release
     APP_PATH="build/linux/x64/release/bundle"
-    cp fuego-suite/build/src/unifyd "$APP_PATH/"
-    chmod +x "$APP_PATH/unifyd"
-    print_success "Unifyd daemon bundled at: $APP_PATH/unifyd"
+    cp fuego-suite/build/src/unified "$APP_PATH/unified"
+    chmod +x "$APP_PATH/unified"
+    print_success "Unifyd daemon bundled at: $APP_PATH/unified"
 fi
 
-# ── Step 4: Run app ──
-print_status "Step 4: Running app..."
+# ── Step 5: Run app ──
+print_status "Step 5: Running app..."
 
 if [[ "$OSTYPE" == "darwin"* ]]; then
     echo ""
@@ -97,7 +112,7 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
     echo "  open \"$APP_PATH\""
     echo ""
     echo "Or run the unifyd daemon standalone to test:"
-    echo "  $APP_PATH/Contents/MacOS/unifyd --bind-port 18189 --container-file /tmp/fuego_wallet --container-password test123 --local"
+    echo "  $APP_PATH/Contents/MacOS/unified --bind-port 18189 --container-file /tmp/fuego_wallet --container-password test123 --local"
     echo ""
     echo "Then test connectivity:"
     echo "  curl http://127.0.0.1:18189/health"
@@ -108,7 +123,7 @@ else
     echo "  $APP_PATH/fuego_wallet"
     echo ""
     echo "Or test unifyd daemon standalone:"
-    echo "  $APP_PATH/unifyd --bind-port 18189 --container-file /tmp/fuego_wallet --container-password test123 --local"
+    echo "  $APP_PATH/unified --bind-port 18189 --container-file /tmp/fuego_wallet --container-password test123 --local"
 fi
 
 print_success "Build complete"

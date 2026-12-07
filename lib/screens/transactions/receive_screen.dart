@@ -82,6 +82,15 @@ class _ReceiveScreenState extends State<ReceiveScreen>
     }
 
     final cubit = context.read<WalletCubit>();
+    if (!cubit.state.isUnlocked) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Wallet is locked — unlock it to create subaddresses'),
+          backgroundColor: AppTheme.errorColor,
+        ),
+      );
+      return;
+    }
     final sub = await cubit.createSubaddress(label);
     if (sub != null && mounted) {
       _labelController.clear();
@@ -95,9 +104,7 @@ class _ReceiveScreenState extends State<ReceiveScreen>
     } else if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text(
-            'Failed to create subaddress — unlock your wallet first',
-          ),
+          content: Text('Could not create subaddress — try again'),
           backgroundColor: AppTheme.errorColor,
         ),
       );

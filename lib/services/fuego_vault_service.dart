@@ -64,6 +64,7 @@ class FuegoVaultService {
   static const _legacyVaultFileName = 'fuego_vault.bin';
   static const _metaFileName = 'fuego_vault.meta';
   static const _registryFileName = 'fuego_wallets.json';
+  static const _envelopePrefix = 'vault_unlock_';
 
   final SecurityService _security;
   FuegoNative? _native;
@@ -88,6 +89,15 @@ class FuegoVaultService {
   bool get isUnlocked => _unlocked && _vaultBytes != null;
   bool get existsOnDisk => _existsOnDisk;
   String get address => _unlocked ? (_cachedAddress ?? '') : '';
+
+  /// Address of the active wallet even while locked, from the registry. Used
+  /// to show the receive address behind a lock badge instead of hiding it.
+  String get cachedAddress {
+    final cached = _cachedAddress;
+    if (cached != null && cached.isNotEmpty) return cached;
+    return activeWallet?.address ?? '';
+  }
+
   Uint8List? get vaultBytes => _unlocked ? _vaultBytes : null;
   String? get spendPublicKey => _unlocked ? _spendPublicKey : null;
   String? get viewSecretKey => _unlocked ? _viewSecretKey : null;
@@ -208,6 +218,7 @@ class FuegoVaultService {
     _activeId = id;
     _existsOnDisk = true;
     await _saveRegistry();
+    await _writeUnlockEnvelope(entry, password);
     return phrase;
   }
 
@@ -258,7 +269,54 @@ class FuegoVaultService {
 
     await _loadInMemory(plain);
     await _updateEntryAddress(entry, password);
+    await _writeUnlockEnvelope(activeWallet ?? entry, password);
     return true;
+  }
+
+  /// Whether a device-bound unlock envelope exists for the active wallet.
+  /// A missing envelope means the wallet predates envelope storage (or the
+  /// keychain entry was lost); the caller must ask for the wallet password.
+  Future<bool> hasUnlockEnvelope() async {
+    final entry = activeWallet;
+    if (entry == null) return false;
+    final dir = await getApplicationDocumentsDirectory();
+    final file = File('${dir.path}/${_envelopeFileName(entry.id)}');
+    if (!await file.exists()) return false;
+    return await _security.getVaultEnvelopeKey(entry.id) != null;
+  }
+
+  /// Unlock the active wallet with the device-bound envelope written by a
+  /// previous password unlock. Returns false when the envelope or its key is
+  /// missing or cannot be decrypted — the caller then asks for the wallet
+  /// password, which also refreshes the envelope.
+  Future<bool> unlockActiveWithEnvelope() async {
+    final entry = activeWallet;
+    if (entry == null) return false;
+
+    final dir = await getApplicationDocumentsDirectory();
+    final file = File('${dir.path}/${_envelopeFileName(entry.id)}');
+    if (!await file.exists()) return false;
+
+    final key = await _security.getVaultEnvelopeKey(entry.id);
+    if (key == null) return false;
+
+    Uint8List plain;
+    try {
+      final payload = await file.readAsString();
+      plain = await _security.decryptBytesWithKey(payload, key);
+    } catch (e) {
+      debugPrint('Vault envelope unlock failed');
+      return false;
+    }
+
+    try {
+      final password = utf8.decode(plain);
+      return await unlockActive(password);
+    } catch (_) {
+      return false;
+    } finally {
+      plain.fillRange(0, plain.length, 0);
+    }
   }
 
   /// Switch the active wallet to [id], decrypting it with that wallet's
@@ -285,6 +343,7 @@ class FuegoVaultService {
     }
     await ensureBiometricEnvelope();
     await _saveRegistry();
+    await _writeUnlockEnvelope(activeWallet ?? entry, password);
     return true;
   }
 
@@ -304,6 +363,7 @@ class FuegoVaultService {
         await f.delete();
       }
     }
+    await _deleteUnlockEnvelope(entry.id);
 
     final wasActive = _activeId == id;
     _wallets = _wallets.where((w) => w.id != id).toList();
@@ -381,7 +441,20 @@ class FuegoVaultService {
           await f.delete();
         }
       }
+      await _deleteUnlockEnvelope(entry.id);
     }
+    // Remove any envelope left behind by a wallet no longer in the registry.
+    try {
+      await for (final f in dir.list()) {
+        if (f is File &&
+            f.path
+                .split(Platform.pathSeparator)
+                .last
+                .startsWith(_envelopePrefix)) {
+          await f.delete();
+        }
+      }
+    } catch (_) {}
     for (final name in [
       _vaultFileName,
       '$_vaultFileName.bio',
@@ -473,6 +546,44 @@ class FuegoVaultService {
         .map((w) => w.id == entry.id ? w.copyWith(address: addr) : w)
         .toList();
     await _saveRegistry();
+  }
+
+  String _envelopeFileName(String walletId) => '$_envelopePrefix$walletId.json';
+
+  /// Encrypt the wallet password under a random, device-bound keychain key.
+  /// Best-effort: a failure only means the next unlock asks for the password.
+  Future<void> _writeUnlockEnvelope(WalletEntry entry, String password) async {
+    try {
+      final key = await _security.getOrCreateVaultEnvelopeKey(entry.id);
+      final payload = await _security.encryptBytesWithKey(
+        utf8.encode(password),
+        key,
+      );
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/${_envelopeFileName(entry.id)}');
+      await file.writeAsString(payload, flush: true);
+      if (!Platform.isWindows) {
+        try {
+          await Process.run('chmod', ['600', file.path]);
+        } catch (_) {}
+      }
+    } catch (e) {
+      debugPrint('Vault unlock envelope write failed');
+    }
+  }
+
+  Future<void> _deleteUnlockEnvelope(String walletId) async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/${_envelopeFileName(walletId)}');
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
+    // Best-effort keychain delete too: the reset flow must not abort before
+    // clearWalletData() runs (a keychain -34018 here previously left stale
+    // PIN state behind, keeping the user stuck on the PIN screen).
+    try {
+      await _security.deleteVaultEnvelopeKey(walletId);
+    } catch (_) {}
   }
 
   Future<void> _persistEncrypted(

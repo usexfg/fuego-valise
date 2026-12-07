@@ -9,6 +9,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:local_auth/local_auth.dart';
 
+import 'secure_storage.dart';
+
 /// Secure storage + PIN / biometric auth. Secrets never fall back to plaintext prefs.
 class SecurityService {
   static const _pinKey = 'wallet_pin_hash';
@@ -21,6 +23,7 @@ class SecurityService {
   static const _lockUntilKey = 'pin_lock_until_ms';
   static const _walletdPasswordKey = 'walletd_container_password';
   static const _walletdAuthTokenKey = 'walletd_auth_token';
+  static const _vaultEnvelopeKeyPrefix = 'vault_envelope_key_';
 
   /// Max consecutive failed PIN attempts before temporary lockout.
   static const int maxFailedAttempts = 8;
@@ -53,13 +56,14 @@ class SecurityService {
 
   static Future<FlutterSecureStorage> _initStorage() async {
     try {
-      const storage = FlutterSecureStorage(
-        aOptions: AndroidOptions(encryptedSharedPreferences: true),
-        iOptions: IOSOptions(
-          accessibility: KeychainAccessibility.first_unlock_this_device,
-        ),
-      );
+      final storage = createSecureStorage();
       await storage.read(key: '__probe__');
+      // A readable keyring is not a writable one. On macOS reading a
+      // nonexistent key can succeed while `SecItemAdd` returns
+      // errSecMissingEntitlement (-34018); probe write too so we fail closed
+      // instead of surfacing "Could not save PIN".
+      await storage.write(key: '__probe__', value: '1');
+      await storage.delete(key: '__probe__');
       _secureStorage = storage;
       return storage;
     } catch (e) {
@@ -114,12 +118,22 @@ class SecurityService {
     _assertValidPin(pin);
     final salt = _secureRandomBytes(_kPinSaltBytes);
     final hashedPin = await _hashPIN(pin, salt);
+    // The ONLY step whose failure must reject the PIN is persisting the PIN
+    // itself. On macOS `_write` can throw errSecMissingEntitlement (-34018)
+    // for secondary keys; don't report "could not save PIN" if `_pinKey` was
+    // already written.
     await _write(_pinKey, '${base64Encode(salt)}:$hashedPin');
-    await _write(_failedAttemptsKey, '0');
-    await _delete(_lockUntilKey);
-    if (await _read(_encSaltKey) == null) {
-      await _write(_encSaltKey, base64Encode(_secureRandomBytes(16)));
-    }
+    try {
+      await _write(_failedAttemptsKey, '0');
+    } catch (_) {}
+    try {
+      await _delete(_lockUntilKey);
+    } catch (_) {}
+    try {
+      if (await _read(_encSaltKey) == null) {
+        await _write(_encSaltKey, base64Encode(_secureRandomBytes(16)));
+      }
+    } catch (_) {}
     return true;
   }
 
@@ -170,7 +184,15 @@ class SecurityService {
 
   /// Whether the keyring opened. False means no PIN record can be read or
   /// written, so a PIN prompt cannot be checked.
-  Future<bool> secureStorageReadable() async {
+  ///
+  /// [retry] clears a previous failed probe. A transient keychain error must
+  /// not disable secure storage for the rest of the process.
+  Future<bool> secureStorageReadable({bool retry = false}) async {
+    if (retry) {
+      _initFailed = false;
+      _secureStorage = null;
+      _storageFuture = null;
+    }
     try {
       await _storage();
       return !_initFailed;
@@ -301,6 +323,41 @@ class SecurityService {
     await _delete(_vaultUnwrapKey);
   }
 
+  // ── Vault unlock envelope (device-bound key) ─────────────────────────
+  //
+  // The app PIN is never the vault password. Each wallet gets a random
+  // device-bound key in the OS keychain; the wallet password is encrypted
+  // under that key and stored beside the wallet file. PIN success unwraps the
+  // envelope and unlocks the vault with the real password.
+
+  String _vaultEnvelopeStorageKey(String walletId) =>
+      '$_vaultEnvelopeKeyPrefix$walletId';
+
+  /// Existing device key for [walletId], or null when none was created.
+  Future<List<int>?> getVaultEnvelopeKey(String walletId) async {
+    final stored = await _read(_vaultEnvelopeStorageKey(walletId));
+    if (stored == null || stored.isEmpty) return null;
+    try {
+      final key = base64Decode(stored);
+      return key.length == 32 ? key : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Random 32-byte device key for [walletId]. Created once, never derived
+  /// from a PIN or wallet password.
+  Future<List<int>> getOrCreateVaultEnvelopeKey(String walletId) async {
+    final existing = await getVaultEnvelopeKey(walletId);
+    if (existing != null) return existing;
+    final key = _secureRandomBytes(32);
+    await _write(_vaultEnvelopeStorageKey(walletId), base64Encode(key));
+    return key;
+  }
+
+  Future<void> deleteVaultEnvelopeKey(String walletId) =>
+      _delete(_vaultEnvelopeStorageKey(walletId));
+
   // ── Wallet seed / keys (PIN-encrypted) ───────────────────────────────
 
   Future<bool> storeWalletSeed(String mnemonic, String pin) async {
@@ -364,16 +421,29 @@ class SecurityService {
   }
 
   Future<void> clearWalletData() async {
-    await _delete(_seedKey);
-    await _delete(_keysKey);
-    await _delete(_pinKey);
-    await _delete(_biometricKey);
-    await _delete(_vaultUnwrapKey);
-    await _delete(_encSaltKey);
-    await _delete(_failedAttemptsKey);
-    await _delete(_lockUntilKey);
-    await _delete(_walletdPasswordKey);
-    await _delete(_walletdAuthTokenKey);
+    // Best-effort per-key deletes: the reset flow must not die on the first
+    // keychain error (e.g. errSecMissingEntitlement -34018) — leftover items
+    // are harmless housekeeping once the vault + registry are wiped.
+    Future<void> safeDelete(String key) async {
+      try {
+        await _delete(key);
+      } catch (e) {
+        debugPrint(
+          'SecurityService.clearWalletData: failed to delete $key: $e',
+        );
+      }
+    }
+
+    await safeDelete(_seedKey);
+    await safeDelete(_keysKey);
+    await safeDelete(_pinKey);
+    await safeDelete(_biometricKey);
+    await safeDelete(_vaultUnwrapKey);
+    await safeDelete(_encSaltKey);
+    await safeDelete(_failedAttemptsKey);
+    await safeDelete(_lockUntilKey);
+    await safeDelete(_walletdPasswordKey);
+    await safeDelete(_walletdAuthTokenKey);
   }
 
   // ── Walletd container password (random, stored securely) ─────────────
@@ -517,7 +587,9 @@ class SecurityService {
       for (var i = 0; i < pinBytes.length; i++) pinBytes[i] = 0;
       if (secretKey != null)
         try {
-          final b = await secretKey.extractBytes();
+          // extractBytes() returns an unmodifiable SensitiveBytes view; copy
+          // before zeroizing, otherwise fillRange throws.
+          final b = Uint8List.fromList(await secretKey.extractBytes());
           b.fillRange(0, b.length, 0);
         } catch (_) {}
       freshSalt.fillRange(0, freshSalt.length, 0);
@@ -565,7 +637,7 @@ class SecurityService {
       }
       if (secretKey != null)
         try {
-          final b = await secretKey.extractBytes();
+          final b = Uint8List.fromList(await secretKey.extractBytes());
           b.fillRange(0, b.length, 0);
         } catch (_) {}
     }
@@ -584,7 +656,9 @@ class SecurityService {
         secretKey: SecretKey(pinBytes),
         nonce: salt,
       );
-      final keyBytes = await secretKey.extractBytes();
+      // extractBytes() returns an unmodifiable SensitiveBytes view. Copy
+      // before zeroizing; the original cannot be mutated through this API.
+      final keyBytes = Uint8List.fromList(await secretKey.extractBytes());
       try {
         return base64Encode(keyBytes);
       } finally {
@@ -669,24 +743,28 @@ class SecurityService {
         lower.startsWith('restored_spend_key');
   }
 
-  static void _assertValidPin(String pin) {
+  /// Shared PIN policy. Returns null when [pin] is acceptable, otherwise a
+  /// user-facing error. [setPIN] throws an [ArgumentError] with the same text.
+  static String? validatePin(String pin) {
     if (pin.length < 6 || pin.length > 12) {
-      throw ArgumentError(
-        'PIN must be 6–12 digits (4-digit PINs are brute-forceable)',
-      );
+      return 'PIN must be 6–12 digits (4-digit PINs are brute-forceable)';
     }
     if (!RegExp(r'^\d+$').hasMatch(pin)) {
-      throw ArgumentError('PIN must be numeric');
+      return 'PIN must be numeric';
     }
     // Reject trivial PINs
     if (RegExp(r'^(\d)\1+$').hasMatch(pin) ||
         pin == '123456' ||
         pin == '123456789' ||
         pin == '0123456789') {
-      throw ArgumentError(
-        'PIN is too weak — avoid repeated or sequential digits',
-      );
+      return 'PIN is too weak — avoid repeated or sequential digits';
     }
+    return null;
+  }
+
+  static void _assertValidPin(String pin) {
+    final error = validatePin(pin);
+    if (error != null) throw ArgumentError(error);
   }
 }
 

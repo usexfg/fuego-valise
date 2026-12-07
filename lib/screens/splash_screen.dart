@@ -9,8 +9,9 @@ import '../utils/theme.dart';
 
 import '../widgets/fuego_logo.dart';
 import 'auth/pin_entry_screen.dart';
-import 'main/main_screen.dart';
+import 'onboarding_screen.dart';
 import 'startup_route.dart';
+import 'storage_error_screen.dart';
 import '../../utils/xfg_ticker.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -85,6 +86,8 @@ class _SplashScreenState extends State<SplashScreen>
   Future<void> _initializeApp() async {
     var hasPIN = false;
     var isLocked = false;
+    var hasWallet = false;
+    var walletKnown = false;
     try {
       // Splash visible for at least 3 seconds
       await Future.delayed(const Duration(seconds: 3));
@@ -109,9 +112,9 @@ class _SplashScreenState extends State<SplashScreen>
 
       // Do NOT clear lockout unconditionally — that bypasses brute-force protection.
       // isLockedOut() already clears only if expired; stale lockout must persist until expiry.
-      final storageReadable = await securityService.secureStorageReadable();
-      var hasWallet = false;
-      var walletKnown = false;
+      final storageReadable = await securityService.secureStorageReadable(
+        retry: true,
+      );
       if (storageReadable) {
         try {
           hasWallet = await walletProvider.hasWalletData();
@@ -123,7 +126,7 @@ class _SplashScreenState extends State<SplashScreen>
         isLocked = await securityService.isLockedOut();
       } else {
         debugPrint(
-          'Secure storage is unreadable — opening the wallet with no PIN prompt',
+          'Secure storage is unreadable — blocking until the keychain opens',
         );
       }
 
@@ -158,7 +161,11 @@ class _SplashScreenState extends State<SplashScreen>
         _navigateToScreen(const PinEntryScreen());
         return;
       }
-      _navigateToScreen(const MainScreen());
+      if (destination == StartupDestination.storageError) {
+        _navigateToScreen(const StorageErrorScreen());
+        return;
+      }
+      _navigateToScreen(OnboardingScreen(existingWallet: hasWallet && !hasPIN));
     } catch (e) {
       if (!mounted) return;
       // A failure after a PIN or lockout was confirmed must not skip the gate.
@@ -166,7 +173,11 @@ class _SplashScreenState extends State<SplashScreen>
         _navigateToScreen(const PinEntryScreen());
         return;
       }
-      _navigateToScreen(const MainScreen());
+      if (hasWallet) {
+        _navigateToScreen(const OnboardingScreen(existingWallet: true));
+        return;
+      }
+      _navigateToScreen(const StorageErrorScreen());
     }
   }
 

@@ -4,6 +4,8 @@ import 'dart:math';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import 'secure_storage.dart';
+
 /// A swap configuration whose secrets are named references into xfg-swapd's
 /// encrypted keystore (remediation R7): [config] holds "keystore:<name>"
 /// strings, [secrets] the values to store under those names.
@@ -35,7 +37,7 @@ class SwapKeystore {
   final FlutterSecureStorage _storage;
 
   SwapKeystore({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? createSecureStorage();
 
   /// The daemon substitutes keystore entries into JSON verbatim, so it
   /// accepts only printable ASCII without spaces, quotes or backslashes.

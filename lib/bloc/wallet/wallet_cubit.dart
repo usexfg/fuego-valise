@@ -156,6 +156,8 @@ class WalletCubit extends Cubit<WalletState> {
   final SubaddressStore _subaddressStore = SubaddressStore();
   Timer? _pollTimer;
 
+  bool get _vaultUnlocked => _vault?.isUnlocked ?? false;
+
   /// Vault address walletd was last given the seed for; null when walletd is not
   /// known to hold the unlocked vault (never opened, restarted, or locked).
   String? _walletdOpenFor;
@@ -237,7 +239,7 @@ class WalletCubit extends Cubit<WalletState> {
 
     // Read-only wallet data comes from walletd. The optional Flutter vault is
     // only needed for local key operations and must not hide daemon state.
-    emit(state.copyWith(isUnlocked: true));
+    emit(state.copyWith(isUnlocked: _vaultUnlocked));
     await refreshWallet();
     _startPolling();
   }
@@ -269,7 +271,7 @@ class WalletCubit extends Cubit<WalletState> {
           isSynced: progress >= 1.0,
           isSyncing: progress < 1.0,
           isConnected: true,
-          isUnlocked: true,
+          isUnlocked: _vaultUnlocked,
         ),
       );
     } catch (_) {}
@@ -289,7 +291,7 @@ class WalletCubit extends Cubit<WalletState> {
 
   Future<void> lock() async {
     _vault?.lock();
-    emit(const WalletState());
+    emit(WalletState(address: _vault?.cachedAddress, alias: state.alias));
   }
 
   void _log(String msg) {
@@ -318,8 +320,8 @@ class WalletCubit extends Cubit<WalletState> {
         int unlocked = 0;
         List<FuegoTransaction> txs = [];
 
-        if (_vault != null && _vault!.address.isNotEmpty) {
-          addr = _vault!.address;
+        if (_vault != null && _vault!.cachedAddress.isNotEmpty) {
+          addr = _vault!.cachedAddress;
         } else {
           try {
             addr = await _daemon.getWalletAddress();
@@ -396,9 +398,9 @@ class WalletCubit extends Cubit<WalletState> {
             isLoading: false,
             isSyncing: progress < 1.0,
             isConnected: true,
-            // Daemon-backed read access is available without the optional
-            // Flutter vault/PIN. The daemon is the source of wallet data here.
-            isUnlocked: true,
+            // The vault is the lock authority; daemon read access is not an
+            // unlocked wallet.
+            isUnlocked: _vaultUnlocked,
             blockHeight: blockchainHeight,
             address: addr.isNotEmpty ? addr : state.address,
             balance: bal,
@@ -433,8 +435,8 @@ class WalletCubit extends Cubit<WalletState> {
   }
 
   Future<String> getAddress() async {
-    if (_vault != null && _vault!.isUnlocked && _vault!.address.isNotEmpty) {
-      return _vault!.address;
+    if (_vault != null && _vault!.cachedAddress.isNotEmpty) {
+      return _vault!.cachedAddress;
     }
     try {
       return await _daemon.getWalletAddress();
