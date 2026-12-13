@@ -2,6 +2,8 @@ import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../../services/secure_storage.dart';
+
 enum AuthStatus { initial, initializing, authenticated, unauthenticated, error }
 
 class AuthState extends Equatable {
@@ -32,7 +34,7 @@ class AuthState extends Equatable {
 /// Session auth for UI address only — vault unlock is handled by SecurityService.
 class AuthCubit extends Cubit<AuthState> {
   static const _kAddress = 'fuego_address';
-  static const _storage = FlutterSecureStorage();
+  static final _storage = createSecureStorage();
 
   AuthCubit() : super(const AuthState());
 

@@ -434,6 +434,17 @@ class _HomeScreenState extends State<HomeScreen> {
               size: 14,
             ),
           ),
+          if (!state.isUnlocked) ...[
+            const SizedBox(width: 10),
+            Tooltip(
+              message: 'Wallet locked — unlock to send',
+              child: Icon(
+                Icons.lock_outline,
+                color: _champagne.withOpacity(0.75),
+                size: 16,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -445,13 +456,20 @@ class _HomeScreenState extends State<HomeScreen> {
         final miningCubit = context.read<MiningCubit>();
         final miningSupported = miningCubit.isMiningSupported;
         final addr = state.address;
-        final canMine = miningSupported && addr != null && addr.isNotEmpty;
+        final canMine =
+            miningSupported &&
+            state.isUnlocked &&
+            addr != null &&
+            addr.isNotEmpty;
 
         String statusText;
         String? miningHashrate;
         Color statusColor;
         if (!miningSupported) {
           statusText = 'Pool mining unavailable on iOS due to Appstore policy';
+          statusColor = AppTheme.textMuted;
+        } else if (!state.isUnlocked) {
+          statusText = 'Unlock your wallet to start mining';
           statusColor = AppTheme.textMuted;
         } else {
           switch (mining.status) {
@@ -627,9 +645,14 @@ class _HomeScreenState extends State<HomeScreen> {
               if (!canMine)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: const Text(
-                    'Wallet address not available',
-                    style: TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                  child: Text(
+                    state.isUnlocked
+                        ? 'Wallet address not available'
+                        : 'Unlock your wallet to start mining',
+                    style: const TextStyle(
+                      color: AppTheme.textMuted,
+                      fontSize: 10,
+                    ),
                   ),
                 ),
             ],
@@ -890,18 +913,6 @@ class _BalanceCardState extends State<_BalanceCard> {
                           Navigator.of(context).push(
                             MaterialPageRoute(
                               builder: (context) => const SendScreen(),
-                            ),
-                          );
-                        },
-                      ),
-                      _CrownPusher(
-                        emblem: const FuegoLogo(size: 28, fit: BoxFit.cover),
-                        label: 'MINT ΗΞΔŦ',
-                        accent: AppTheme.accentColor,
-                        onTap: () {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (context) => const MintHeatScreen(),
                             ),
                           );
                         },

@@ -170,6 +170,7 @@ class DaemonManager {
               out.contains('walletd') ||
               out.contains('swapd') ||
               out.contains('unifyd') ||
+              out.contains('unified') ||
               out.contains('fuegod')) {
             return true;
           }
@@ -186,7 +187,8 @@ class DaemonManager {
           if (out2.contains('fuego') ||
               out2.contains('walletd') ||
               out2.contains('swapd') ||
-              out2.contains('unifyd')) {
+              out2.contains('unifyd') ||
+              out2.contains('unified')) {
             return true;
           }
         } catch (_) {}
@@ -208,6 +210,7 @@ class DaemonManager {
         'xfg-swapd',
         'swapd',
         'unifyd',
+        'unified',
       };
       if (allowed.contains(commBase)) return true;
       final args = await Process.run('ps', [
@@ -222,8 +225,10 @@ class DaemonManager {
           argsStr.contains('/fuego_walletd') ||
           argsStr.contains('/xfg-swapd') ||
           argsStr.contains('/unifyd') ||
+          argsStr.contains('/unified') ||
           argsStr.contains(' fuegod ') ||
-          argsStr.contains(' unifyd ')) {
+          argsStr.contains(' unifyd ') ||
+          argsStr.contains(' unified ')) {
         return true;
       }
       return allowed.any((a) => argsStr.contains(a) && argsStr.contains('/$a'));
@@ -290,10 +295,14 @@ class DaemonManager {
   String? _findUnifydBinary() {
     final exe = File(Platform.resolvedExecutable);
     final candidates = [
+      '${exe.parent.path}/unified',
       '${exe.parent.path}/unifyd',
       if (Platform.isMacOS)
-        '${exe.parent.parent.parent.path}/Resources/bin/unifyd',
+        '${exe.parent.parent.parent.path}/Resources/bin/unified',
+      '${exe.parent.parent.parent.path}/Resources/bin/unifyd',
+      '${Directory.current.path}/fuego-suite/build/src/unified',
       '${Directory.current.path}/fuego-suite/build/src/unifyd',
+      '${Directory.current.path}/fuego-suite/build/release/src/unified',
       '${Directory.current.path}/fuego-suite/build/release/src/unifyd',
     ];
     for (final path in candidates) {

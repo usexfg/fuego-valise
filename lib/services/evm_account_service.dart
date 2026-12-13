@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:web3dart/web3dart.dart';
 
 import '../models/chain_registry.g.dart';
+import 'secure_storage.dart';
 
 /// Public metadata for one saved EVM account.
 ///
@@ -83,7 +84,7 @@ class EvmAccountService {
   Future<void>? _initialization;
 
   EvmAccountService({FlutterSecureStorage? storage})
-    : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? createSecureStorage();
 
   List<EvmAccount> get accounts => List.unmodifiable(_accounts);
   String? get activeId => _activeId;

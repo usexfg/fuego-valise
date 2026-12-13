@@ -29,7 +29,7 @@ BIN_DIR="$APP/Contents/MacOS"
 FW_DIR="$APP/Contents/Frameworks"
 mkdir -p "$FW_DIR"
 
-DAEMONS=("$BIN_DIR/fuegod" "$BIN_DIR/unifyd" "$BIN_DIR/xfg-swapd")
+DAEMONS=("$BIN_DIR/fuegod" "$BIN_DIR/unified" "$BIN_DIR/xfg-swapd")
 
 # otool -L can contain no /opt/homebrew paths (no-match grep exits 1).
 # Under `set -o pipefail` that kills the script; `|| true` keeps going.
