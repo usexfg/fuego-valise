@@ -367,15 +367,9 @@ class _OtherAssetsDrawerState extends State<OtherAssetsDrawer> {
               children: [
                 Text(
                   holding.ticker,
-                  style: TextStyle(
-                    color: PortfolioStyle.platinum.withValues(
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: PortfolioStyle.platinum.withValues(
                       alpha: holding.isHeld ? 0.92 : 0.55,
-                    ),
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.6,
-                    height: 1.1,
-                  ),
+                    ), fontWeight: FontWeight.w600, letterSpacing: 0.6, height: 1.1),
                 ),
                 Text(
                   holding.note ?? holding.name,

@@ -9,6 +9,7 @@ import '../../models/chain_info.dart';
 import '../../services/swap_daemon_client.dart';
 import '../../services/swap_notification_service.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 import '../../widgets/swap/success_confetti.dart';
 import '../../widgets/swap/confirmation_cluster.dart';
 import '../../widgets/swap/contract_inspector_sheet.dart';
@@ -150,9 +151,9 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
               style: const TextStyle(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 12),
-            const Text(
+            Text(
               'Type YES to confirm',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+              style: Theme.of(context).textTheme.labelSmall,
             ),
             TextField(
               controller: controller,
@@ -267,7 +268,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: AppTheme.primaryColor.withValues(alpha: 0.3)),
       ),
-      child: const Column(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
@@ -280,11 +281,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
               SizedBox(width: 8),
               Text(
                 'Direct peer swap',
-                style: TextStyle(
-                  color: AppTheme.primaryColor,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w700),
               ),
             ],
           ),
@@ -293,11 +290,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
             'This is for atomic swaps with a specific counterparty you already know. '
             'You must agree the amounts out-of-band and exchange endpoints first.\n\n'
             'To fill an open offer from the orderbook, use the Accept tab.',
-            style: TextStyle(
-              color: AppTheme.textSecondary,
-              fontSize: 12,
-              height: 1.4,
-            ),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, height: 1.4),
           ),
         ],
       ),
@@ -308,7 +301,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
     if (state.swapChains.isEmpty) {
       return Text(
         state.swapDaemonError ?? 'No protocol chains reported by xfg-swapd',
-        style: const TextStyle(color: AppTheme.errorColor, fontSize: 12),
+        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor),
       );
     }
     return LayoutBuilder(
@@ -347,11 +340,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                   ),
                   child: Text(
                     ticker,
-                    style: TextStyle(
-                      color: selected ? color : AppTheme.textMuted,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: selected ? color : AppTheme.textMuted, fontWeight: FontWeight.w700),
                   ),
                 ),
               ),
@@ -375,13 +364,9 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                 ChoiceChip(
                   label: Text(
                     tab,
-                    style: TextStyle(
-                      color: _activeFilter == tab
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: _activeFilter == tab
                           ? Colors.white
-                          : AppTheme.textSecondary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
+                          : AppTheme.textSecondary, fontWeight: FontWeight.w600),
                   ),
                   selected: _activeFilter == tab,
                   selectedColor: AppTheme.primaryColor,
@@ -440,11 +425,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
         ),
         child: Text(
           label,
-          style: TextStyle(
-            color: selected ? base : AppTheme.textMuted,
-            fontSize: 10,
-            fontWeight: FontWeight.w700,
-          ),
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: selected ? base : AppTheme.textMuted, fontWeight: FontWeight.w700),
         ),
       ),
     );
@@ -468,14 +449,14 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                 color: AppTheme.errorColor.withValues(alpha: 0.3),
               ),
             ),
-            child: const Row(
+            child: Row(
               children: [
                 Icon(Icons.error_outline, color: AppTheme.errorColor, size: 16),
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     'xfg-swapd not running — start it from Settings',
-                    style: TextStyle(color: AppTheme.errorColor, fontSize: 12),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor),
                   ),
                 ),
               ],
@@ -574,7 +555,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
             chain.readinessError.isEmpty
                 ? '${chain.name} is not ready'
                 : chain.readinessError,
-            style: const TextStyle(color: AppTheme.errorColor, fontSize: 11),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor),
           ),
         ],
         const SizedBox(height: 16),
@@ -617,10 +598,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
       ),
       child: Text(
         text,
-        style: TextStyle(
-          color: isError ? AppTheme.errorColor : AppTheme.successColor,
-          fontSize: 12,
-        ),
+        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: isError ? AppTheme.errorColor : AppTheme.successColor),
       ),
     );
   }
@@ -629,13 +607,9 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'Active Swaps',
-          style: TextStyle(
-            color: AppTheme.textPrimary,
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-          ),
+          style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
         for (final SwapInfo swap in active) ...[
@@ -675,13 +649,9 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
+        Text(
           'History',
-          style: TextStyle(
-            color: AppTheme.textPrimary,
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-          ),
+          style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
         _historyFilterChips(),
@@ -693,24 +663,14 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
               onRefund: () => _refundSwap(swap),
               onRetry: () {
                 context.read<DexCubit>().loadSpvSwaps();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Retrying SPV verification…'),
-                    backgroundColor: AppTheme.infoColor,
-                  ),
-                );
+                AppSnackBar.show(context, 'Retrying SPV verification…', color: AppTheme.infoColor);
               },
               onContact: () {
                 unawaited(HapticFeedback.selectionClick());
                 final String peer = swap.peerEndpoint;
                 if (peer.isNotEmpty) {
                   Clipboard.setData(ClipboardData(text: peer));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Peer endpoint copied'),
-                      backgroundColor: AppTheme.successColor,
-                    ),
-                  );
+                  AppSnackBar.success(context, 'Peer endpoint copied');
                 }
               },
             ),
@@ -747,10 +707,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                 const SizedBox(width: 8),
                 Text(
                   'No $_historyFilter swaps',
-                  style: const TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 11,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                 ),
               ],
             ),
@@ -816,13 +773,9 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
             ChoiceChip(
               label: Text(
                 tab,
-                style: TextStyle(
-                  color: _historyFilter == tab
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: _historyFilter == tab
                       ? Colors.white
-                      : AppTheme.textSecondary,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
+                      : AppTheme.textSecondary, fontWeight: FontWeight.w600),
               ),
               selected: _historyFilter == tab,
               selectedColor: AppTheme.primaryColor,
@@ -920,11 +873,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                         ),
                         child: Text(
                           swap.displayState,
-                          style: const TextStyle(
-                            color: AppTheme.primaryColor,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w700),
                         ),
                       ),
                     ],
@@ -940,24 +889,16 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                       ),
                     ),
                   const SizedBox(height: 16),
-                  const Text(
+                  Text(
                     'Timeline',
-                    style: TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 8),
                   SwapTimelineStepper(swap: swap),
                   const SizedBox(height: 16),
-                  const Text(
+                  Text(
                     'Confirmation',
-                    style: TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 8),
                   ConfirmationCluster(
@@ -970,24 +911,16 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                     spvError: swap.spvError,
                   ),
                   const SizedBox(height: 16),
-                  const Text(
+                  Text(
                     'Amounts & fees',
-                    style: TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 8),
                   SwapAmountRow(swap: swap),
                   const SizedBox(height: 16),
-                  const Text(
+                  Text(
                     'Timelock',
-                    style: TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 8),
                   TimelockCountdown(
@@ -1056,13 +989,9 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                   const SizedBox(height: 16),
                   if (swap.ctrLockTxId != null &&
                       swap.ctrLockTxId!.isNotEmpty) ...[
-                    const Text(
+                    Text(
                       'Counterparty TX',
-                      style: TextStyle(
-                        color: AppTheme.textPrimary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 6),
                     SelectableText(
@@ -1083,18 +1012,13 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                               ClipboardData(text: swap.ctrLockTxId!),
                             );
                             if (ctx.mounted) {
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Transaction ID copied'),
-                                  backgroundColor: AppTheme.successColor,
-                                ),
-                              );
+                              AppSnackBar.success(ctx, 'Transaction ID copied');
                             }
                           },
                           icon: const Icon(Icons.copy, size: 14),
-                          label: const Text(
+                          label: Text(
                             'Copy',
-                            style: TextStyle(fontSize: 11),
+                            style: Theme.of(context).textTheme.labelSmall,
                           ),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppTheme.surfaceColor,
@@ -1121,18 +1045,13 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                               mode: LaunchMode.externalApplication,
                             );
                             if (!ok && ctx.mounted) {
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                SnackBar(
-                                  content: Text('Could not open $url'),
-                                  backgroundColor: AppTheme.errorColor,
-                                ),
-                              );
+                              AppSnackBar.error(ctx, 'Could not open $url');
                             }
                           },
                           icon: const Icon(Icons.open_in_new, size: 14),
-                          label: const Text(
+                          label: Text(
                             'Explorer',
-                            style: TextStyle(fontSize: 11),
+                            style: Theme.of(context).textTheme.labelSmall,
                           ),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppTheme.primaryColor,
@@ -1154,10 +1073,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                       Expanded(
                         child: Text(
                           'Pair: ${swap.pairName}  •  XFG ${swap.xfgAmountDecimal.toStringAsFixed(2)} → ${swap.ctrAmountDecimal.toStringAsFixed(4)} ${swap.pairName}',
-                          style: const TextStyle(
-                            color: AppTheme.textSecondary,
-                            fontSize: 11,
-                          ),
+                          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                         ),
                       ),
                     ],
@@ -1222,18 +1138,14 @@ class _EmptySwapsHint extends StatelessWidget {
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppTheme.surfaceColor),
       ),
-      child: const Row(
+      child: Row(
         children: [
           Icon(Icons.inbox_outlined, color: AppTheme.textMuted, size: 20),
           SizedBox(width: 10),
           Expanded(
             child: Text(
               'No swaps yet — initiate one above or accept an offer from the Accept tab.',
-              style: TextStyle(
-                color: AppTheme.textSecondary,
-                fontSize: 12,
-                height: 1.4,
-              ),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, height: 1.4),
             ),
           ),
         ],

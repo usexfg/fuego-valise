@@ -310,19 +310,15 @@ class _RestoreWalletScreenState extends State<RestoreWalletScreen> {
             color: AppTheme.primaryColor,
           ),
           const SizedBox(height: 16),
-          const Text(
+          Text(
             'Enter Your Seed Phrase',
-            style: TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w600,
-              color: AppTheme.textPrimary,
-            ),
+            style: Theme.of(context).textTheme.titleLarge!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'Enter the 12 or 24 word recovery phrase for the wallet you '
             'want to import.',
-            style: TextStyle(fontSize: 15, color: AppTheme.textSecondary),
+            style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
           ),
           const SizedBox(height: 24),
           TextField(
@@ -352,9 +348,9 @@ class _RestoreWalletScreenState extends State<RestoreWalletScreen> {
                 backgroundColor: AppTheme.primaryColor,
                 foregroundColor: Colors.white,
               ),
-              child: const Text(
+              child: Text(
                 'Continue',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
               ),
             ),
           ),
@@ -366,7 +362,7 @@ class _RestoreWalletScreenState extends State<RestoreWalletScreen> {
               borderRadius: BorderRadius.circular(8),
               border: Border.all(color: Colors.orange.withOpacity(0.3)),
             ),
-            child: const Row(
+            child: Row(
               children: [
                 Icon(
                   Icons.warning_amber_rounded,
@@ -377,10 +373,7 @@ class _RestoreWalletScreenState extends State<RestoreWalletScreen> {
                 Expanded(
                   child: Text(
                     'Never enter your seed phrase on a device you do not trust.',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: AppTheme.textSecondary,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                   ),
                 ),
               ],
@@ -409,11 +402,11 @@ class _RestoreWalletScreenState extends State<RestoreWalletScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Choose a password for THIS wallet. It encrypts this wallet\'s '
               'file only — other wallets keep their own passwords.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 15, color: AppTheme.textSecondary),
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 32),
             TextField(
@@ -435,9 +428,9 @@ class _RestoreWalletScreenState extends State<RestoreWalletScreen> {
                   backgroundColor: AppTheme.primaryColor,
                   foregroundColor: Colors.white,
                 ),
-                child: const Text(
+                child: Text(
                   'Continue',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
                 ),
               ),
             ),
@@ -469,10 +462,10 @@ class _RestoreWalletScreenState extends State<RestoreWalletScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Verify your app PIN to authorize importing a wallet',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 16, color: AppTheme.textSecondary),
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 32),
             TextField(
@@ -504,12 +497,9 @@ class _RestoreWalletScreenState extends State<RestoreWalletScreen> {
                         width: 20,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text(
+                    : Text(
                         'Import Wallet',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
+                        style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
                       ),
               ),
             ),
@@ -541,11 +531,11 @@ class _RestoreWalletScreenState extends State<RestoreWalletScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'This PIN locks the app. It does NOT decrypt your wallets — '
               'each wallet keeps its own password.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 15, color: AppTheme.textSecondary),
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 48),
             PinInputWidget(
@@ -580,10 +570,10 @@ class _RestoreWalletScreenState extends State<RestoreWalletScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Enter your PIN again to confirm',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 16, color: AppTheme.textSecondary),
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 48),
             PinInputWidget(
@@ -644,11 +634,11 @@ class _RestoreWalletScreenState extends State<RestoreWalletScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'Keep this seed phrase safe. It is the only way to restore this '
             'wallet if you ever need to import it again.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 15, color: AppTheme.textSecondary),
+            style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
           ),
           const SizedBox(height: 24),
           MnemonicDisplay(mnemonic: _phrase),
@@ -664,9 +654,9 @@ class _RestoreWalletScreenState extends State<RestoreWalletScreen> {
                 backgroundColor: AppTheme.successColor,
                 foregroundColor: Colors.white,
               ),
-              child: const Text(
+              child: Text(
                 'Done',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
               ),
             ),
           ),

@@ -236,7 +236,7 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
             Text(
               'Create a 6-digit PIN to secure your wallet',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 16, color: AppTheme.textSecondary),
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 48),
             PinInputWidget(
@@ -260,10 +260,7 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
                   Expanded(
                     child: Text(
                       'Your PIN is stored securely on this device and cannot be recovered if forgotten.',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: AppTheme.textSecondary,
-                      ),
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ),
                 ],
@@ -300,7 +297,7 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
             Text(
               'Enter your PIN again to confirm',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 16, color: AppTheme.textSecondary),
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 48),
             PinInputWidget(
@@ -352,7 +349,7 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
             Text(
               'Choose additional security features for your wallet',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 16, color: AppTheme.textSecondary),
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 48),
 
@@ -376,20 +373,13 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
+                        Text(
                           'Biometric Authentication',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w600,
-                            color: AppTheme.textPrimary,
-                          ),
+                          style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                         ),
                         Text(
                           'Use fingerprint or face recognition',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: AppTheme.textSecondary,
-                          ),
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],
                     ),
@@ -451,10 +441,7 @@ class _PinSetupScreenState extends State<PinSetupScreen> {
                     Expanded(
                       child: Text(
                         _errorMessage!,
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: AppTheme.errorColor,
-                        ),
+                        style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.errorColor),
                       ),
                     ),
                   ],

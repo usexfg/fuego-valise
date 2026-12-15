@@ -5,6 +5,7 @@ import '../../bloc/erc20/erc20_cubit.dart';
 import '../../models/erc20_token.dart';
 import '../../services/custom_token_store.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 
 class TokenOverviewScreen extends StatefulWidget {
   const TokenOverviewScreen({super.key});
@@ -56,10 +57,7 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
                   ),
                   child: Text(
                     state.error!,
-                    style: const TextStyle(
-                      color: AppTheme.errorColor,
-                      fontSize: 12,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor),
                   ),
                 ),
               if (state.isLoading)
@@ -109,7 +107,7 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
           children: [
             Text(
               'Or derive from private key',
-              style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+              style: Theme.of(context).textTheme.labelSmall,
             ),
             const Spacer(),
             TextButton(
@@ -123,12 +121,10 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
                   _addrCtrl.text = addr;
                   context.read<Erc20Cubit>().setAddress(addr);
                 } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Invalid private key')),
-                  );
+                  AppSnackBar.show(context, 'Invalid private key');
                 }
               },
-              child: const Text('Derive', style: TextStyle(fontSize: 11)),
+              child: Text('Derive', style: Theme.of(context).textTheme.labelSmall),
             ),
           ],
         ),
@@ -158,9 +154,9 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
       ),
       child: Row(
         children: [
-          const Text(
+          Text(
             'Chain',
-            style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+            style: Theme.of(context).textTheme.labelSmall,
           ),
           const SizedBox(width: 12),
           Flexible(
@@ -169,7 +165,7 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
               dropdownColor: AppTheme.cardColor,
               underline: const SizedBox.shrink(),
               isExpanded: false,
-              style: const TextStyle(color: AppTheme.textPrimary, fontSize: 13),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary),
               items: EvmChainKey.values
                   .map(
                     (c) => DropdownMenuItem(
@@ -186,7 +182,7 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
             child: TextButton.icon(
               onPressed: () => _showAddTokenDialog(context),
               icon: const Icon(Icons.add, size: 16),
-              label: const Text('Add Token', style: TextStyle(fontSize: 12)),
+              label: Text('Add Token', style: Theme.of(context).textTheme.labelSmall),
             ),
           ),
           IconButton(
@@ -234,7 +230,7 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
           color: isSelected
               ? AppTheme.primaryColor.withValues(alpha: 0.08)
               : AppTheme.surfaceColor,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: isSelected
                 ? AppTheme.primaryColor.withValues(alpha: 0.3)
@@ -263,17 +259,13 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
                   token.symbol,
                   overflow: TextOverflow.ellipsis,
                   maxLines: 1,
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                  ),
+                  style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
                 ),
               ),
               const SizedBox(width: 6),
               Text(
                 token.chainKey.toUpperCase(),
-                style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+                style: Theme.of(context).textTheme.labelSmall,
               ),
               if (isCustom) ...[
                 const SizedBox(width: 6),
@@ -286,13 +278,9 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
                     color: AppTheme.primaryColor.withValues(alpha: 0.15),
                     borderRadius: BorderRadius.circular(4),
                   ),
-                  child: const Text(
+                  child: Text(
                     'CUSTOM',
-                    style: TextStyle(
-                      color: AppTheme.primaryColor,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w700),
                   ),
                 ),
               ],
@@ -321,7 +309,7 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
               ),
               Text(
                 '${token.symbol} • ${b.decimals} dec',
-                style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                style: Theme.of(context).textTheme.labelSmall,
               ),
             ],
           ),
@@ -337,11 +325,11 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
         backgroundColor: AppTheme.cardColor,
         title: Text(
           'Remove ${token.symbol}?',
-          style: const TextStyle(color: AppTheme.textPrimary, fontSize: 16),
+          style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textPrimary),
         ),
         content: Text(
           'Removes it from your list only. On-chain balance is untouched.',
-          style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
+          style: Theme.of(context).textTheme.labelSmall,
         ),
         actions: [
           TextButton(
@@ -383,9 +371,9 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
       builder: (dctx) => StatefulBuilder(
         builder: (dctx, setDState) => AlertDialog(
           backgroundColor: AppTheme.cardColor,
-          title: const Text(
+          title: Text(
             'Add Token',
-            style: TextStyle(color: AppTheme.textPrimary, fontSize: 16),
+            style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textPrimary),
           ),
           content: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 360),
@@ -398,10 +386,7 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
                   isExpanded: true,
                   dropdownColor: AppTheme.cardColor,
                   underline: const SizedBox.shrink(),
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontSize: 13,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary),
                   items: EvmChainKey.values
                       .map(
                         (c) => DropdownMenuItem(
@@ -486,29 +471,20 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
                     padding: const EdgeInsets.only(top: 6),
                     child: Text(
                       fetchError!,
-                      style: const TextStyle(
-                        color: AppTheme.errorColor,
-                        fontSize: 11,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor),
                     ),
                   ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: symCtrl,
                   decoration: const InputDecoration(labelText: 'Symbol'),
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontSize: 13,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary),
                 ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: nameCtrl,
                   decoration: const InputDecoration(labelText: 'Name'),
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontSize: 13,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -516,15 +492,12 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
                   keyboardType: TextInputType.number,
                   inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                   decoration: const InputDecoration(labelText: 'Decimals'),
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontSize: 13,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary),
                 ),
                 const SizedBox(height: 6),
-                const Text(
+                Text(
                   'Fetch reads symbol()/name()/decimals() via the chain RPC — verify the address against the project\'s official docs before trusting a balance.',
-                  style: TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                  style: Theme.of(context).textTheme.labelSmall,
                 ),
               ],
             ),
@@ -578,9 +551,7 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
     );
     if (dup) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${token.symbol} already in list')),
-      );
+      AppSnackBar.show(context, '${token.symbol} already in list');
       return;
     }
     await CustomTokenStore.instance.add(token);
@@ -598,9 +569,9 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
           color: AppTheme.surfaceColor.withValues(alpha: 0.5),
           borderRadius: BorderRadius.circular(8),
         ),
-        child: const Text(
+        child: Text(
           'Select a token above to send',
-          style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+          style: Theme.of(context).textTheme.labelSmall,
         ),
       );
     }
@@ -681,9 +652,9 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
             ],
           ),
           const SizedBox(height: 6),
-          const Text(
+          Text(
             'Send uses your private key locally to sign an ERC20 transfer. Approve grants an HTLC contract allowance — check allowance first.',
-            style: TextStyle(color: AppTheme.textMuted, fontSize: 10),
+            style: Theme.of(context).textTheme.labelSmall,
           ),
         ],
       ),
@@ -695,9 +666,7 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
     final amount = _amountCtrl.text.trim();
     final pk = _pkCtrl.text.trim();
     if (to.isEmpty || amount.isEmpty || pk.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Fill to, amount, and private key')),
-      );
+      AppSnackBar.show(context, 'Fill to, amount, and private key');
       return;
     }
     try {
@@ -709,21 +678,11 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
         amountDisplay: amount,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Sent: $tx'),
-          backgroundColor: AppTheme.successColor,
-        ),
-      );
+      AppSnackBar.success(context, 'Sent: $tx');
       _amountCtrl.clear();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Send failed: $e'),
-          backgroundColor: AppTheme.errorColor,
-        ),
-      );
+      AppSnackBar.error(context, 'Send failed: $e');
     }
   }
 
@@ -733,9 +692,7 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
         ? '1000000'
         : _amountCtrl.text.trim();
     if (pk.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter private key to approve')),
-      );
+      AppSnackBar.show(context, 'Enter private key to approve');
       return;
     }
     // HTLC address placeholder — user can paste real contract. For demo, approve to self and show allowance check.
@@ -754,17 +711,10 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
       final msg = tx == 'already-approved'
           ? 'Already approved for $amount ${token.symbol}'
           : 'Approved: $tx';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg), backgroundColor: AppTheme.successColor),
-      );
+      AppSnackBar.success(context, msg);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Approve failed: $e'),
-          backgroundColor: AppTheme.errorColor,
-        ),
-      );
+      AppSnackBar.error(context, 'Approve failed: $e');
     }
   }
 }

@@ -85,10 +85,10 @@ class _AliasRegistrationScreenState extends State<AliasRegistrationScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Aliases are exactly 8 characters using [a-z, 0-9, &]. '
               'They map to your wallet address and cost 1 XFG to register.',
-              style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 16),
             TextField(

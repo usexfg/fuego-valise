@@ -107,9 +107,9 @@ class _HeatScreenState extends State<HeatScreen> {
         padding: const EdgeInsets.all(20),
         child: Column(
           children: [
-            const Text(
+            Text(
               'PI Controller',
-              style: TextStyle(fontSize: 12, color: AppTheme.textMuted),
+              style: Theme.of(context).textTheme.labelSmall,
             ),
             const SizedBox(height: 8),
             Row(
@@ -142,13 +142,9 @@ class _HeatScreenState extends State<HeatScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Supply',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textMuted,
-              ),
+              style: Theme.of(context).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textMuted),
             ),
             const SizedBox(height: 8),
             Text(
@@ -179,13 +175,9 @@ class _HeatScreenState extends State<HeatScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Treasury & Yield',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textMuted,
-              ),
+              style: Theme.of(context).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textMuted),
             ),
             const SizedBox(height: 8),
             Row(
@@ -220,13 +212,9 @@ class _HeatScreenState extends State<HeatScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Hearth Pool',
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: AppTheme.textMuted,
-              ),
+              style: Theme.of(context).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textMuted),
             ),
             const SizedBox(height: 8),
             Row(
@@ -267,9 +255,9 @@ class _HeatScreenState extends State<HeatScreen> {
           ).then((_) => _loadMetrics());
         },
         icon: const Icon(Icons.local_fire_department),
-        label: const Text(
+        label: Text(
           'Mint ΗΞΔŦ',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
         ),
         style: ElevatedButton.styleFrom(
           backgroundColor: AppTheme.primaryColor,
@@ -297,7 +285,7 @@ class _HeatScreenState extends State<HeatScreen> {
         const SizedBox(height: 2),
         Text(
           label,
-          style: const TextStyle(fontSize: 11, color: AppTheme.textMuted),
+          style: Theme.of(context).textTheme.labelSmall,
         ),
       ],
     );

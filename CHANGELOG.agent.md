@@ -1,5 +1,26 @@
 # CHANGELOG.agent.md
 
+## [2026-12-15] Valise UI consistency: text roles, radii, snackbars
+
+**Started**: 2026-12-15
+**Agent**: Claude Code
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 1 | Replace inline `TextStyle(fontSize: N)` with `Theme.of(context).textTheme` roles (`labelSmall`, `bodySmall`, `bodyMedium`, `titleSmall`, `titleMedium`, `titleLarge`) plus `copyWith` for colour and weight across screens and widgets; drop `const` from affected widgets | agent | 2026-12-15 | DONE |
+| 2 | Leave hero and display sizes (26 and above), `fontFamily` data text, painters and no-context helpers on inline styles | agent | 2026-12-15 | DONE |
+| 3 | Snap `BorderRadius.circular` literals to the 4/8/12/16/20 scale (6 to 8, 10 to 12, 14 to 12, 15 to 16, 19 to 20) | agent | 2026-12-15 | DONE |
+| 4 | Add `lib/utils/app_snackbar.dart` (`AppSnackBar.show/success/error`, AppTheme colours) and migrate `showSnackBar` call sites with identical messages | agent | 2026-12-15 | DONE |
+| 5 | Style-only edits: no change to keys, mnemonics, amounts, addresses or swap math | agent | 2026-12-15 | DONE |
+
+### Sign-off
+
+| Check | Result |
+|-------|--------|
+| Build compiles | OK locally 2026-12-15: `flutter analyze --no-pub` 0 errors, 0 warnings |
+| Tests pass | OK locally 2026-12-15: `flutter test --no-pub` 190 passed |
+| All tasks done | Yes |
+
 ## [2026-11-28] CI all-OS: macOS bash 3.2 empty array, Windows vcpkg flag
 
 | # | Task | Owner | Date | Status |

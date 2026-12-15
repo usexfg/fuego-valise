@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../models/chain_info.dart';
 import '../../services/swap_daemon_client.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 import '../../utils/xfg_ticker.dart';
 
 /// Theatre card: chain icon, pair badge, lockType badge, amounts, status,
@@ -58,12 +59,7 @@ class SwapCard extends StatelessWidget {
     }
     await Clipboard.setData(ClipboardData(text: id));
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Transaction ID copied'),
-          backgroundColor: AppTheme.successColor,
-        ),
-      );
+      AppSnackBar.success(context, 'Transaction ID copied');
     }
   }
 
@@ -75,12 +71,7 @@ class SwapCard extends StatelessWidget {
     final Uri uri = Uri.parse(url);
     final bool ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
     if (!ok && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Could not open $url'),
-          backgroundColor: AppTheme.errorColor,
-        ),
-      );
+      AppSnackBar.error(context, 'Could not open $url');
     }
   }
 
@@ -114,7 +105,7 @@ class SwapCard extends StatelessWidget {
             Row(
               children: [
                 ClipRRect(
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(8),
                   child: iconAsset != null
                       ? Image.asset(
                           iconAsset,
@@ -145,11 +136,7 @@ class SwapCard extends StatelessWidget {
                       pairName,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: chainColor,
-                        fontSize: 10,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: chainColor, fontWeight: FontWeight.w700),
                     ),
                   ),
                 ),
@@ -166,22 +153,14 @@ class SwapCard extends StatelessWidget {
                   ),
                   child: Text(
                     lockLabel,
-                    style: TextStyle(
-                      color: lockColor,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: lockColor, fontWeight: FontWeight.w700),
                   ),
                 ),
                 const Spacer(),
                 Flexible(
                   child: Text(
                     swap.displayState,
-                    style: TextStyle(
-                      color: _statusColor,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: _statusColor, fontWeight: FontWeight.w600),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.right,
@@ -195,30 +174,22 @@ class SwapCard extends StatelessWidget {
                 Flexible(
                   child: xfgAmount(
                     swap.xfgAmountDecimal.toStringAsFixed(2),
-                    style: const TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const Padding(
+                Padding(
                   padding: EdgeInsets.symmetric(horizontal: 6),
                   child: Text(
                     '→',
-                    style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                    style: Theme.of(context).textTheme.labelSmall,
                   ),
                 ),
                 Expanded(
                   child: Text(
                     '${swap.ctrAmountDecimal.toStringAsFixed(4)} $pairName',
-                    style: const TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w500,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w500),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -300,7 +271,7 @@ class SwapCard extends StatelessWidget {
                     : swap.confirmations == 0
                     ? 'Seen in mempool — 0/${swap.requiredConfirmations}'
                     : '${swap.confirmations}/${swap.requiredConfirmations} confirmations',
-                style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                style: Theme.of(context).textTheme.labelSmall,
               ),
             ],
             if (onAccept != null || onRefund != null || onInspect != null) ...[
@@ -325,12 +296,9 @@ class SwapCard extends StatelessWidget {
                           borderRadius: BorderRadius.circular(8),
                         ),
                       ),
-                      child: const Text(
+                      child: Text(
                         'Accept',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                       ),
                     ),
                   if (onRefund != null)
@@ -349,12 +317,9 @@ class SwapCard extends StatelessWidget {
                           borderRadius: BorderRadius.circular(8),
                         ),
                       ),
-                      child: const Text(
+                      child: Text(
                         'Refund',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                       ),
                     ),
                   if (onInspect != null)
@@ -369,12 +334,9 @@ class SwapCard extends StatelessWidget {
                         minimumSize: const Size(0, 32),
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
-                      child: const Text(
+                      child: Text(
                         'Inspect',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                       ),
                     ),
                 ],
@@ -395,7 +357,7 @@ class SwapCard extends StatelessWidget {
       height: 28,
       decoration: BoxDecoration(
         color: chainColor.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: chainColor.withValues(alpha: 0.3)),
       ),
       child: Center(

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/chain_info.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 
 /// Theatre cluster: required dots + status line + tappable explorer + progress.
 ///
@@ -75,12 +76,7 @@ class ConfirmationCluster extends StatelessWidget {
       mode: LaunchMode.externalApplication,
     );
     if (!launched && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Could not open $url'),
-          backgroundColor: AppTheme.errorColor,
-        ),
-      );
+      AppSnackBar.error(context, 'Could not open $url');
     }
   }
 
@@ -91,12 +87,7 @@ class ConfirmationCluster extends StatelessWidget {
     }
     await Clipboard.setData(ClipboardData(text: id));
     if (context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Transaction ID copied'),
-          backgroundColor: AppTheme.successColor,
-        ),
-      );
+      AppSnackBar.success(context, 'Transaction ID copied');
     }
   }
 
@@ -182,13 +173,7 @@ class ConfirmationCluster extends StatelessWidget {
                     ),
                     child: Text(
                       '#$blockHeight',
-                      style: const TextStyle(
-                        color: AppTheme.primaryColor,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        decoration: TextDecoration.underline,
-                        decorationColor: AppTheme.primaryColor,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w600, decoration: TextDecoration.underline, decorationColor: AppTheme.primaryColor),
                     ),
                   ),
                 ),

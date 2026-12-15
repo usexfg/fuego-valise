@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../models/chain_registry.g.dart';
 import '../../services/evm_account_service.dart';
 import '../../services/web3_multi_chain_service.dart';
+import '../../utils/app_snackbar.dart';
 import '../../utils/theme.dart';
 import 'create_evm_account_screen.dart';
 
@@ -161,11 +162,10 @@ class _EvmWalletsScreenState extends State<EvmWalletsScreen> {
 
   void _showMessage(String message, {bool isError = false}) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(message),
-        backgroundColor: isError ? AppTheme.errorColor : AppTheme.successColor,
-      ),
+    AppSnackBar.show(
+      context,
+      message,
+      color: isError ? AppTheme.errorColor : AppTheme.successColor,
     );
   }
 
@@ -217,10 +217,10 @@ class _EvmWalletsScreenState extends State<EvmWalletsScreen> {
           color: AppTheme.primaryColor,
         ),
         const SizedBox(height: 18),
-        const Text(
+        Text(
           'No EVM wallets saved',
           textAlign: TextAlign.center,
-          style: TextStyle(color: AppTheme.textPrimary, fontSize: 21),
+          style: Theme.of(context).textTheme.titleMedium!.copyWith(color: AppTheme.textPrimary),
         ),
         const SizedBox(height: 10),
         const Text(
@@ -259,11 +259,7 @@ class _EvmWalletsScreenState extends State<EvmWalletsScreen> {
                 Expanded(
                   child: Text(
                     account.name,
-                    style: const TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: Theme.of(context).textTheme.titleMedium!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
                   ),
                 ),
                 if (isActive)

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../main.dart' as app;
 import '../../services/daemon_event_bus.dart';
+import '../../utils/app_snackbar.dart';
 import '../../utils/theme.dart';
 import '../home/home_screen.dart';
 import '../dex/dex_screen.dart';
@@ -84,10 +85,7 @@ class _MainScreenState extends State<MainScreen> {
                               hasStartupError
                                   ? app.daemonError!
                                   : health.displayText,
-                              style: const TextStyle(
-                                color: AppTheme.errorColor,
-                                fontSize: 11,
-                              ),
+                              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor),
                               maxLines: 1,
                             ),
                           ),
@@ -121,12 +119,9 @@ class _MainScreenState extends State<MainScreen> {
                             padding: const EdgeInsets.only(top: 4),
                             child: Text(
                               'Tip: Check that unified binary exists next to the app, or set FUEGO_USE_LOCAL_NODE=0 for remote mode.',
-                              style: TextStyle(
-                                color: AppTheme.textMuted.withValues(
+                              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textMuted.withValues(
                                   alpha: 0.8,
-                                ),
-                                fontSize: 10,
-                              ),
+                                )),
                             ),
                           ),
                         // Copy button for error reporting
@@ -138,11 +133,10 @@ class _MainScreenState extends State<MainScreen> {
                                   ? app.daemonError!
                                   : health.displayText;
                               Clipboard.setData(ClipboardData(text: text));
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Status copied to clipboard'),
-                                  duration: Duration(seconds: 1),
-                                ),
+                              AppSnackBar.show(
+                                context,
+                                'Status copied to clipboard',
+                                duration: const Duration(seconds: 1),
                               );
                             },
                             child: Row(
@@ -158,12 +152,9 @@ class _MainScreenState extends State<MainScreen> {
                                 const SizedBox(width: 4),
                                 Text(
                                   'Copy status',
-                                  style: TextStyle(
-                                    color: AppTheme.textMuted.withValues(
+                                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textMuted.withValues(
                                       alpha: 0.6,
-                                    ),
-                                    fontSize: 10,
-                                  ),
+                                    )),
                                 ),
                               ],
                             ),
@@ -225,15 +216,11 @@ class _MainScreenState extends State<MainScreen> {
                         const SizedBox(height: 4),
                         Text(
                           _navItems[i].label,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: isSelected
+                          style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: isSelected
                                 ? FontWeight.w600
-                                : FontWeight.normal,
-                            color: isSelected
+                                : FontWeight.normal, color: isSelected
                                 ? AppTheme.primaryColor
-                                : AppTheme.textMuted,
-                          ),
+                                : AppTheme.textMuted),
                         ),
                       ],
                     ),
@@ -257,12 +244,12 @@ class _MainScreenState extends State<MainScreen> {
           const SizedBox(width: 6),
           Text(
             '$name: ',
-            style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+            style: Theme.of(context).textTheme.labelSmall,
           ),
           Expanded(
             child: Text(
               error ?? 'binary not found or port conflict',
-              style: const TextStyle(color: AppTheme.errorColor, fontSize: 10),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),

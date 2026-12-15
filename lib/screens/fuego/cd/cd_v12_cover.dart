@@ -23,11 +23,7 @@ class CdV12Cover extends StatelessWidget {
               const SizedBox(width: 10),
               Text(
                 'CDs open at v12',
-                style: TextStyle(
-                  color: AppTheme.textPrimary,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: Theme.of(context).textTheme.titleMedium!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
               ),
             ],
           ),
@@ -90,12 +86,7 @@ class _Heading extends StatelessWidget {
       padding: const EdgeInsets.only(top: 20, bottom: 6),
       child: Text(
         text.toUpperCase(),
-        style: TextStyle(
-          color: AppTheme.textMuted,
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          letterSpacing: 1,
-        ),
+        style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w600, letterSpacing: 1),
       ),
     );
   }
@@ -110,11 +101,7 @@ class _Body extends StatelessWidget {
   Widget build(BuildContext context) {
     return Text(
       text,
-      style: TextStyle(
-        color: AppTheme.textSecondary,
-        fontSize: 14,
-        height: 1.4,
-      ),
+      style: Theme.of(context).textTheme.bodySmall!.copyWith(height: 1.4),
     );
   }
 }
@@ -133,7 +120,7 @@ class _Bullet extends StatelessWidget {
         children: [
           Text(
             '•  ',
-            style: TextStyle(color: AppTheme.primaryColor, fontSize: 14),
+            style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.primaryColor),
           ),
           Expanded(child: _Body(text)),
         ],

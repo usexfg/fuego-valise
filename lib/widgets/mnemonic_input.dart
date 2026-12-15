@@ -109,16 +109,12 @@ class _MnemonicInputState extends State<MnemonicInput> {
       children: [
         Text(
           'Enter your ${widget.expectedWordCount}-word seed phrase',
-          style: const TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.w600,
-            color: AppTheme.textPrimary,
-          ),
+          style: Theme.of(context).textTheme.titleMedium!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
         ),
         const SizedBox(height: 8),
         Text(
           'Enter each word in order',
-          style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
         ),
         const SizedBox(height: 16),
         Wrap(
@@ -130,16 +126,10 @@ class _MnemonicInputState extends State<MnemonicInput> {
               child: TextField(
                 controller: _controllers[index],
                 focusNode: _focusNodes[index],
-                style: const TextStyle(
-                  fontSize: 14,
-                  color: AppTheme.textPrimary,
-                ),
+                style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.textPrimary),
                 decoration: InputDecoration(
                   labelText: '${index + 1}',
-                  labelStyle: TextStyle(
-                    fontSize: 10,
-                    color: AppTheme.textSecondary,
-                  ),
+                  labelStyle: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(8),
                     borderSide: BorderSide(
@@ -184,7 +174,7 @@ class _MnemonicInputState extends State<MnemonicInput> {
                 Expanded(
                   child: Text(
                     _errorMessage!,
-                    style: const TextStyle(color: Colors.red, fontSize: 12),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: Colors.red),
                   ),
                 ),
               ],
@@ -204,7 +194,7 @@ class _MnemonicInputState extends State<MnemonicInput> {
                 const SizedBox(width: 8),
                 Text(
                   'Valid seed phrase',
-                  style: const TextStyle(color: Colors.green, fontSize: 12),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: Colors.green),
                 ),
               ],
             ),

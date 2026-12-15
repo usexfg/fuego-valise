@@ -301,11 +301,7 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
           const SizedBox(height: 24),
           Text(
             _hasExistingWallets ? 'Add Another Wallet' : 'Create Your Wallet',
-            style: const TextStyle(
-              fontSize: 24,
-              fontWeight: FontWeight.w600,
-              color: AppTheme.textPrimary,
-            ),
+            style: Theme.of(context).textTheme.titleLarge!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
           ),
           const SizedBox(height: 12),
           Text(
@@ -316,7 +312,7 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
                 : 'A brand-new wallet will be generated and saved on this '
                       'device.',
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 15, color: AppTheme.textSecondary),
+            style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
           ),
           const SizedBox(height: 24),
           Container(
@@ -327,7 +323,7 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
               borderRadius: BorderRadius.circular(12),
               border: Border.all(color: AppTheme.primaryColor.withOpacity(0.3)),
             ),
-            child: const Column(
+            child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
@@ -336,11 +332,7 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
                     SizedBox(width: 8),
                     Text(
                       'This wallet gets its own password',
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.textPrimary,
-                      ),
+                      style: Theme.of(context).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                     ),
                   ],
                 ),
@@ -350,11 +342,7 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
                   '• Your app PIN does not unlock it.\n'
                   '• A seed phrase will be shown after creation — write it '
                   'down.',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: AppTheme.textSecondary,
-                    height: 1.5,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, height: 1.5),
                 ),
               ],
             ),
@@ -369,9 +357,9 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
                 backgroundColor: AppTheme.primaryColor,
                 foregroundColor: Colors.white,
               ),
-              child: const Text(
+              child: Text(
                 'Continue',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
               ),
             ),
           ),
@@ -398,11 +386,11 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Choose a password for THIS wallet. It encrypts this wallet\'s '
               'file only — other wallets keep their own passwords.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 15, color: AppTheme.textSecondary),
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 32),
             TextField(
@@ -424,9 +412,9 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
                   backgroundColor: AppTheme.primaryColor,
                   foregroundColor: Colors.white,
                 ),
-                child: const Text(
+                child: Text(
                   'Continue',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
                 ),
               ),
             ),
@@ -440,7 +428,7 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
                   color: AppTheme.warningColor.withOpacity(0.3),
                 ),
               ),
-              child: const Row(
+              child: Row(
                 children: [
                   Icon(
                     Icons.warning_amber_rounded,
@@ -452,10 +440,7 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
                     child: Text(
                       'This password cannot be recovered. If you forget it, '
                       'only the seed phrase can restore the wallet.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textSecondary,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                     ),
                   ),
                 ],
@@ -489,10 +474,10 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Verify your app PIN to authorize adding a wallet',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 16, color: AppTheme.textSecondary),
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 32),
             TextField(
@@ -524,12 +509,9 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
                         width: 20,
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Text(
+                    : Text(
                         'Create Wallet',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
+                        style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
                       ),
               ),
             ),
@@ -561,11 +543,11 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'This PIN locks the app. It does NOT decrypt your wallets — '
               'each wallet keeps its own password.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 15, color: AppTheme.textSecondary),
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 48),
             PinInputWidget(
@@ -600,10 +582,10 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Enter your PIN again to confirm',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 16, color: AppTheme.textSecondary),
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 48),
             PinInputWidget(
@@ -664,11 +646,11 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'Write down your new seed phrase and store it somewhere safe. '
             'It is the only way to restore this wallet.',
             textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 15, color: AppTheme.textSecondary),
+            style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
           ),
           const SizedBox(height: 24),
           MnemonicDisplay(mnemonic: _phrase),
@@ -684,9 +666,9 @@ class _CreateNewWalletScreenState extends State<CreateNewWalletScreen> {
                 backgroundColor: AppTheme.successColor,
                 foregroundColor: Colors.white,
               ),
-              child: const Text(
+              child: Text(
                 'Done',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
               ),
             ),
           ),

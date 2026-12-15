@@ -11,6 +11,7 @@ import '../../bloc/mining/mining_cubit.dart';
 import '../../bloc/portfolio/portfolio_cubit.dart';
 import '../../models/portfolio.dart';
 import '../../services/evm_account_service.dart';
+import '../../utils/app_snackbar.dart';
 import '../../utils/theme.dart';
 import '../../widgets/fuego_logo.dart';
 import '../../models/candlestick.dart';
@@ -252,24 +253,17 @@ class _HomeScreenState extends State<HomeScreen> {
                       _complicationsRow(state),
                       _miningControls(state),
                       const SizedBox(height: 16),
-                      const Text(
+                      Text(
                         'Recent Transactions',
-                        style: TextStyle(
-                          color: AppTheme.textPrimary,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: Theme.of(context).textTheme.titleSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 8),
                       if (state.transactions.isEmpty)
-                        const Padding(
+                        Padding(
                           padding: EdgeInsets.all(24),
                           child: Text(
                             'No transactions yet',
-                            style: TextStyle(
-                              color: AppTheme.textMuted,
-                              fontSize: 13,
-                            ),
+                            style: Theme.of(context).textTheme.labelSmall,
                             textAlign: TextAlign.center,
                           ),
                         )
@@ -280,10 +274,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           padding: const EdgeInsets.all(12),
                           child: Text(
                             state.error!,
-                            style: const TextStyle(
-                              color: AppTheme.errorColor,
-                              fontSize: 12,
-                            ),
+                            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor),
                           ),
                         ),
                     ],
@@ -352,12 +343,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 fit: BoxFit.scaleDown,
                 child: Text(
                   label,
-                  style: TextStyle(
-                    color: Colors.white.withOpacity(0.38),
-                    fontSize: 9,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: 2,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: Colors.white.withOpacity(0.38), fontWeight: FontWeight.w500, letterSpacing: 2),
                 ),
               ),
             ],
@@ -383,7 +369,7 @@ class _HomeScreenState extends State<HomeScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
       decoration: BoxDecoration(
         color: _plaque,
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: Colors.white.withOpacity(0.08)),
         gradient: const LinearGradient(
           begin: Alignment.topCenter,
@@ -400,11 +386,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 if (alias != null)
                   Text(
                     '@$alias',
-                    style: TextStyle(
-                      color: _champagne,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: Theme.of(context).textTheme.bodySmall!.copyWith(color: _champagne, fontWeight: FontWeight.w600),
                   ),
                 SelectableText(
                   addr,
@@ -421,11 +403,10 @@ class _HomeScreenState extends State<HomeScreen> {
           GestureDetector(
             onTap: () {
               Clipboard.setData(ClipboardData(text: addr));
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Address copied'),
-                  duration: Duration(seconds: 2),
-                ),
+              AppSnackBar.show(
+                context,
+                'Address copied',
+                duration: const Duration(seconds: 2),
               );
             },
             child: Icon(
@@ -503,7 +484,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Expanded(
                     child: Text.rich(
                       TextSpan(
-                        style: TextStyle(color: statusColor, fontSize: 14),
+                        style: Theme.of(context).textTheme.bodySmall!.copyWith(color: statusColor),
                         children: [
                           TextSpan(text: statusText),
                           if (miningHashrate != null)
@@ -539,7 +520,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         color: mining.isMining
                             ? AppTheme.errorColor.withOpacity(0.12)
                             : Colors.transparent,
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(12),
                         border: Border.all(
                           width: 1,
                           color: mining.isMining
@@ -559,14 +540,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       child: Text(
                         mining.isMining ? 'STOP MINING' : 'START MINING',
-                        style: TextStyle(
-                          color: mining.isMining
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: mining.isMining
                               ? AppTheme.errorColor
-                              : _champagne,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 2,
-                        ),
+                              : _champagne, fontWeight: FontWeight.w700, letterSpacing: 2),
                       ),
                     ),
                   ),
@@ -577,19 +553,16 @@ class _HomeScreenState extends State<HomeScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
-                    const Text(
+                    Text(
                       'Cores',
-                      style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+                      style: Theme.of(context).textTheme.labelSmall,
                     ),
                     const SizedBox(width: 8),
                     DropdownButtonHideUnderline(
                       child: DropdownButton<int>(
                         value: mining.coreCount,
                         dropdownColor: AppTheme.cardColor,
-                        style: const TextStyle(
-                          color: AppTheme.textPrimary,
-                          fontSize: 11,
-                        ),
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary),
                         isDense: true,
                         items: miningCubit.coreOptions
                             .map(
@@ -618,18 +591,15 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.only(top: 4),
                   child: Text(
                     'Shares: ${mining.sharesAccepted}',
-                    style: const TextStyle(
-                      color: AppTheme.textMuted,
-                      fontSize: 10,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall,
                   ),
                 ),
               if (!canMine)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: const Text(
+                  child: Text(
                     'Wallet address not available',
-                    style: TextStyle(color: AppTheme.textMuted, fontSize: 10),
+                    style: Theme.of(context).textTheme.labelSmall,
                   ),
                 ),
             ],
@@ -678,10 +648,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   Text(
                     tx.dateTime.toString().substring(0, 19),
-                    style: const TextStyle(
-                      color: AppTheme.textMuted,
-                      fontSize: 10,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall,
                   ),
                 ],
               ),
@@ -689,11 +656,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Flexible(
               child: xfgAmount(
                 '${isIn ? '+' : '-'}${tx.amount.toStringAsFixed(decimalPlaces)}',
-                style: TextStyle(
-                  color: isIn ? AppTheme.successColor : AppTheme.errorColor,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: Theme.of(context).textTheme.bodySmall!.copyWith(color: isIn ? AppTheme.successColor : AppTheme.errorColor, fontWeight: FontWeight.w600),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -753,7 +716,7 @@ class _BalanceCardState extends State<_BalanceCard> {
         ],
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(19),
+        borderRadius: BorderRadius.circular(20),
         child: Stack(
           children: [
             Positioned.fill(
@@ -764,7 +727,7 @@ class _BalanceCardState extends State<_BalanceCard> {
               padding: const EdgeInsets.all(5),
               child: Container(
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(15),
+                  borderRadius: BorderRadius.circular(16),
                   gradient: LinearGradient(
                     begin: Alignment.topLeft,
                     end: Alignment.bottomRight,
@@ -793,12 +756,7 @@ class _BalanceCardState extends State<_BalanceCard> {
                     children: [
                       Text(
                         'XFG BALANCE',
-                        style: TextStyle(
-                          color: _champagne.withOpacity(0.75),
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 4,
-                        ),
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: _champagne.withOpacity(0.75), fontWeight: FontWeight.w600, letterSpacing: 4),
                       ),
                       GestureDetector(
                         onTap: widget.onToggleMask,
@@ -939,12 +897,7 @@ class _BalanceCardState extends State<_BalanceCard> {
       children: [
         Text(
           label,
-          style: TextStyle(
-            color: Colors.white.withOpacity(0.38),
-            fontSize: 9,
-            fontWeight: FontWeight.w600,
-            letterSpacing: 3,
-          ),
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: Colors.white.withOpacity(0.38), fontWeight: FontWeight.w600, letterSpacing: 3),
         ),
         const Spacer(),
         if (isXfgAmount && XfgTicker.isGlyph)
@@ -953,11 +906,7 @@ class _BalanceCardState extends State<_BalanceCard> {
             child: Text(
               XfgTicker.glyph,
               style: XfgTicker.glyphStyle(
-                const TextStyle(
-                  color: _champagne,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
+                Theme.of(context).textTheme.labelSmall!.copyWith(color: _champagne, fontWeight: FontWeight.w600),
               ),
             ),
           ),
@@ -1288,12 +1237,7 @@ class _CrownPusherState extends State<_CrownPusher> {
                 fit: BoxFit.scaleDown,
                 child: Text(
                   widget.label,
-                  style: TextStyle(
-                    color: _accent.withOpacity(0.65),
-                    fontSize: 8,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 2,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: _accent.withOpacity(0.65), fontWeight: FontWeight.w600, letterSpacing: 2),
                 ),
               ),
             ],

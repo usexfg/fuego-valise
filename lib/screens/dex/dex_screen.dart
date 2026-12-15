@@ -12,6 +12,7 @@ import '../../services/price_history_service.dart';
 import '../../services/swap_daemon_client.dart';
 import '../../services/web3_multi_chain_service.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 import '../../widgets/trading/trading_chart.dart';
 import '../../widgets/trading/trading_style.dart';
 import '../tokens/token_overview_screen.dart';
@@ -94,10 +95,7 @@ class _DexScreenState extends State<DexScreen>
                   state.error!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppTheme.errorColor,
-                    fontSize: 11,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor),
                 ),
               ),
             if (state.lastResult != null)
@@ -110,10 +108,7 @@ class _DexScreenState extends State<DexScreen>
                   state.lastResult!,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppTheme.successColor,
-                    fontSize: 11,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.successColor),
                 ),
               ),
             _buildTabBar(),
@@ -142,7 +137,7 @@ class _DexScreenState extends State<DexScreen>
       labelColor: TradingStyle.text,
       unselectedLabelColor: TradingStyle.muted,
       indicatorColor: TradingStyle.accent,
-      labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+      labelStyle: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w600),
       tabs: const [
         Tab(text: 'Orderbook'),
         Tab(text: 'Accept'),
@@ -174,14 +169,10 @@ class _DexScreenState extends State<DexScreen>
                   color: AppTheme.primaryColor.withValues(alpha: 0.15),
                   borderRadius: BorderRadius.circular(4),
                 ),
-                child: const Center(
+                child: Center(
                   child: Text(
                     'FG',
-                    style: TextStyle(
-                      color: AppTheme.primaryColor,
-                      fontSize: 8,
-                      fontWeight: FontWeight.w800,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w800),
                   ),
                 ),
               ),
@@ -190,16 +181,12 @@ class _DexScreenState extends State<DexScreen>
           const SizedBox(width: 4),
           Text(
             'XFG',
-            style: TextStyle(
-              color: AppTheme.primaryColor,
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-            ),
+            style: Theme.of(context).textTheme.titleSmall!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w700),
           ),
           const SizedBox(width: 4),
-          const Text(
+          Text(
             '/',
-            style: TextStyle(color: AppTheme.textMuted, fontSize: 15),
+            style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textMuted),
           ),
           const SizedBox(width: 4),
           // Chain selector button
@@ -242,13 +229,9 @@ class _DexScreenState extends State<DexScreen>
                         child: Center(
                           child: Text(
                             state.selectedPair.ticker.substring(0, 2),
-                            style: TextStyle(
-                              color:
+                            style: Theme.of(context).textTheme.labelSmall!.copyWith(color:
                                   ChainInfo.colors[state.selectedPair.ticker] ??
-                                  AppTheme.primaryColor,
-                              fontSize: 8,
-                              fontWeight: FontWeight.w800,
-                            ),
+                                  AppTheme.primaryColor, fontWeight: FontWeight.w800),
                           ),
                         ),
                       ),
@@ -257,13 +240,9 @@ class _DexScreenState extends State<DexScreen>
                   const SizedBox(width: 6),
                   Text(
                     state.selectedPair.ticker,
-                    style: TextStyle(
-                      color:
+                    style: Theme.of(context).textTheme.bodySmall!.copyWith(color:
                           ChainInfo.colors[state.selectedPair.ticker] ??
-                          AppTheme.primaryColor,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w700,
-                    ),
+                          AppTheme.primaryColor, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(width: 4),
                   Icon(
@@ -287,11 +266,7 @@ class _DexScreenState extends State<DexScreen>
             ),
             child: Text(
               ChainInfo.info[state.selectedPair.ticker]?['type'] ?? '',
-              style: const TextStyle(
-                color: AppTheme.textMuted,
-                fontSize: 9,
-                fontWeight: FontWeight.w600,
-              ),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w600),
             ),
           ),
           const SizedBox(width: 4),
@@ -320,15 +295,11 @@ class _DexScreenState extends State<DexScreen>
               ),
               child: Text(
                 state.lastLockType.isEmpty ? 'HTLC' : state.lastLockType,
-                style: TextStyle(
-                  color: state.lastLockType == 'PTLC'
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: state.lastLockType == 'PTLC'
                       ? AppTheme.primaryColor
                       : state.lastLockType == 'BRIDGE'
                       ? AppTheme.primaryVariant
-                      : AppTheme.textMuted,
-                  fontSize: 9,
-                  fontWeight: FontWeight.w700,
-                ),
+                      : AppTheme.textMuted, fontWeight: FontWeight.w700),
               ),
             ),
           ),
@@ -409,16 +380,12 @@ class _DexScreenState extends State<DexScreen>
                 children: [
                   Text(
                     'Select Chain',
-                    style: TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.titleMedium!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
                   ),
                   Spacer(),
                   Text(
                     'XFG paired',
-                    style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                    style: Theme.of(context).textTheme.labelSmall,
                   ),
                 ],
               ),
@@ -464,7 +431,7 @@ class _DexScreenState extends State<DexScreen>
                                 height: 36,
                                 decoration: BoxDecoration(
                                   color: color.withValues(alpha: 0.15),
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(12),
                                 ),
                                 child: Center(
                                   child: Text(
@@ -472,11 +439,7 @@ class _DexScreenState extends State<DexScreen>
                                       0,
                                       ticker.length.clamp(0, 2),
                                     ),
-                                    style: TextStyle(
-                                      color: color,
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w800,
-                                    ),
+                                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: color, fontWeight: FontWeight.w800),
                                   ),
                                 ),
                               ),
@@ -492,13 +455,9 @@ class _DexScreenState extends State<DexScreen>
                                   children: [
                                     Text(
                                       name,
-                                      style: TextStyle(
-                                        color: isSelected
+                                      style: Theme.of(context).textTheme.bodySmall!.copyWith(color: isSelected
                                             ? color
-                                            : AppTheme.textPrimary,
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600,
-                                      ),
+                                            : AppTheme.textPrimary, fontWeight: FontWeight.w600),
                                     ),
                                     const SizedBox(width: 6),
                                     if (info != null)
@@ -515,11 +474,7 @@ class _DexScreenState extends State<DexScreen>
                                         ),
                                         child: Text(
                                           info['type']!,
-                                          style: TextStyle(
-                                            color: color,
-                                            fontSize: 9,
-                                            fontWeight: FontWeight.w600,
-                                          ),
+                                          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: color, fontWeight: FontWeight.w600),
                                         ),
                                       ),
                                     const SizedBox(width: 4),
@@ -540,14 +495,10 @@ class _DexScreenState extends State<DexScreen>
                                         ChainInfo.isPtlcSupported(ticker)
                                             ? 'PTLC'
                                             : 'BRIDGE',
-                                        style: TextStyle(
-                                          color:
+                                        style: Theme.of(context).textTheme.labelSmall!.copyWith(color:
                                               ChainInfo.isPtlcSupported(ticker)
                                               ? AppTheme.primaryColor
-                                              : AppTheme.primaryVariant,
-                                          fontSize: 8,
-                                          fontWeight: FontWeight.w700,
-                                        ),
+                                              : AppTheme.primaryVariant, fontWeight: FontWeight.w700),
                                       ),
                                     ),
                                   ],
@@ -555,10 +506,7 @@ class _DexScreenState extends State<DexScreen>
                                 const SizedBox(height: 2),
                                 Text(
                                   desc,
-                                  style: const TextStyle(
-                                    color: AppTheme.textMuted,
-                                    fontSize: 11,
-                                  ),
+                                  style: Theme.of(context).textTheme.labelSmall,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -566,11 +514,7 @@ class _DexScreenState extends State<DexScreen>
                                   const SizedBox(height: 2),
                                   Text(
                                     ChainInfo.ptlc[ticker]!,
-                                    style: const TextStyle(
-                                      color: AppTheme.textMuted,
-                                      fontSize: 10,
-                                      fontStyle: FontStyle.italic,
-                                    ),
+                                    style: Theme.of(context).textTheme.labelSmall!.copyWith(fontStyle: FontStyle.italic),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                   ),
@@ -614,17 +558,13 @@ class _DexScreenState extends State<DexScreen>
         children: [
           Text(
             'XFG/${state.selectedPair.ticker}',
-            style: const TextStyle(
-              color: AppTheme.textPrimary,
-              fontWeight: FontWeight.w600,
-              fontSize: 13,
-            ),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
           ),
           const Spacer(),
           if (p != null) ...[
             Text(
               'Last: ${p.last}',
-              style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+              style: Theme.of(context).textTheme.labelSmall,
             ),
             const SizedBox(width: 12),
             Text(
@@ -637,9 +577,9 @@ class _DexScreenState extends State<DexScreen>
               ),
             ),
           ] else
-            const Text(
+            Text(
               '--',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+              style: Theme.of(context).textTheme.labelSmall,
             ),
         ],
       ),
@@ -658,22 +598,18 @@ class _DexScreenState extends State<DexScreen>
             const SizedBox(height: 16),
             Text(
               'fuego-native DEX',
-              style: TextStyle(
-                color: AppTheme.textPrimary,
-                fontSize: 16,
-                fontWeight: FontWeight.w600,
-              ),
+              style: Theme.of(context).textTheme.titleSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 8),
             Text(
               state.error ?? 'Connecting to fuegod...',
-              style: const TextStyle(color: AppTheme.errorColor, fontSize: 13),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
             Text(
               'Swap offers sourced from fuego P2P network.',
-              style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
               textAlign: TextAlign.center,
             ),
           ],
@@ -684,10 +620,10 @@ class _DexScreenState extends State<DexScreen>
         child: CircularProgressIndicator(color: AppTheme.primaryColor),
       );
     if (state.offers.isEmpty)
-      return const Center(
+      return Center(
         child: Text(
           'No active offers',
-          style: TextStyle(color: AppTheme.textMuted, fontSize: 14),
+          style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.textMuted),
         ),
       );
     return Column(
@@ -706,17 +642,17 @@ class _DexScreenState extends State<DexScreen>
               const Spacer(),
               Text(
                 'XFG',
-                style: TextStyle(color: AppTheme.textMuted, fontSize: 9),
+                style: Theme.of(context).textTheme.labelSmall,
               ),
               const SizedBox(width: 4),
-              const Text(
+              Text(
                 'Rate',
-                style: TextStyle(color: AppTheme.textMuted, fontSize: 9),
+                style: Theme.of(context).textTheme.labelSmall,
               ),
               const SizedBox(width: 4),
-              const Text(
+              Text(
                 'Time',
-                style: TextStyle(color: AppTheme.textMuted, fontSize: 9),
+                style: Theme.of(context).textTheme.labelSmall,
               ),
             ],
           ),
@@ -754,57 +690,42 @@ class _DexScreenState extends State<DexScreen>
             flex: 3,
             child: Text(
               o.pairLabel,
-              style: const TextStyle(
-                color: AppTheme.textPrimary,
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-              ),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w500),
             ),
           ),
           Expanded(
             flex: 2,
             child: xfgAmount(
               '${(o.amount / 1e7).toStringAsFixed(2)}',
-              style: const TextStyle(color: AppTheme.textPrimary, fontSize: 11),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary),
             ),
           ),
           Expanded(
             flex: 2,
             child: Text(
               o.rateNum > 0 ? (o.rate).toStringAsFixed(4) : '--',
-              style: const TextStyle(
-                color: AppTheme.primaryColor,
-                fontSize: 11,
-              ),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor),
             ),
           ),
           Text(
             ageStr,
-            style: const TextStyle(color: AppTheme.textMuted, fontSize: 9),
+            style: Theme.of(context).textTheme.labelSmall,
           ),
           const SizedBox(width: 8),
           if (mine)
             GestureDetector(
               onTap: () => _cancelOffer(o),
-              child: const Text(
+              child: Text(
                 'CANCEL',
-                style: TextStyle(
-                  color: AppTheme.errorColor,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor, fontWeight: FontWeight.w600),
               ),
             )
           else
             GestureDetector(
               onTap: () => _fillOffer(o),
-              child: const Text(
+              child: Text(
                 'FILL',
-                style: TextStyle(
-                  color: AppTheme.successColor,
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.successColor, fontWeight: FontWeight.bold),
               ),
             ),
         ],
@@ -825,13 +746,10 @@ class _DexScreenState extends State<DexScreen>
     await cubit.cancelOffer(offerId: offer.offerId);
     if (!mounted) return;
     final st = cubit.state;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(st.error ?? (st.lastResult ?? 'Offer cancelled')),
-        backgroundColor: st.error != null
-            ? AppTheme.errorColor
-            : AppTheme.successColor,
-      ),
+    AppSnackBar.show(
+      context,
+      st.error ?? (st.lastResult ?? 'Offer cancelled'),
+      color: st.error != null ? AppTheme.errorColor : AppTheme.successColor,
     );
   }
 
@@ -937,7 +855,7 @@ class _DexScreenState extends State<DexScreen>
             width: 112,
             child: Text(
               label,
-              style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+              style: Theme.of(context).textTheme.labelSmall,
             ),
           ),
           Expanded(
@@ -965,11 +883,7 @@ class _DexScreenState extends State<DexScreen>
         children: [
           Text(
             'Trade XFG/${state.selectedPair.ticker}',
-            style: const TextStyle(
-              color: AppTheme.textPrimary,
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-            ),
+            style: Theme.of(context).textTheme.titleSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 16),
           TextField(
@@ -1083,22 +997,15 @@ class _DexScreenState extends State<DexScreen>
                 border: Border.all(color: AppTheme.surfaceColor),
               ),
               child: SwitchListTile(
-                title: const Text(
+                title: Text(
                   'Require PTLC (no HTLC fallback)',
-                  style: TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
                 ),
                 subtitle: Text(
                   ChainInfo.isPtlcSupported(state.selectedPair.ticker)
                       ? 'Enforces per-hop decorrelation + scriptless'
                       : 'This chain is HTLC-only — will abort if on',
-                  style: const TextStyle(
-                    color: AppTheme.textMuted,
-                    fontSize: 10,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall,
                 ),
                 value: state.requirePtlc,
                 activeThumbColor: AppTheme.primaryColor,
@@ -1110,11 +1017,11 @@ class _DexScreenState extends State<DexScreen>
               !ChainInfo.isPtlcSupported(state.selectedPair.ticker) &&
               state.selectedPair.ticker != 'XMR' &&
               state.selectedPair.ticker != 'ZANO')
-            const Padding(
+            Padding(
               padding: EdgeInsets.only(top: 6, left: 4),
               child: Text(
                 'This chain will abort when Require PTLC is on — turn it off for BRIDGE mode.',
-                style: TextStyle(color: AppTheme.errorColor, fontSize: 10),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor),
               ),
             ),
           if (state.lastPtlcPoint.isNotEmpty)
@@ -1199,11 +1106,7 @@ class _DexScreenState extends State<DexScreen>
           if (state.price != null) ...[
             Text(
               'Price Info',
-              style: TextStyle(
-                color: AppTheme.textSecondary,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 4),
             _infoRow('Bid', state.price!.bid),
@@ -1223,7 +1126,7 @@ class _DexScreenState extends State<DexScreen>
       children: [
         Text(
           label,
-          style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+          style: Theme.of(context).textTheme.labelSmall,
         ),
         const Spacer(),
         Text(
@@ -1242,10 +1145,10 @@ class _DexScreenState extends State<DexScreen>
 
   Widget _buildRecentTrades(DexState state) {
     if (state.recentTrades.isEmpty)
-      return const Center(
+      return Center(
         child: Text(
           'No recent trades',
-          style: TextStyle(color: AppTheme.textMuted, fontSize: 14),
+          style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.textMuted),
         ),
       );
     return Column(
@@ -1257,28 +1160,24 @@ class _DexScreenState extends State<DexScreen>
           ),
           child: Row(
             children: [
-              const Text(
+              Text(
                 'RECENT TRADES',
-                style: TextStyle(
-                  color: AppTheme.primaryColor,
-                  fontSize: 10,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w600),
               ),
               const Spacer(),
               Text(
                 'XFG',
-                style: TextStyle(color: AppTheme.textMuted, fontSize: 9),
+                style: Theme.of(context).textTheme.labelSmall,
               ),
               const SizedBox(width: 4),
-              const Text(
+              Text(
                 'Rate',
-                style: TextStyle(color: AppTheme.textMuted, fontSize: 9),
+                style: Theme.of(context).textTheme.labelSmall,
               ),
               const SizedBox(width: 4),
-              const Text(
+              Text(
                 'Block',
-                style: TextStyle(color: AppTheme.textMuted, fontSize: 9),
+                style: Theme.of(context).textTheme.labelSmall,
               ),
             ],
           ),
@@ -1304,21 +1203,21 @@ class _DexScreenState extends State<DexScreen>
           flex: 2,
           child: xfgAmount(
             '${(t.amount / 1e7).toStringAsFixed(2)}',
-            style: const TextStyle(color: AppTheme.textPrimary, fontSize: 11),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary),
           ),
         ),
         Expanded(
           flex: 2,
           child: Text(
             t.price > 0 ? (t.amount / t.price).toStringAsFixed(4) : '--',
-            style: const TextStyle(color: AppTheme.primaryColor, fontSize: 11),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor),
           ),
         ),
         Expanded(
           flex: 2,
           child: Text(
             '#${t.timestamp}',
-            style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
+            style: Theme.of(context).textTheme.labelSmall,
           ),
         ),
       ],
@@ -1356,13 +1255,10 @@ class _DexScreenState extends State<DexScreen>
     final msg = st.error != null
         ? 'Offer failed: ${st.error}'
         : (st.lastResult ?? 'Offer submitted');
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(msg),
-        backgroundColor: st.error != null
-            ? AppTheme.errorColor
-            : AppTheme.successColor,
-      ),
+    AppSnackBar.show(
+      context,
+      msg,
+      color: st.error != null ? AppTheme.errorColor : AppTheme.successColor,
     );
     if (st.error == null) {
       _amountController.clear();
@@ -1413,9 +1309,7 @@ class _DexScreenState extends State<DexScreen>
   }
 
   void _showActionError(Object error) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('$error'), backgroundColor: AppTheme.errorColor),
-    );
+    AppSnackBar.error(context, '$error');
   }
 
   Future<bool> _requireTypedConfirmation({
@@ -1439,9 +1333,9 @@ class _DexScreenState extends State<DexScreen>
               style: const TextStyle(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 12),
-            const Text(
+            Text(
               'Type YES to confirm',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+              style: Theme.of(context).textTheme.labelSmall,
             ),
             TextField(
               controller: controller,
@@ -1503,11 +1397,7 @@ class _DexScreenState extends State<DexScreen>
               const SizedBox(width: 6),
               Text(
                 'Stablecoins on ${chainKey.toUpperCase()}',
-                style: const TextStyle(
-                  color: AppTheme.textPrimary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
               ),
               const Spacer(),
               GestureDetector(
@@ -1516,22 +1406,18 @@ class _DexScreenState extends State<DexScreen>
                     builder: (_) => const TokenOverviewScreen(),
                   ),
                 ),
-                child: const Text(
+                child: Text(
                   'Manage →',
-                  style: TextStyle(
-                    color: AppTheme.primaryColor,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w600),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 8),
           if (!hasAddr)
-            const Text(
+            Text(
               'Enter your EVM private key above to preview USDT/USDC balances (key stays local).',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 10),
+              style: Theme.of(context).textTheme.labelSmall,
             ),
           if (hasAddr)
             ...tokens.map(
@@ -1606,17 +1492,13 @@ class _DexScreenState extends State<DexScreen>
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.cardColor,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.hub_outlined, color: AppTheme.primaryColor, size: 20),
             SizedBox(width: 8),
             Text(
               'Swap Chains',
-              style: TextStyle(
-                color: AppTheme.textPrimary,
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-              ),
+              style: Theme.of(context).textTheme.titleMedium!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
             ),
           ],
         ),
@@ -1628,7 +1510,7 @@ class _DexScreenState extends State<DexScreen>
               children: [
                 Text(
                   'All swaps are XFG-paired atomic swaps handled by xfg-swapd.\n',
-                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                 ),
                 ...entries.map((e) {
                   final info = e.value;
@@ -1644,7 +1526,7 @@ class _DexScreenState extends State<DexScreen>
                       color: isSelected
                           ? color.withValues(alpha: 0.08)
                           : AppTheme.surfaceColor.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(10),
+                      borderRadius: BorderRadius.circular(12),
                       border: Border.all(
                         color: isSelected
                             ? color.withValues(alpha: 0.3)
@@ -1657,7 +1539,7 @@ class _DexScreenState extends State<DexScreen>
                         Row(
                           children: [
                             ClipRRect(
-                              borderRadius: BorderRadius.circular(6),
+                              borderRadius: BorderRadius.circular(8),
                               child: Image.asset(
                                 ChainInfo.icons[e.key] ?? '',
                                 width: 28,
@@ -1672,11 +1554,7 @@ class _DexScreenState extends State<DexScreen>
                                   child: Center(
                                     child: Text(
                                       e.key.substring(0, 2),
-                                      style: const TextStyle(
-                                        color: Colors.white,
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.w800,
-                                      ),
+                                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: Colors.white, fontWeight: FontWeight.w800),
                                     ),
                                   ),
                                 ),
@@ -1694,13 +1572,9 @@ class _DexScreenState extends State<DexScreen>
                                           '${e.key} — ${ChainInfo.names[e.key]}',
                                           overflow: TextOverflow.ellipsis,
                                           maxLines: 1,
-                                          style: TextStyle(
-                                            color: isSelected
+                                          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: isSelected
                                                 ? color
-                                                : AppTheme.textPrimary,
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                          ),
+                                                : AppTheme.textPrimary, fontWeight: FontWeight.w600),
                                         ),
                                       ),
                                       const SizedBox(width: 6),
@@ -1717,11 +1591,7 @@ class _DexScreenState extends State<DexScreen>
                                         ),
                                         child: Text(
                                           info['type'] ?? '',
-                                          style: TextStyle(
-                                            color: color,
-                                            fontSize: 9,
-                                            fontWeight: FontWeight.w600,
-                                          ),
+                                          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: color, fontWeight: FontWeight.w600),
                                         ),
                                       ),
                                     ],
@@ -1730,10 +1600,7 @@ class _DexScreenState extends State<DexScreen>
                                     const SizedBox(height: 2),
                                     Text(
                                       desc,
-                                      style: const TextStyle(
-                                        color: AppTheme.textMuted,
-                                        fontSize: 10,
-                                      ),
+                                      style: Theme.of(context).textTheme.labelSmall,
                                     ),
                                   ],
                                 ],
@@ -1751,13 +1618,9 @@ class _DexScreenState extends State<DexScreen>
                                   ),
                                   borderRadius: BorderRadius.circular(4),
                                 ),
-                                child: const Text(
+                                child: Text(
                                   'ACTIVE',
-                                  style: TextStyle(
-                                    color: AppTheme.primaryColor,
-                                    fontSize: 9,
-                                    fontWeight: FontWeight.w700,
-                                  ),
+                                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w700),
                                 ),
                               ),
                           ],
@@ -1799,14 +1662,9 @@ class _DexScreenState extends State<DexScreen>
                                 ),
                               ),
                             ),
-                            child: const Text(
+                            child: Text(
                               'COMING SOON',
-                              style: TextStyle(
-                                color: AppTheme.textMuted,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: 1,
-                              ),
+                              style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700, letterSpacing: 1),
                             ),
                           ),
                         ),
@@ -1837,17 +1695,13 @@ class _DexScreenState extends State<DexScreen>
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.cardColor,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Row(
+        title: Row(
           children: [
             Icon(Icons.verified_outlined, color: Color(0xFF2E7D32), size: 20),
             SizedBox(width: 8),
             Text(
               'PTLC — Point Locks',
-              style: TextStyle(
-                color: AppTheme.textPrimary,
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-              ),
+              style: Theme.of(context).textTheme.titleSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
             ),
           ],
         ),
@@ -1872,9 +1726,9 @@ class _DexScreenState extends State<DexScreen>
                 AppTheme.textMuted,
               ),
               const SizedBox(height: 12),
-              const Text(
+              Text(
                 'Require PTLC ON aborts if chain cannot do PTLC. Leave OFF for BRIDGE (works everywhere).',
-                style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+                style: Theme.of(context).textTheme.labelSmall,
               ),
               const SizedBox(height: 8),
               GestureDetector(
@@ -1883,14 +1737,9 @@ class _DexScreenState extends State<DexScreen>
                     'https://github.com/usexfg/fuego-suite/blob/master/docs/PTLC_USER_WALKTHROUGH.md',
                   ),
                 ),
-                child: const Text(
+                child: Text(
                   'Open full walkthrough →',
-                  style: TextStyle(
-                    color: AppTheme.primaryColor,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    decoration: TextDecoration.underline,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w600, decoration: TextDecoration.underline),
                 ),
               ),
             ],
@@ -1923,18 +1772,14 @@ class _DexScreenState extends State<DexScreen>
           ),
           child: Text(
             label,
-            style: TextStyle(
-              color: color,
-              fontSize: 9,
-              fontWeight: FontWeight.w700,
-            ),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: color, fontWeight: FontWeight.w700),
           ),
         ),
         const SizedBox(width: 8),
         Expanded(
           child: Text(
             text,
-            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
           ),
         ),
       ],
@@ -2026,11 +1871,7 @@ class _Erc20BalanceTileState extends State<_Erc20BalanceTile> {
               const SizedBox(width: 8),
               Text(
                 '${widget.token.symbol}',
-                style: const TextStyle(
-                  color: AppTheme.textPrimary,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
               ),
               const SizedBox(width: 6),
               Expanded(

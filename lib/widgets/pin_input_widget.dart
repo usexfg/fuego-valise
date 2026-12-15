@@ -168,11 +168,7 @@ class _PinInputWidgetState extends State<PinInputWidget>
             ),
             child: Text(
               widget.errorMessage!,
-              style: const TextStyle(
-                color: AppTheme.errorColor,
-                fontSize: 14,
-                fontWeight: FontWeight.w500,
-              ),
+              style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.errorColor, fontWeight: FontWeight.w500),
               textAlign: TextAlign.center,
             ),
           ),

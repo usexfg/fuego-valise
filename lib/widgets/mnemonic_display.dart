@@ -1,6 +1,7 @@
 // Widget for displaying mnemonic seed phrase
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../utils/app_snackbar.dart';
 import '../utils/theme.dart';
 
 class MnemonicDisplay extends StatelessWidget {
@@ -35,24 +36,19 @@ class MnemonicDisplay extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Text(
+              Text(
                 'Seed Phrase',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary,
-                ),
+                style: Theme.of(context).textTheme.titleMedium!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
               ),
               if (showCopyButton)
                 IconButton(
                   icon: const Icon(Icons.copy, size: 20),
                   onPressed: () {
                     Clipboard.setData(ClipboardData(text: mnemonic));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Seed phrase copied to clipboard'),
-                        duration: Duration(seconds: 2),
-                      ),
+                    AppSnackBar.show(
+                      context,
+                      'Seed phrase copied to clipboard',
+                      duration: const Duration(seconds: 2),
                     );
                     onCopied?.call();
                   },
@@ -84,20 +80,12 @@ class MnemonicDisplay extends StatelessWidget {
                   children: [
                     Text(
                       '${index + 1}.',
-                      style: TextStyle(
-                        fontSize: 10,
-                        color: AppTheme.textSecondary,
-                        fontWeight: FontWeight.bold,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.bold),
                     ),
                     const SizedBox(width: 4),
                     Text(
                       words[index],
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: AppTheme.textPrimary,
-                        fontWeight: FontWeight.w500,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w500),
                     ),
                   ],
                 ),
@@ -123,10 +111,7 @@ class MnemonicDisplay extends StatelessWidget {
                 Expanded(
                   child: Text(
                     'Never share your seed phrase. Anyone with access to it can steal your funds.',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: AppTheme.textSecondary,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                   ),
                 ),
               ],

@@ -32,14 +32,9 @@ class _PoolSummary extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'POOL',
-            style: TextStyle(
-              color: AppTheme.textSecondary,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 1.4,
-            ),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600, letterSpacing: 1.4),
           ),
           const SizedBox(height: 8),
           Text(
@@ -54,7 +49,7 @@ class _PoolSummary extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             '${state.myCds.length} open $cdWord',
-            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
           ),
           const SizedBox(height: 8),
           Text(

@@ -63,7 +63,7 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
             backgroundColor: HearthTheme.bidPrimary,
             foregroundColor: HearthTheme.textWhite,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(8),
             ),
           ),
           child: _submitting
@@ -85,7 +85,7 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
     return Container(
       decoration: BoxDecoration(
         color: HearthTheme.bgInput,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: HearthTheme.border, width: 0.5),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -190,7 +190,7 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
             backgroundColor: HearthTheme.askPrimary,
             foregroundColor: HearthTheme.textWhite,
             shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(8),
             ),
           ),
           child: _submitting
@@ -212,7 +212,7 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
     return Container(
       decoration: BoxDecoration(
         color: HearthTheme.bgInput,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: HearthTheme.border, width: 0.5),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),

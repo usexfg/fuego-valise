@@ -251,22 +251,12 @@ class _SplashScreenState extends State<SplashScreen>
                           // Brand
                           Text(
                             'HEATWAVE v1.11.0 (Suite) Release',
-                            style: TextStyle(
-                              fontSize: 20,
-                              color: AppTheme.primaryColor,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 2,
-                            ),
+                            style: Theme.of(context).textTheme.titleMedium!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w700, letterSpacing: 2),
                           ),
                           const SizedBox(height: 6),
                           Text(
                             'feat HEARTH Floor | DeXFG',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: AppTheme.textSecondary,
-                              fontWeight: FontWeight.w300,
-                              letterSpacing: 1,
-                            ),
+                            style: Theme.of(context).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w300, letterSpacing: 1),
                           ),
                           const SizedBox(height: 12),
                           // Swap pair
@@ -285,12 +275,7 @@ class _SplashScreenState extends State<SplashScreen>
                             ),
                             child: Text(
                               'XFG + ΗΞΔŦ',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: AppTheme.primaryColor,
-                                fontWeight: FontWeight.w600,
-                                letterSpacing: 1.5,
-                              ),
+                              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w600, letterSpacing: 1.5),
                             ),
                           ),
                         ],
@@ -318,11 +303,7 @@ class _SplashScreenState extends State<SplashScreen>
                       child: Text(
                         _initMessage,
                         key: ValueKey(_initMessage),
-                        style: const TextStyle(
-                          fontSize: 14,
-                          color: AppTheme.textSecondary,
-                          fontWeight: FontWeight.w400,
-                        ),
+                        style: Theme.of(context).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w400),
                         textAlign: TextAlign.center,
                       ),
                     ),
@@ -351,10 +332,7 @@ class _SplashScreenState extends State<SplashScreen>
                             Expanded(
                               child: Text(
                                 _daemonWarning!,
-                                style: const TextStyle(
-                                  color: AppTheme.warningColor,
-                                  fontSize: 12,
-                                ),
+                                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.warningColor),
                                 textAlign: TextAlign.center,
                               ),
                             ),
@@ -373,23 +351,14 @@ class _SplashScreenState extends State<SplashScreen>
                     if (_versionString.isNotEmpty) ...[
                       Text(
                         _versionString,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppTheme.primaryColor.withOpacity(0.7),
-                          fontWeight: FontWeight.w400,
-                          letterSpacing: 0.5,
-                        ),
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor.withOpacity(0.7), fontWeight: FontWeight.w400, letterSpacing: 0.5),
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 8),
                     ],
                     Text(
                       'Based upon the CryptoNote protocol',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: AppTheme.textMuted,
-                        fontWeight: FontWeight.w300,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w300),
                     ),
                     const SizedBox(height: 8),
                     Row(
@@ -403,11 +372,7 @@ class _SplashScreenState extends State<SplashScreen>
                         const SizedBox(width: 8),
                         Text(
                           'Sovereign • Untraceable • Purchasing Power',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: AppTheme.textMuted,
-                            fontWeight: FontWeight.w400,
-                          ),
+                          style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w400),
                         ),
                       ],
                     ),

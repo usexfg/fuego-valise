@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../bloc/wallet/wallet_cubit.dart';
 import '../../models/heat_amm.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 import '../../utils/xfg_ticker.dart' as xt;
 
 class MintHeatScreen extends StatefulWidget {
@@ -131,12 +132,9 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    Text(
                       'You will receive',
-                      style: TextStyle(
-                        color: AppTheme.textSecondary,
-                        fontSize: 13,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -151,10 +149,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                     const SizedBox(height: 4),
                     Text(
                       'Rate: 1 XFG = ${_twapRate.toStringAsFixed(4)} ΗΞΔŦ (TWAP)',
-                      style: const TextStyle(
-                        color: AppTheme.textMuted,
-                        fontSize: 12,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall,
                     ),
                   ],
                 ),
@@ -230,7 +225,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+        Text(label, style: Theme.of(context).textTheme.labelSmall),
         Flexible(
           child: Text(
             value,
@@ -359,12 +354,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                         IconButton(
                           onPressed: () {
                             Clipboard.setData(ClipboardData(text: txHash));
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Transaction ID copied'),
-                                backgroundColor: AppTheme.successColor,
-                              ),
-                            );
+                            AppSnackBar.success(context, 'Transaction ID copied');
                           },
                           icon: const Icon(
                             Icons.copy,
@@ -437,10 +427,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                       children: [
                         Text(
                           'Available XFG Balance',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: AppTheme.textSecondary,
-                          ),
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
                         const SizedBox(height: 4),
                         Row(
@@ -506,10 +493,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                               Expanded(
                                 child: Text(
                                   _rateError!,
-                                  style: const TextStyle(
-                                    color: AppTheme.warningColor,
-                                    fontSize: 13,
-                                  ),
+                                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.warningColor),
                                 ),
                               ),
                               TextButton(
@@ -521,12 +505,9 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                         : Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text(
+                              Text(
                                 'Minting Rate (TWAP)',
-                                style: TextStyle(
-                                  color: AppTheme.textSecondary,
-                                  fontSize: 14,
-                                ),
+                                style: Theme.of(context).textTheme.bodySmall,
                               ),
                               Flexible(
                                 child: Text(
@@ -550,11 +531,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                   // XFG amount input
                   Text(
                     'XFG Amount to Burn',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.textPrimary,
-                    ),
+                    style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                   ),
                   const SizedBox(height: 8),
                   TextFormField(
@@ -569,17 +546,9 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                           : 'XFG ',
                       prefixStyle: xt.XfgTicker.isGlyph
                           ? xt.XfgTicker.glyphStyle(
-                              const TextStyle(
-                                color: AppTheme.primaryColor,
-                                fontSize: 18,
-                                fontWeight: FontWeight.w600,
-                              ),
+                              Theme.of(context).textTheme.titleMedium!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w600),
                             )
-                          : const TextStyle(
-                              color: AppTheme.textSecondary,
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                            ),
+                          : Theme.of(context).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w600),
                     ),
                     validator: (value) {
                       if (value == null || value.trim().isEmpty) {
@@ -617,12 +586,9 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
+                          Text(
                             'Estimated ΗΞΔŦ to receive',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: AppTheme.textSecondary,
-                            ),
+                            style: Theme.of(context).textTheme.bodySmall,
                           ),
                           const SizedBox(height: 4),
                           Text(
@@ -662,10 +628,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                           Expanded(
                             child: Text(
                               _errorMessage!,
-                              style: const TextStyle(
-                                color: AppTheme.errorColor,
-                                fontSize: 14,
-                              ),
+                              style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.errorColor),
                             ),
                           ),
                         ],
@@ -698,12 +661,9 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                                 ),
                               ),
                             )
-                          : const Text(
+                          : Text(
                               'Mint ΗΞΔŦ',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                              ),
+                              style: Theme.of(context).textTheme.titleMedium!.copyWith(fontWeight: FontWeight.bold),
                             ),
                     ),
                   ),
@@ -732,11 +692,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                           child: Text(
                             'Minting burns XFG to create ΗΞΔŦ at the current TWAP redemption rate. '
                             'The rate is updated each block. This action cannot be undone.',
-                            style: TextStyle(
-                              color: AppTheme.textSecondary,
-                              fontSize: 14,
-                              height: 1.4,
-                            ),
+                            style: Theme.of(context).textTheme.bodySmall!.copyWith(height: 1.4),
                           ),
                         ),
                       ],

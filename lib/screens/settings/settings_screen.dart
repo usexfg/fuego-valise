@@ -12,6 +12,7 @@ import '../../services/fuego_rpc_service.dart';
 import '../../services/fuego_vault_service.dart';
 import '../../services/security_service.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 import '../../widgets/fuego_logo.dart';
 import '../main/main_screen.dart';
 import 'swap_settings_screen.dart';
@@ -110,22 +111,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _biometricEnabled = enabled;
     });
 
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          enabled
+    AppSnackBar.success(context, enabled
               ? 'Biometric authentication enabled'
-              : 'Biometric authentication disabled',
-        ),
-        backgroundColor: AppTheme.successColor,
-      ),
-    );
+              : 'Biometric authentication disabled');
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: AppTheme.errorColor),
-    );
+    AppSnackBar.error(context, message);
   }
 
   Future<void> _setFontFamily(String family) async {
@@ -136,9 +128,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _fontFamily = family;
     });
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Font will update on next app launch')),
-      );
+      AppSnackBar.show(context, 'Font will update on next app launch');
     }
   }
 
@@ -185,10 +175,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       subtitle: option.note != null
                           ? Text(
                               option.note!,
-                              style: const TextStyle(
-                                color: AppTheme.textSecondary,
-                                fontSize: 13,
-                              ),
+                              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                             )
                           : null,
                     ),
@@ -238,10 +225,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     subtitle: option.note != null
                         ? Text(
                             option.note!,
-                            style: const TextStyle(
-                              color: AppTheme.textSecondary,
-                              fontSize: 13,
-                            ),
+                            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                           )
                         : null,
                     activeColor: AppTheme.primaryColor,
@@ -384,16 +368,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           await _securityService.setPIN(newPin);
                           if (context.mounted) {
                             Navigator.of(context).pop();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  hasPin
+                            AppSnackBar.success(context, hasPin
                                       ? 'PIN updated successfully'
-                                      : 'PIN set successfully',
-                                ),
-                                backgroundColor: AppTheme.successColor,
-                              ),
-                            );
+                                      : 'PIN set successfully');
                           }
                         },
                   child: isLoading
@@ -452,11 +429,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Expanded(
                         child: Text(
                           'This action cannot be undone!',
-                          style: TextStyle(
-                            color: AppTheme.textSecondary,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
+                          style: Theme.of(context).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.w600),
                         ),
                       ),
                     ],
@@ -580,7 +553,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   color: useLocal
                                       ? AppTheme.primaryColor
                                       : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(12),
                                 ),
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
@@ -595,13 +568,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     const SizedBox(width: 6),
                                     Text(
                                       'Local Node',
-                                      style: TextStyle(
-                                        color: useLocal
+                                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: useLocal
                                             ? Colors.white
-                                            : AppTheme.textMuted,
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 13,
-                                      ),
+                                            : AppTheme.textMuted, fontWeight: FontWeight.w600),
                                     ),
                                   ],
                                 ),
@@ -620,7 +589,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   color: !useLocal
                                       ? AppTheme.primaryColor
                                       : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(10),
+                                  borderRadius: BorderRadius.circular(12),
                                 ),
                                 child: Row(
                                   mainAxisAlignment: MainAxisAlignment.center,
@@ -635,13 +604,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                     const SizedBox(width: 6),
                                     Text(
                                       'Remote Node',
-                                      style: TextStyle(
-                                        color: !useLocal
+                                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: !useLocal
                                             ? Colors.white
-                                            : AppTheme.textMuted,
-                                        fontWeight: FontWeight.w600,
-                                        fontSize: 13,
-                                      ),
+                                            : AppTheme.textMuted, fontWeight: FontWeight.w600),
                                     ),
                                   ],
                                 ),
@@ -688,18 +653,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             Text(
                               'Desktop default. Runs fuego_walletd with --local '
                               '(embedded fuegod). Wallet RPC on 127.0.0.1:18189.',
-                              style: TextStyle(
-                                color: AppTheme.textSecondary,
-                                fontSize: 12,
-                              ),
+                              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                             ),
                             const SizedBox(height: 8),
                             Text(
                               'Requires bundled binaries. Syncs the chain on this machine.',
-                              style: TextStyle(
-                                color: AppTheme.textMuted,
-                                fontSize: 11,
-                              ),
+                              style: Theme.of(context).textTheme.labelSmall,
                             ),
                           ],
                         ),
@@ -714,10 +673,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         (node) => RadioListTile<String>(
                           title: Text(
                             node,
-                            style: const TextStyle(
-                              color: AppTheme.textPrimary,
-                              fontSize: 13,
-                            ),
+                            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary),
                           ),
                           value: node,
                           groupValue: selectedNode,
@@ -789,14 +745,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     });
 
                     if (useLocal) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: const Text(
-                            'Starting built-in local node...',
-                          ),
-                          backgroundColor: AppTheme.primaryColor,
-                        ),
-                      );
+                      AppSnackBar.show(context, 'Starting built-in local node...', color: AppTheme.primaryColor);
                       final ep = await app.nodeConnection.switchToLocal(
                         useTestnet: app.useTestnet,
                       );
@@ -807,32 +756,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         _fuegodConfigured = ep.proxyRunning;
                       });
                       if (ep.error != null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(ep.error!),
-                            backgroundColor: AppTheme.errorColor,
-                          ),
-                        );
+                        AppSnackBar.error(context, ep.error!);
                       } else {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Local node ready — ${ep.walletBaseUrl}',
-                            ),
-                            backgroundColor: AppTheme.successColor,
-                          ),
-                        );
+                        AppSnackBar.success(context, 'Local node ready — ${ep.walletBaseUrl}');
                       }
                     } else {
                       final custom = customNodeController.text.trim();
                       final target = custom.isNotEmpty ? custom : selectedNode;
 
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('Connecting via remote $target...'),
-                          backgroundColor: AppTheme.primaryColor,
-                        ),
-                      );
+                      AppSnackBar.show(context, 'Connecting via remote $target...', color: AppTheme.primaryColor);
 
                       final ep = await app.nodeConnection.switchToRemote(
                         host: target,
@@ -896,12 +828,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   void _showAddressDialog(String? address) {
     if (address == null || address.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No wallet address loaded yet'),
-          backgroundColor: AppTheme.errorColor,
-        ),
-      );
+      AppSnackBar.error(context, 'No wallet address loaded yet');
       return;
     }
 
@@ -937,9 +864,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             TextButton(
               onPressed: () {
                 Clipboard.setData(ClipboardData(text: address));
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Address copied to clipboard')),
-                );
+                AppSnackBar.show(context, 'Address copied to clipboard');
               },
               child: const Text('Copy'),
             ),
@@ -987,12 +912,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final vault = context.read<FuegoVaultService>();
     if (vault.activeWallet == null) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No wallet on this device yet'),
-          backgroundColor: AppTheme.errorColor,
-        ),
-      );
+      AppSnackBar.error(context, 'No wallet on this device yet');
       return;
     }
 
@@ -1034,12 +954,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final unlocked = await vault.unlockActive(password);
       if (!unlocked) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Invalid password'),
-            backgroundColor: AppTheme.errorColor,
-          ),
-        );
+        AppSnackBar.error(context, 'Invalid password');
         return;
       }
     }
@@ -1145,9 +1060,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 onPressed: () {
                   Clipboard.setData(ClipboardData(text: value));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Copied to clipboard')),
-                  );
+                  AppSnackBar.show(context, 'Copied to clipboard');
                 },
               ),
             ],
@@ -1258,12 +1171,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 final port = int.tryParse(portController.text.trim()) ?? 18180;
 
                 if (host.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: const Text('Please enter a host address'),
-                      backgroundColor: AppTheme.errorColor,
-                    ),
-                  );
+                  AppSnackBar.error(context, 'Please enter a host address');
                   return;
                 }
 
@@ -1274,12 +1182,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 });
 
                 Navigator.of(context).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('fuego daemon: $host:$port'),
-                    backgroundColor: AppTheme.successColor,
-                  ),
-                );
+                AppSnackBar.success(context, 'fuego daemon: $host:$port');
               },
               child: const Text('Save'),
             ),
@@ -1312,20 +1215,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 Text(
                   'Version 1.0.0',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(context).textTheme.titleSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 Text(
                   'Privacy Bank & Purchasing Power Chain',
-                  style: TextStyle(
-                    color: AppTheme.primaryColor,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -1509,13 +1404,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     walletProvider.networkConfig.isTestnet
                         ? 'TESTNET'
                         : 'MAINNET',
-                    style: TextStyle(
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                      color: walletProvider.networkConfig.isTestnet
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.bold, color: walletProvider.networkConfig.isTestnet
                           ? Colors.orange
-                          : Colors.green,
-                    ),
+                          : Colors.green),
                   ),
                 ),
                 onTap: () {
@@ -1631,17 +1522,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Row(
+                    Row(
                       children: [
                         Icon(Icons.warning, color: AppTheme.errorColor),
                         SizedBox(width: 8),
                         Text(
                           'Danger Zone',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
-                            color: AppTheme.errorColor,
-                          ),
+                          style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold, color: AppTheme.errorColor),
                         ),
                       ],
                     ),
@@ -1684,11 +1571,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       padding: const EdgeInsets.only(bottom: 8),
       child: Text(
         title,
-        style: const TextStyle(
-          fontSize: 18,
-          fontWeight: FontWeight.bold,
-          color: AppTheme.primaryColor,
-        ),
+        style: Theme.of(context).textTheme.titleMedium!.copyWith(fontWeight: FontWeight.bold, color: AppTheme.primaryColor),
       ),
     );
   }
@@ -1717,15 +1600,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           title: Text(
             title,
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: AppTheme.textPrimary,
-            ),
+            style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
           ),
           subtitle: Text(
             subtitle,
-            style: TextStyle(fontSize: 14, color: AppTheme.textSecondary),
+            style: Theme.of(context).textTheme.bodySmall,
           ),
           trailing: trailing,
           onTap: onTap,

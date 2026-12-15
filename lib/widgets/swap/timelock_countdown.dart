@@ -48,13 +48,9 @@ class TimelockCountdown extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (timeoutHeight == null || currentHeight == null) {
-      return const Text(
+      return Text(
         'Timelock — awaiting heights',
-        style: TextStyle(
-          color: AppTheme.textMuted,
-          fontSize: 11,
-          fontStyle: FontStyle.italic,
-        ),
+        style: Theme.of(context).textTheme.labelSmall!.copyWith(fontStyle: FontStyle.italic),
       );
     }
     final int th = timeoutHeight!;
@@ -98,11 +94,7 @@ class TimelockCountdown extends StatelessWidget {
             Expanded(
               child: Text(
                 headline,
-                style: TextStyle(
-                  color: urgency,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: urgency, fontWeight: FontWeight.w700),
               ),
             ),
           ],
@@ -118,14 +110,9 @@ class TimelockCountdown extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 6),
-        const Text(
+        Text(
           'Counterparty must commit before you can refund — CTR timeout is before XFG timeout (safe gap).',
-          style: TextStyle(
-            color: AppTheme.textMuted,
-            fontSize: 10,
-            height: 1.35,
-            fontStyle: FontStyle.italic,
-          ),
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(height: 1.35, fontStyle: FontStyle.italic),
         ),
         if (_isTerminal && _isFailed) ...[
           const SizedBox(height: 8),
@@ -133,7 +120,7 @@ class TimelockCountdown extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             decoration: BoxDecoration(
               color: AppTheme.warningColor.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(8),
               border: Border.all(
                 color: AppTheme.warningColor.withValues(alpha: 0.25),
               ),
@@ -151,11 +138,7 @@ class TimelockCountdown extends StatelessWidget {
                     state == 'ADAPTOR_REFUNDED' || state == 'AFK_REFUNDED'
                         ? 'Refunded — funds returned via timelock'
                         : 'Terminal — $state',
-                    style: const TextStyle(
-                      color: AppTheme.warningColor,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.warningColor, fontWeight: FontWeight.w600),
                   ),
                 ),
               ],

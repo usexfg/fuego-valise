@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../models/chain_registry.g.dart';
 import '../../services/evm_account_service.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 
 class CreateEvmAccountScreen extends StatefulWidget {
   const CreateEvmAccountScreen({super.key});
@@ -74,9 +75,7 @@ class _CreateEvmAccountScreenState extends State<CreateEvmAccountScreen> {
     if (key == null) return;
     await Clipboard.setData(ClipboardData(text: key));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Private key copied. Store it securely.')),
-    );
+    AppSnackBar.show(context, 'Private key copied. Store it securely.');
   }
 
   String _friendlyError(Object error) {
@@ -213,10 +212,10 @@ class _CreateEvmAccountScreenState extends State<CreateEvmAccountScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        const Text(
+        Text(
           'Keys are stored in platform secure storage. Never send a private key to anyone.',
           textAlign: TextAlign.center,
-          style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+          style: Theme.of(context).textTheme.labelSmall,
         ),
       ],
     );
@@ -253,14 +252,10 @@ class _CreateEvmAccountScreenState extends State<CreateEvmAccountScreen> {
           size: 44,
         ),
         const SizedBox(height: 12),
-        const Text(
+        Text(
           'Save this private key now',
           textAlign: TextAlign.center,
-          style: TextStyle(
-            color: AppTheme.textPrimary,
-            fontSize: 22,
-            fontWeight: FontWeight.w600,
-          ),
+          style: Theme.of(context).textTheme.titleLarge!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
         const Text(
@@ -277,7 +272,7 @@ class _CreateEvmAccountScreenState extends State<CreateEvmAccountScreen> {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             color: AppTheme.cardColor,
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(12),
             border: Border.all(
               color: AppTheme.primaryColor.withValues(alpha: 0.35),
             ),

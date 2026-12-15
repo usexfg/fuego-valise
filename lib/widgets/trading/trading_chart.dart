@@ -619,7 +619,7 @@ class _LinePainter extends CustomPainter {
     final top = (y - painter.height / 2).clamp(4.0, plot.bottom - 12);
     final rect = Rect.fromLTWH(plot.right, top, w, painter.height + 2);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(rect, const Radius.circular(3)),
+      RRect.fromRectAndRadius(rect, const Radius.circular(4)),
       Paint()..color = TradingStyle.panel.withValues(alpha: 0.92),
     );
     painter.paint(canvas, Offset(rect.left + 3, rect.top + 1));

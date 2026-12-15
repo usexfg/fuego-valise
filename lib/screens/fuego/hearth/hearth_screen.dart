@@ -457,10 +457,10 @@ class _HearthScreenState extends State<HearthScreen>
 
   Widget _buildOrderBookTab(HearthState state) {
     if (state.orderBookState == null) {
-      return const Center(
+      return Center(
         child: Text(
           'No order book data',
-          style: TextStyle(color: HearthTheme.textMuted, fontSize: 13),
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: HearthTheme.textMuted),
         ),
       );
     }
@@ -649,7 +649,7 @@ class _HearthScreenState extends State<HearthScreen>
     return Container(
       decoration: BoxDecoration(
         color: HearthTheme.bgInput,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
       ),
       padding: const EdgeInsets.all(3),
       child: Row(
@@ -670,13 +670,9 @@ class _HearthScreenState extends State<HearthScreen>
                 child: Text(
                   'Sell XFG',
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: _sellXfg
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w600, color: _sellXfg
                         ? HearthTheme.textWhite
-                        : HearthTheme.textMuted,
-                  ),
+                        : HearthTheme.textMuted),
                 ),
               ),
             ),
@@ -699,13 +695,9 @@ class _HearthScreenState extends State<HearthScreen>
                 child: Text(
                   'Buy XFG',
                   textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: !_sellXfg
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w600, color: !_sellXfg
                         ? HearthTheme.textWhite
-                        : HearthTheme.textMuted,
-                  ),
+                        : HearthTheme.textMuted),
                 ),
               ),
             ),
@@ -745,11 +737,7 @@ class _HearthScreenState extends State<HearthScreen>
         ),
         child: Text(
           label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: active ? HearthTheme.textWhite : HearthTheme.textMuted,
-          ),
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w600, color: active ? HearthTheme.textWhite : HearthTheme.textMuted),
         ),
       ),
     );
@@ -767,7 +755,7 @@ class _HearthScreenState extends State<HearthScreen>
         Container(
           decoration: BoxDecoration(
             color: HearthTheme.bgInput,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(color: HearthTheme.border, width: 0.5),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -825,7 +813,7 @@ class _HearthScreenState extends State<HearthScreen>
               padding: const EdgeInsets.symmetric(vertical: 4),
               decoration: BoxDecoration(
                 color: HearthTheme.bgSurface,
-                borderRadius: BorderRadius.circular(3),
+                borderRadius: BorderRadius.circular(4),
               ),
               child: Text(
                 '$pct%',
@@ -851,7 +839,7 @@ class _HearthScreenState extends State<HearthScreen>
         Container(
           decoration: BoxDecoration(
             color: HearthTheme.bgInput,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(color: HearthTheme.border, width: 0.5),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -902,14 +890,14 @@ class _HearthScreenState extends State<HearthScreen>
         style: ElevatedButton.styleFrom(
           backgroundColor: color,
           foregroundColor: HearthTheme.textWhite,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           elevation: 0,
         ),
         child: Text(
           isLimit
               ? (isSell ? 'Place Sell Order' : 'Place Buy Order')
               : (isSell ? 'Swap XFG → HΞ∆T' : 'Swap HΞ∆T → XFG'),
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+          style: Theme.of(context).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.bold),
         ),
       ),
     );
@@ -933,12 +921,12 @@ class _HearthScreenState extends State<HearthScreen>
         style: ElevatedButton.styleFrom(
           backgroundColor: HearthTheme.bidPrimary,
           foregroundColor: HearthTheme.textWhite,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           elevation: 0,
         ),
-        child: const Text(
+        child: Text(
           'Confirm Swap',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+          style: Theme.of(context).textTheme.bodySmall!.copyWith(fontWeight: FontWeight.bold),
         ),
       ),
     );
@@ -955,7 +943,7 @@ class _HearthScreenState extends State<HearthScreen>
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
         color: HearthTheme.bgCard,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
       ),
       child: Column(
         children: [
@@ -1026,7 +1014,7 @@ class _HearthScreenState extends State<HearthScreen>
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
               color: HearthTheme.bgCard,
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(8),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1086,7 +1074,7 @@ class _HearthScreenState extends State<HearthScreen>
                         width: 1,
                       ),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(8),
                       ),
                     ),
                     child: const Text(
@@ -1112,7 +1100,7 @@ class _HearthScreenState extends State<HearthScreen>
                         width: 1,
                       ),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(8),
                       ),
                     ),
                     child: const Text(

@@ -6,6 +6,7 @@ import '../../providers/wallet_provider.dart';
 import '../../services/fuego_vault_service.dart';
 import '../../services/security_service.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 import '../../widgets/fuego_logo.dart';
 import '../../widgets/pin_input_widget.dart';
 import '../main/main_screen.dart';
@@ -242,10 +243,7 @@ class _PinEntryScreenState extends State<PinEntryScreen>
                       Expanded(
                         child: Text(
                           'This will remove the current wallet from this device.',
-                          style: TextStyle(
-                            color: AppTheme.textSecondary,
-                            fontSize: 14,
-                          ),
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ),
                     ],
@@ -295,12 +293,7 @@ class _PinEntryScreenState extends State<PinEntryScreen>
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error resetting wallet: $e'),
-            backgroundColor: AppTheme.errorColor,
-          ),
-        );
+        AppSnackBar.error(context, 'Error resetting wallet: $e');
       }
     }
   }
@@ -323,7 +316,7 @@ class _PinEntryScreenState extends State<PinEntryScreen>
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Padding(
+                        Padding(
                           padding: EdgeInsets.fromLTRB(24, 16, 24, 8),
                           child: Column(
                             children: [
@@ -340,10 +333,7 @@ class _PinEntryScreenState extends State<PinEntryScreen>
                               SizedBox(height: 8),
                               Text(
                                 'Enter your PIN to unlock your wallet',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  color: AppTheme.textSecondary,
-                                ),
+                                style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
                               ),
                             ],
                           ),
@@ -396,11 +386,7 @@ class _PinEntryScreenState extends State<PinEntryScreen>
                                           ),
                                           child: Text(
                                             'Failed attempts: $_failedAttempts/$maxFailedAttempts',
-                                            style: const TextStyle(
-                                              color: AppTheme.warningColor,
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w500,
-                                            ),
+                                            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.warningColor, fontWeight: FontWeight.w500),
                                           ),
                                         ),
                                       ],
@@ -413,10 +399,7 @@ class _PinEntryScreenState extends State<PinEntryScreen>
                           child: Text(
                             'Your wallet is encrypted and stored securely on this device',
                             textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: AppTheme.textMuted,
-                            ),
+                            style: Theme.of(context).textTheme.labelSmall,
                           ),
                         ),
                       ],

@@ -83,7 +83,7 @@ class _MintHeatDialogState extends State<MintHeatDialog> {
         children: [
           Text(
             'Burn XFG to mint ΗΞΔŦ at the PI redemption price.',
-            style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+            style: Theme.of(context).textTheme.labelSmall,
           ),
           const SizedBox(height: 12),
           TextField(
@@ -106,19 +106,16 @@ class _MintHeatDialogState extends State<MintHeatDialog> {
             ],
           ),
           const SizedBox(height: 8),
-          const Text(
+          Text(
             'ΗΞΔŦ received depends on PI redemption price',
-            style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+            style: Theme.of(context).textTheme.labelSmall,
           ),
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text(
                 _error!,
-                style: const TextStyle(
-                  color: AppTheme.errorColor,
-                  fontSize: 12,
-                ),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor),
               ),
             ),
         ],
@@ -132,13 +129,9 @@ class _MintHeatDialogState extends State<MintHeatDialog> {
       children: [
         const Icon(Icons.check_circle, color: AppTheme.successColor, size: 48),
         const SizedBox(height: 12),
-        const Text(
+        Text(
           'ΗΞΔŦ Minted!',
-          style: TextStyle(
-            color: AppTheme.textPrimary,
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-          ),
+          style: Theme.of(context).textTheme.titleMedium!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.bold),
         ),
         const SizedBox(height: 8),
         if (_heatReceived != null)

@@ -38,9 +38,9 @@ class _NetworkSelectionScreenState extends State<NetworkSelectionScreen> {
               ),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               'Select the Fuego network you want to connect to:',
-              style: TextStyle(fontSize: 16, color: AppTheme.textSecondary),
+              style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: AppTheme.textSecondary),
             ),
             const SizedBox(height: 24),
 
@@ -191,19 +191,12 @@ class _NetworkSelectionScreenState extends State<NetworkSelectionScreen> {
                 children: [
                   Text(
                     config.name,
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: isSelected ? color : AppTheme.textPrimary,
-                    ),
+                    style: Theme.of(context).textTheme.titleMedium!.copyWith(fontWeight: FontWeight.bold, color: isSelected ? color : AppTheme.textPrimary),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     description,
-                    style: const TextStyle(
-                      color: AppTheme.textSecondary,
-                      fontSize: 14,
-                    ),
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
                   const SizedBox(height: 8),
                   Row(
@@ -228,11 +221,11 @@ class _NetworkSelectionScreenState extends State<NetworkSelectionScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       decoration: BoxDecoration(
         color: AppTheme.textSecondary.withOpacity(0.1),
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
       ),
       child: Text(
         text,
-        style: const TextStyle(fontSize: 12, color: AppTheme.textSecondary),
+        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
       ),
     );
   }

@@ -78,9 +78,9 @@ class _CreateCdDialogState extends State<CreateCdDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
+            Text(
               'Amount (HΞ∆T)',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+              style: Theme.of(context).textTheme.labelSmall,
             ),
             const SizedBox(height: 8),
             Wrap(
@@ -92,12 +92,9 @@ class _CreateCdDialogState extends State<CreateCdDialog> {
                   label: Text('${_chipLabels[i]} HΞ∆T'),
                   selected: _selectedAmount == _amountTiers[i],
                   selectedColor: AppTheme.primaryColor,
-                  labelStyle: TextStyle(
-                    color: _selectedAmount == _amountTiers[i]
+                  labelStyle: Theme.of(context).textTheme.labelSmall!.copyWith(color: _selectedAmount == _amountTiers[i]
                         ? Colors.white
-                        : AppTheme.textPrimary,
-                    fontSize: 13,
-                  ),
+                        : AppTheme.textPrimary),
                   backgroundColor: AppTheme.surfaceColor,
                   onSelected: (_) =>
                       setState(() => _selectedAmount = _amountTiers[i]),
@@ -106,18 +103,14 @@ class _CreateCdDialogState extends State<CreateCdDialog> {
             ),
             const SizedBox(height: 20),
             if (_isAutoRoll)
-              const Text(
+              Text(
                 'Epoch-to-epoch · auto-rolls until you withdraw',
-                style: TextStyle(
-                  color: AppTheme.primaryColor,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.primaryColor, fontWeight: FontWeight.w600),
               )
             else
-              const Text(
+              Text(
                 'Term (epochs)',
-                style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
+                style: Theme.of(context).textTheme.labelSmall,
               ),
             const SizedBox(height: 8),
             if (!_isAutoRoll)
@@ -142,15 +135,15 @@ class _CreateCdDialogState extends State<CreateCdDialog> {
                     .toList(),
               ),
             if (_isAutoRoll)
-              const Text(
+              Text(
                 'Unlocks at first epoch end and auto-rolls over '
                 'each epoch until you withdraw.',
-                style: TextStyle(color: AppTheme.textMuted, fontSize: 11),
+                style: Theme.of(context).textTheme.labelSmall,
               ),
             const SizedBox(height: 8),
             Text(
               '≈ $days days — $totalBlocks blocks at 8 min/block',
-              style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+              style: Theme.of(context).textTheme.labelSmall,
             ),
             const SizedBox(height: 12),
             _buildDetailRow(
@@ -172,20 +165,13 @@ class _CreateCdDialogState extends State<CreateCdDialog> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
                   _error!,
-                  style: const TextStyle(
-                    color: AppTheme.errorColor,
-                    fontSize: 12,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.errorColor),
                 ),
               ),
-            const Text(
+            Text(
               '(0.1% CD creation fee of 0.1% routes to @fuegoxfg '
               'development fund. There are no fees on CD claims)',
-              style: TextStyle(
-                color: AppTheme.textMuted,
-                fontSize: 10,
-                fontStyle: FontStyle.italic,
-              ),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(fontStyle: FontStyle.italic),
             ),
           ],
         ),
@@ -224,15 +210,11 @@ class _CreateCdDialogState extends State<CreateCdDialog> {
         children: [
           Text(
             label,
-            style: const TextStyle(color: AppTheme.textMuted, fontSize: 12),
+            style: Theme.of(context).textTheme.labelSmall,
           ),
           Text(
             value,
-            style: const TextStyle(
-              color: AppTheme.textPrimary,
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-            ),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
           ),
         ],
       ),

@@ -6,6 +6,7 @@ import '../../bloc/wallet/wallet_cubit.dart';
 import '../../core/constants.dart';
 import '../../models/subaddress.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 
 class ReceiveScreen extends StatefulWidget {
   const ReceiveScreen({super.key});
@@ -72,12 +73,7 @@ class _ReceiveScreenState extends State<ReceiveScreen>
   Future<void> _generateSubaddress() async {
     final label = _labelController.text.trim();
     if (label.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Enter a label for this subaddress'),
-          backgroundColor: AppTheme.errorColor,
-        ),
-      );
+      AppSnackBar.error(context, 'Enter a label for this subaddress');
       return;
     }
 
@@ -86,32 +82,19 @@ class _ReceiveScreenState extends State<ReceiveScreen>
     if (sub != null && mounted) {
       _labelController.clear();
       setState(() => _selectedAddress = sub.address);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Subaddress "$label" created'),
-          backgroundColor: AppTheme.successColor,
-        ),
-      );
+      AppSnackBar.success(context, 'Subaddress "$label" created');
     } else if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Failed to create subaddress — unlock your wallet first',
-          ),
-          backgroundColor: AppTheme.errorColor,
-        ),
-      );
+      AppSnackBar.error(context, 'Failed to create subaddress — unlock your wallet first');
     }
   }
 
   void _copyToClipboard(String text, String label) {
     Clipboard.setData(ClipboardData(text: text));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('$label copied'),
-        backgroundColor: AppTheme.successColor,
-        duration: const Duration(seconds: 2),
-      ),
+    AppSnackBar.show(
+      context,
+      '$label copied',
+      color: AppTheme.successColor,
+      duration: const Duration(seconds: 2),
     );
   }
 
@@ -310,13 +293,9 @@ class _ReceiveScreenState extends State<ReceiveScreen>
               children: [
                 Row(
                   children: [
-                    const Text(
+                    Text(
                       'Master Address',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.textPrimary,
-                      ),
+                      style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                     ),
                     if (isSelected) ...[
                       const SizedBox(width: 8),
@@ -329,13 +308,9 @@ class _ReceiveScreenState extends State<ReceiveScreen>
                           color: AppTheme.primaryColor.withOpacity(0.2),
                           borderRadius: BorderRadius.circular(4),
                         ),
-                        child: const Text(
+                        child: Text(
                           'SELECTED',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.primaryColor,
-                          ),
+                          style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700, color: AppTheme.primaryColor),
                         ),
                       ),
                     ],
@@ -382,7 +357,7 @@ class _ReceiveScreenState extends State<ReceiveScreen>
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: AppTheme.warningColor.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: AppTheme.warningColor.withOpacity(0.25)),
       ),
       child: Row(
@@ -399,11 +374,7 @@ class _ReceiveScreenState extends State<ReceiveScreen>
               'Use a new subaddress per payer to tell payments apart. Every '
               'subaddress carries this wallet\'s view key, so anyone who sees two '
               'of them can tell they belong to the same wallet.',
-              style: TextStyle(
-                color: AppTheme.textSecondary,
-                fontSize: 13,
-                height: 1.4,
-              ),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, height: 1.4),
             ),
           ),
         ],
@@ -430,18 +401,14 @@ class _ReceiveScreenState extends State<ReceiveScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
+              Text(
                 'Subaddresses',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary,
-                ),
+                style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
               ),
               const SizedBox(height: 4),
               Text(
                 'Payments to any subaddress arrive in this wallet\'s balance.',
-                style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
               ),
               const SizedBox(height: 12),
               if (state.legacyWalletBalance > 0) ...[
@@ -476,9 +443,9 @@ class _ReceiveScreenState extends State<ReceiveScreen>
                         vertical: 12,
                       ),
                     ),
-                    child: const Text(
+                    child: Text(
                       'Generate',
-                      style: TextStyle(fontSize: 13),
+                      style: Theme.of(context).textTheme.labelSmall,
                     ),
                   ),
                 ],
@@ -490,10 +457,7 @@ class _ReceiveScreenState extends State<ReceiveScreen>
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Text(
                     'No subaddresses yet. Generate one to receive funds privately.',
-                    style: TextStyle(
-                      color: AppTheme.textSecondary,
-                      fontSize: 13,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                   ),
                 )
               else
@@ -523,24 +487,16 @@ class _ReceiveScreenState extends State<ReceiveScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Old-format subaddresses — stop sharing these',
-            style: TextStyle(
-              color: AppTheme.textPrimary,
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-            ),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 4),
           Text(
             'They were created with keys that overlap your main keys: funds on the '
             'first one can be spent by anyone holding your view key. The wallet now '
             'scans them and can move what is there to your main address.',
-            style: TextStyle(
-              color: AppTheme.textSecondary,
-              fontSize: 12,
-              height: 1.4,
-            ),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, height: 1.4),
           ),
           if (balance > 0) ...[
             const SizedBox(height: 8),
@@ -571,24 +527,16 @@ class _ReceiveScreenState extends State<ReceiveScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Funds outside your recovery phrase',
-            style: TextStyle(
-              color: AppTheme.textPrimary,
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-            ),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 4),
           Text(
             'An earlier version of the wallet backend kept its own key on this computer '
             '(master_seed.bin) and received with it. Your recovery phrase does not restore '
             'those funds. Move them into this wallet.',
-            style: TextStyle(
-              color: AppTheme.textSecondary,
-              fontSize: 12,
-              height: 1.4,
-            ),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, height: 1.4),
           ),
           const SizedBox(height: 8),
           ElevatedButton(
@@ -698,13 +646,9 @@ class _ReceiveScreenState extends State<ReceiveScreen>
                           sub.label,
                           overflow: TextOverflow.ellipsis,
                           maxLines: 1,
-                          style: TextStyle(
-                            color: AppTheme.textPrimary,
-                            fontSize: 13,
-                            fontWeight: isSelected
+                          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: isSelected
                                 ? FontWeight.w700
-                                : FontWeight.w600,
-                          ),
+                                : FontWeight.w600),
                         ),
                       ),
                       if (sub.legacy) ...[
@@ -716,15 +660,11 @@ class _ReceiveScreenState extends State<ReceiveScreen>
                           ),
                           decoration: BoxDecoration(
                             color: AppTheme.errorColor.withOpacity(0.2),
-                            borderRadius: BorderRadius.circular(3),
+                            borderRadius: BorderRadius.circular(4),
                           ),
-                          child: const Text(
+                          child: Text(
                             'OLD FORMAT',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.errorColor,
-                            ),
+                            style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700, color: AppTheme.errorColor),
                           ),
                         ),
                       ],
@@ -737,15 +677,11 @@ class _ReceiveScreenState extends State<ReceiveScreen>
                           ),
                           decoration: BoxDecoration(
                             color: AppTheme.primaryColor.withOpacity(0.2),
-                            borderRadius: BorderRadius.circular(3),
+                            borderRadius: BorderRadius.circular(4),
                           ),
-                          child: const Text(
+                          child: Text(
                             'ACTIVE',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w700,
-                              color: AppTheme.primaryColor,
-                            ),
+                            style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700, color: AppTheme.primaryColor),
                           ),
                         ),
                       ],
@@ -837,13 +773,9 @@ class _ReceiveScreenState extends State<ReceiveScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'Request Specific Amount (Optional)',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: AppTheme.textPrimary,
-            ),
+            style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
           ),
           const SizedBox(height: 12),
           TextField(

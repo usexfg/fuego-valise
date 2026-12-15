@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/swap_daemon_client.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 
 enum FailureCause {
   reorg,
@@ -143,20 +144,12 @@ class FailureCard extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      style: const TextStyle(
-                        color: AppTheme.textPrimary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       description,
-                      style: const TextStyle(
-                        color: AppTheme.textSecondary,
-                        fontSize: 11,
-                        height: 1.35,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, height: 1.35),
                     ),
                     if (hasError) ...[
                       const SizedBox(height: 8),
@@ -203,10 +196,7 @@ class FailureCard extends StatelessWidget {
                       : remaining != null
                       ? 'Refundable in $remaining blocks'
                       : 'Refund \u2014 awaiting heights',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                 ),
               ),
               if (onRetry != null) ...[
@@ -221,9 +211,9 @@ class FailureCard extends StatelessWidget {
                     minimumSize: const Size(0, 36),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  child: const Text(
+                  child: Text(
                     'Retry verify',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700),
                   ),
                 ),
               ],
@@ -233,12 +223,7 @@ class FailureCard extends StatelessWidget {
                     final String peer = swap.peerEndpoint;
                     if (peer.isNotEmpty) {
                       Clipboard.setData(ClipboardData(text: peer));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Peer endpoint copied'),
-                          backgroundColor: AppTheme.successColor,
-                        ),
-                      );
+                      AppSnackBar.success(context, 'Peer endpoint copied');
                     }
                     onContact!.call();
                   },
@@ -251,9 +236,9 @@ class FailureCard extends StatelessWidget {
                     minimumSize: const Size(0, 36),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  child: const Text(
+                  child: Text(
                     'Contact peer',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700),
                   ),
                 ),
               ],
@@ -263,12 +248,7 @@ class FailureCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               'Current ${swap.currentHeight} / timeout ${swap.timeoutHeight} — $remaining blocks remaining.',
-              style: const TextStyle(
-                color: AppTheme.textMuted,
-                fontSize: 10,
-                fontStyle: FontStyle.italic,
-                height: 1.3,
-              ),
+              style: Theme.of(context).textTheme.labelSmall!.copyWith(fontStyle: FontStyle.italic, height: 1.3),
             ),
           ],
         ],

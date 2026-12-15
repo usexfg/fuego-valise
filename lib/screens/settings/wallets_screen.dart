@@ -6,6 +6,7 @@ import '../../providers/wallet_provider.dart';
 import '../../services/fuego_vault_service.dart';
 import '../../services/security_service.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 import 'create_new_wallet_screen.dart';
 import 'restore_wallet_screen.dart';
 
@@ -96,19 +97,9 @@ class _WalletsScreenState extends State<WalletsScreen> {
         await context.read<WalletCubit>().onUnlocked();
       } catch (_) {}
       _load();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Switched to ${entry.name}'),
-          backgroundColor: AppTheme.successColor,
-        ),
-      );
+      AppSnackBar.success(context, 'Switched to ${entry.name}');
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(provider.error ?? 'Failed to switch wallet'),
-          backgroundColor: AppTheme.errorColor,
-        ),
-      );
+      AppSnackBar.error(context, provider.error ?? 'Failed to switch wallet');
     }
   }
 
@@ -157,12 +148,7 @@ class _WalletsScreenState extends State<WalletsScreen> {
       final pinOk = await SecurityService().verifyPIN(pin);
       if (!mounted) return;
       if (!pinOk) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Invalid PIN'),
-            backgroundColor: AppTheme.errorColor,
-          ),
-        );
+        AppSnackBar.error(context, 'Invalid PIN');
         return;
       }
     }
@@ -192,19 +178,9 @@ class _WalletsScreenState extends State<WalletsScreen> {
         await context.read<WalletCubit>().onUnlocked();
       } catch (_) {}
       _load();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('${entry.name} removed'),
-          backgroundColor: AppTheme.successColor,
-        ),
-      );
+      AppSnackBar.success(context, '${entry.name} removed');
     } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(provider.error ?? 'Failed to remove wallet'),
-          backgroundColor: AppTheme.errorColor,
-        ),
-      );
+      AppSnackBar.error(context, provider.error ?? 'Failed to remove wallet');
     }
   }
 
@@ -258,9 +234,9 @@ class _WalletsScreenState extends State<WalletsScreen> {
                 foregroundColor: Colors.white,
               ),
               icon: const Icon(Icons.add),
-              label: const Text(
+              label: Text(
                 'Create New Wallet',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
               ),
             ),
           ),
@@ -274,9 +250,9 @@ class _WalletsScreenState extends State<WalletsScreen> {
                 side: const BorderSide(color: AppTheme.primaryColor),
               ),
               icon: const Icon(Icons.download_outlined),
-              label: const Text(
+              label: Text(
                 'Import Wallet (Mnemonic)',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.bold),
               ),
             ),
           ),
@@ -318,7 +294,7 @@ class _WalletsScreenState extends State<WalletsScreen> {
                       height: 40,
                       decoration: BoxDecoration(
                         gradient: AppTheme.primaryGradient,
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(12),
                       ),
                       child: const Icon(
                         Icons.account_balance_wallet,
@@ -333,11 +309,7 @@ class _WalletsScreenState extends State<WalletsScreen> {
                         children: [
                           Text(
                             entry.name,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.textPrimary,
-                            ),
+                            style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                           ),
                           const SizedBox(height: 2),
                           Text(
@@ -363,7 +335,7 @@ class _WalletsScreenState extends State<WalletsScreen> {
                           color: AppTheme.successColor.withOpacity(0.15),
                           borderRadius: BorderRadius.circular(12),
                         ),
-                        child: const Row(
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Icon(
@@ -374,11 +346,7 @@ class _WalletsScreenState extends State<WalletsScreen> {
                             SizedBox(width: 4),
                             Text(
                               'Active',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: AppTheme.successColor,
-                              ),
+                              style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.successColor),
                             ),
                           ],
                         ),
@@ -399,10 +367,7 @@ class _WalletsScreenState extends State<WalletsScreen> {
                   const SizedBox(height: 8),
                   Text(
                     'Added $date',
-                    style: const TextStyle(
-                      fontSize: 11,
-                      color: AppTheme.textMuted,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall,
                   ),
                 ],
               ],

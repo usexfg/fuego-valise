@@ -376,12 +376,7 @@ class _PortfolioSheetState extends State<PortfolioSheet> {
       ),
       child: Text(
         letter,
-        style: TextStyle(
-          color: color,
-          fontSize: 10,
-          fontWeight: FontWeight.w700,
-          height: 1,
-        ),
+        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: color, fontWeight: FontWeight.w700, height: 1),
       ),
     );
   }

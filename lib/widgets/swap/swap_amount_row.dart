@@ -52,22 +52,14 @@ class SwapAmountRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 12),
-                const Text(
+                Text(
                   'Protocol fee — 1%',
-                  style: TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 8),
-                const Text(
+                Text(
                   'Every atomic swap pays a flat 1% protocol fee, split transparently:',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 11,
-                    height: 1.4,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, height: 1.4),
                 ),
                 const SizedBox(height: 12),
                 _feeSplitRow('69%', 'CD yield', AppTheme.primaryColor),
@@ -76,14 +68,9 @@ class SwapAmountRow extends StatelessWidget {
                 const SizedBox(height: 6),
                 _feeSplitRow('20%', 'Treasury', AppTheme.warningColor),
                 const SizedBox(height: 12),
-                const Text(
+                Text(
                   'The fee is taken from the XFG leg. Counterparty-chain network fees are separate and shown when the daemon reports them.',
-                  style: TextStyle(
-                    color: AppTheme.textMuted,
-                    fontSize: 10,
-                    fontStyle: FontStyle.italic,
-                    height: 1.35,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(fontStyle: FontStyle.italic, height: 1.35),
                 ),
                 const SizedBox(height: 16),
                 SizedBox(
@@ -124,22 +111,14 @@ class SwapAmountRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
+                  Text(
                     'You send',
-                    style: TextStyle(
-                      color: AppTheme.textMuted,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 4),
                   xfgAmount(
                     xfgStr,
-                    style: const TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.titleSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
                   ),
                 ],
               ),
@@ -156,23 +135,15 @@ class SwapAmountRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  const Text(
+                  Text(
                     'You receive',
-                    style: TextStyle(
-                      color: AppTheme.textMuted,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w600),
                   ),
                   const SizedBox(height: 4),
                   Text(
                     '$ctrStr $pairName',
                     textAlign: TextAlign.right,
-                    style: const TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                    ),
+                    style: Theme.of(context).textTheme.titleSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -186,8 +157,8 @@ class SwapAmountRow extends StatelessWidget {
           onTap: () {
             _showFeeSheet(context);
           },
-          borderRadius: BorderRadius.circular(6),
-          child: const Padding(
+          borderRadius: BorderRadius.circular(8),
+          child: Padding(
             padding: EdgeInsets.symmetric(vertical: 4),
             child: Row(
               children: [
@@ -196,11 +167,7 @@ class SwapAmountRow extends StatelessWidget {
                 Expanded(
                   child: Text(
                     'Protocol fee 1% (69% CD yield / 11% bonus / 20% treasury)',
-                    style: TextStyle(
-                      color: AppTheme.textMuted,
-                      fontSize: 10,
-                      height: 1.3,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(height: 1.3),
                   ),
                 ),
                 Icon(Icons.open_in_new, size: 10, color: AppTheme.textMuted),
@@ -209,19 +176,14 @@ class SwapAmountRow extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 4),
-        const Row(
+        Row(
           children: [
             Icon(Icons.landscape_outlined, size: 12, color: AppTheme.textMuted),
             SizedBox(width: 6),
             Expanded(
               child: Text(
                 '~ network fee from daemon when available',
-                style: TextStyle(
-                  color: AppTheme.textMuted,
-                  fontSize: 10,
-                  fontStyle: FontStyle.italic,
-                  height: 1.3,
-                ),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(fontStyle: FontStyle.italic, height: 1.3),
               ),
             ),
           ],

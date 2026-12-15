@@ -15,14 +15,9 @@ class HomeModeBar extends StatelessWidget {
       height: 32,
       child: Row(
         children: [
-          const Text(
+          Text(
             'FUEGO',
-            style: TextStyle(
-              color: Color(0xFFC5A059),
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-              letterSpacing: 1.6,
-            ),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: Color(0xFFC5A059), fontWeight: FontWeight.w600, letterSpacing: 1.6),
           ),
           const SizedBox(width: 8),
           Container(
@@ -37,19 +32,14 @@ class HomeModeBar extends StatelessWidget {
             child: GestureDetector(
               onTap: onPortfolio,
               behavior: HitTestBehavior.opaque,
-              child: const Padding(
+              child: Padding(
                 padding: EdgeInsets.symmetric(vertical: 6),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
                       'PORTFOLIO',
-                      style: TextStyle(
-                        color: Color(0xB3E8EDF2),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.2,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: Color(0xB3E8EDF2), fontWeight: FontWeight.w600, letterSpacing: 1.2),
                     ),
                     Icon(
                       Icons.chevron_right,

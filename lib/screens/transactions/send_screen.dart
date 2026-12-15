@@ -5,6 +5,7 @@ import 'package:dns_client/dns_client.dart' hide DnsClient;
 import 'package:dns_client/src/dns_over_https.dart';
 import '../../bloc/wallet/wallet_cubit.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 import '../../utils/xfg_ticker.dart';
 
 class SendScreen extends StatefulWidget {
@@ -240,7 +241,7 @@ class _SendScreenState extends State<SendScreen> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Text(label, style: TextStyle(color: AppTheme.textMuted, fontSize: 13)),
+        Text(label, style: Theme.of(context).textTheme.labelSmall),
         Flexible(
           child: Text(
             value,
@@ -372,12 +373,7 @@ class _SendScreenState extends State<SendScreen> {
                       IconButton(
                         onPressed: () {
                           Clipboard.setData(ClipboardData(text: txHash));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Transaction ID copied'),
-                              backgroundColor: AppTheme.successColor,
-                            ),
-                          );
+                          AppSnackBar.success(context, 'Transaction ID copied');
                         },
                         icon: const Icon(
                           Icons.copy,
@@ -463,18 +459,14 @@ class _SendScreenState extends State<SendScreen> {
                                 color: !_isHeat
                                     ? AppTheme.primaryColor
                                     : Colors.transparent,
-                                borderRadius: BorderRadius.circular(10),
+                                borderRadius: BorderRadius.circular(12),
                               ),
                               alignment: Alignment.center,
                               child: Text(
                                 'XFG',
-                                style: TextStyle(
-                                  color: !_isHeat
+                                style: Theme.of(context).textTheme.titleSmall!.copyWith(color: !_isHeat
                                       ? Colors.white
-                                      : AppTheme.textSecondary,
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 15,
-                                ),
+                                      : AppTheme.textSecondary, fontWeight: FontWeight.w600),
                               ),
                             ),
                           ),
@@ -488,18 +480,14 @@ class _SendScreenState extends State<SendScreen> {
                                 color: _isHeat
                                     ? AppTheme.primaryColor
                                     : Colors.transparent,
-                                borderRadius: BorderRadius.circular(10),
+                                borderRadius: BorderRadius.circular(12),
                               ),
                               alignment: Alignment.center,
                               child: Text(
                                 'ΗΞΔŦ',
-                                style: TextStyle(
-                                  color: _isHeat
+                                style: Theme.of(context).textTheme.titleSmall!.copyWith(color: _isHeat
                                       ? Colors.white
-                                      : AppTheme.textSecondary,
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 15,
-                                ),
+                                      : AppTheme.textSecondary, fontWeight: FontWeight.w600),
                               ),
                             ),
                           ),
@@ -523,12 +511,9 @@ class _SendScreenState extends State<SendScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
+                        Text(
                           'Available Balance',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: AppTheme.textSecondary,
-                          ),
+                          style: Theme.of(context).textTheme.bodySmall,
                         ),
                         const SizedBox(height: 4),
                         Row(
@@ -555,13 +540,9 @@ class _SendScreenState extends State<SendScreen> {
                   const SizedBox(height: 24),
 
                   // Recipient address or alias
-                  const Text(
+                  Text(
                     'Recipient Address or Alias',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.textPrimary,
-                    ),
+                    style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                   ),
                   const SizedBox(height: 8),
                   TextFormField(
@@ -597,11 +578,7 @@ class _SendScreenState extends State<SendScreen> {
                                 ),
                                 IconButton(
                                   onPressed: () {
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('QR scanner coming soon'),
-                                      ),
-                                    );
+                                    AppSnackBar.show(context, 'QR scanner coming soon');
                                   },
                                   icon: const Icon(Icons.qr_code_scanner),
                                   tooltip: 'Scan QR',
@@ -640,13 +617,9 @@ class _SendScreenState extends State<SendScreen> {
                   const SizedBox(height: 24),
 
                   // Amount
-                  const Text(
+                  Text(
                     'Amount',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: AppTheme.textPrimary,
-                    ),
+                    style: Theme.of(context).textTheme.titleSmall!.copyWith(fontWeight: FontWeight.w600, color: AppTheme.textPrimary),
                   ),
                   const SizedBox(height: 8),
                   TextFormField(
@@ -700,10 +673,7 @@ class _SendScreenState extends State<SendScreen> {
                           Expanded(
                             child: Text(
                               _errorMessage!,
-                              style: const TextStyle(
-                                color: AppTheme.errorColor,
-                                fontSize: 14,
-                              ),
+                              style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.errorColor),
                             ),
                           ),
                         ],
@@ -733,10 +703,7 @@ class _SendScreenState extends State<SendScreen> {
                             )
                           : Text(
                               'Send $coin',
-                              style: const TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                              ),
+                              style: Theme.of(context).textTheme.titleMedium!.copyWith(fontWeight: FontWeight.bold),
                             ),
                     ),
                   ),
@@ -764,11 +731,7 @@ class _SendScreenState extends State<SendScreen> {
                         Expanded(
                           child: Text(
                             'Transactions cannot be reversed. Please double-check the recipient address before sending.',
-                            style: TextStyle(
-                              color: AppTheme.textSecondary,
-                              fontSize: 14,
-                              height: 1.4,
-                            ),
+                            style: Theme.of(context).textTheme.bodySmall!.copyWith(height: 1.4),
                           ),
                         ),
                       ],

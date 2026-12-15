@@ -6,6 +6,7 @@ import '../../models/chain_registry.g.dart';
 import '../../models/network_config.dart';
 import '../../services/swap_config_service.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 
 final List<ChainEntry> _evmSwapChains = kChains
     .where((chain) => chain.family == 'evm' && chain.tier == 'swap')
@@ -469,16 +470,12 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
 
   void _showError(String msg) {
     if (mounted)
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg), backgroundColor: AppTheme.errorColor),
-      );
+      AppSnackBar.error(context, msg);
   }
 
   void _showSuccess(String msg) {
     if (mounted)
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(msg), backgroundColor: AppTheme.successColor),
-      );
+      AppSnackBar.success(context, msg);
   }
 
   Future<void> _startSwapd() async {
@@ -645,7 +642,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
                 _swapdRunning
                     ? 'Check the daemon runtime list before initiating a pair'
                     : 'Save a valid deployment configuration before starting',
-                style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
               ),
             ],
           ),
@@ -670,7 +667,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
             _isTestnet
                 ? 'Testnet accepts only EVM entries with a real RPC endpoint, chain ID, and deployed HTLC registry. No deployment values are bundled.'
                 : 'A configured key and RPC endpoint are not enough to make a pair executable. EVM and Solana also need the deployed contract or program identity checked by xfg-swapd.',
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
           ),
         ),
       ],
@@ -690,7 +687,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       'selling XFG, and needs three Electrum servers run by different '
       'operators plus a checkpoint block. KMD and DCR swaps are not offered: '
       'neither has an SPV header validator or a gated full-node path.',
-      style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
     ),
   );
 
@@ -706,11 +703,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       children: [
         Text(
           'Secret Key',
-          style: TextStyle(
-            color: AppTheme.textSecondary,
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-          ),
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
         TextField(
@@ -743,7 +736,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
         const SizedBox(height: 8),
         Text(
           'Required for signing swap transactions on the Fuego chain.',
-          style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
         ),
       ],
     ),
@@ -765,7 +758,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
             _isTestnet
                 ? 'Enter the exact testnet RPC URL, chain ID, and deployed HTLC registry. The runtime daemon rejects missing or mismatched deployment identity.'
                 : 'Public RPC defaults are transport endpoints only. Each pair also requires the correct deployed HTLC registry; optional PTLC registry data enables that route when the daemon reports it ready.',
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
           ),
         ),
       ],
@@ -804,13 +797,9 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
             child: Center(
               child: Text(
                 info['icon']!,
-                style: TextStyle(
-                  color: enabled
+                style: Theme.of(context).textTheme.titleMedium!.copyWith(color: enabled
                       ? AppTheme.primaryColor
-                      : AppTheme.textSecondary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
+                      : AppTheme.textSecondary, fontWeight: FontWeight.bold),
               ),
             ),
           ),
@@ -834,13 +823,9 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
                     color: AppTheme.successColor.withOpacity(0.2),
                     borderRadius: BorderRadius.circular(4),
                   ),
-                  child: const Text(
+                  child: Text(
                     'KEY',
-                    style: TextStyle(
-                      color: AppTheme.successColor,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.successColor, fontWeight: FontWeight.bold),
                   ),
                 ),
             ],
@@ -849,7 +834,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
             _utxoFullNode[chain]!
                 ? '${info['desc']} \u00b7 full node'
                 : '${info['desc']} \u00b7 SPV, ${_serverLists[chain]!.length} server(s)',
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
           ),
           children: [
             Column(
@@ -857,11 +842,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
               children: [
                 Text(
                   'Private Key (WIF)',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -963,7 +944,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       decoration: InputDecoration(
         labelText: label,
         hintText: hint,
-        labelStyle: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+        labelStyle: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
         enabledBorder: OutlineInputBorder(
           borderSide: BorderSide(
             color: AppTheme.textSecondary.withOpacity(0.3),
@@ -1013,11 +994,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
   List<Widget> _buildServerList(String chain) => [
     Text(
       'Electrum Servers',
-      style: TextStyle(
-        color: AppTheme.textSecondary,
-        fontSize: 13,
-        fontWeight: FontWeight.w600,
-      ),
+      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
     ),
     const SizedBox(height: 8),
     ..._serverLists[chain]!.asMap().entries.map(
@@ -1127,13 +1104,9 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
             child: Center(
               child: Text(
                 info['icon']!,
-                style: TextStyle(
-                  color: enabled
+                style: Theme.of(context).textTheme.titleMedium!.copyWith(color: enabled
                       ? AppTheme.primaryColor
-                      : AppTheme.textSecondary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
+                      : AppTheme.textSecondary, fontWeight: FontWeight.bold),
               ),
             ),
           ),
@@ -1157,20 +1130,16 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
                     color: AppTheme.successColor.withOpacity(0.2),
                     borderRadius: BorderRadius.circular(4),
                   ),
-                  child: const Text(
+                  child: Text(
                     'KEY',
-                    style: TextStyle(
-                      color: AppTheme.successColor,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.successColor, fontWeight: FontWeight.bold),
                   ),
                 ),
             ],
           ),
           subtitle: Text(
             '${info['desc']} \u00b7 ${_rpcControllers[chain]?.text.isNotEmpty == true ? 'RPC configured' : 'No RPC'}',
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
           ),
           children: [
             Column(
@@ -1178,11 +1147,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
               children: [
                 Text(
                   isSol ? 'Keypair (base58)' : 'Private Key (hex)',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -1226,11 +1191,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
                 const SizedBox(height: 12),
                 Text(
                   isSol ? 'Solana RPC URL' : 'JSON-RPC Endpoint',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -1262,7 +1223,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
                   isSol
                       ? 'SOL uses a local 127.0.0.1 RPC until authenticated remote transport is available.'
                       : 'RPC transport and deployment identity are both required before the daemon can expose this pair as ready.',
-                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                 ),
                 const SizedBox(height: 12),
                 if (isSol) ...[
@@ -1311,11 +1272,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
     children: [
       Text(
         label,
-        style: TextStyle(
-          color: AppTheme.textSecondary,
-          fontSize: 13,
-          fontWeight: FontWeight.w600,
-        ),
+        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
       ),
       const SizedBox(height: 8),
       TextField(
@@ -1379,13 +1336,9 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
             child: Center(
               child: Text(
                 'M',
-                style: TextStyle(
-                  color: enabled
+                style: Theme.of(context).textTheme.titleMedium!.copyWith(color: enabled
                       ? AppTheme.primaryColor
-                      : AppTheme.textSecondary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                ),
+                      : AppTheme.textSecondary, fontWeight: FontWeight.bold),
               ),
             ),
           ),
@@ -1409,20 +1362,16 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
                     color: AppTheme.successColor.withOpacity(0.2),
                     borderRadius: BorderRadius.circular(4),
                   ),
-                  child: const Text(
+                  child: Text(
                     'KEY',
-                    style: TextStyle(
-                      color: AppTheme.successColor,
-                      fontSize: 10,
-                      fontWeight: FontWeight.bold,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.successColor, fontWeight: FontWeight.bold),
                   ),
                 ),
             ],
           ),
           subtitle: Text(
             'Daemon + Wallet RPC \u00b7 ${_rpcControllers['xmr_daemon']?.text ?? '127.0.0.1'}',
-            style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
           ),
           children: [
             Column(
@@ -1430,11 +1379,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
               children: [
                 Text(
                   'Spend Key (64 hex)',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -1476,11 +1421,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
                 const SizedBox(height: 12),
                 Text(
                   'View Key (64 hex)',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -1525,11 +1466,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
                 const SizedBox(height: 12),
                 Text(
                   'Daemon Host',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -1559,11 +1496,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
                 const SizedBox(height: 12),
                 Text(
                   'Wallet RPC Host',
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 8),
                 TextField(
@@ -1593,7 +1526,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
                 const SizedBox(height: 8),
                 Text(
                   'Requires monerod and monero-wallet-rpc running locally.',
-                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                 ),
               ],
             ),
@@ -1676,11 +1609,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
     padding: const EdgeInsets.only(bottom: 8),
     child: Text(
       title,
-      style: const TextStyle(
-        fontSize: 18,
-        fontWeight: FontWeight.bold,
-        color: AppTheme.primaryColor,
-      ),
+      style: Theme.of(context).textTheme.titleMedium!.copyWith(fontWeight: FontWeight.bold, color: AppTheme.primaryColor),
     ),
   );
 }

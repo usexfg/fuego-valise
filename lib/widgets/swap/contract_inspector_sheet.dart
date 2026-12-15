@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../models/chain_info.dart';
 import '../../services/swap_daemon_client.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 
 Future<void> showContractInspectorSheet(BuildContext context, SwapInfo swap) {
   return showModalBottomSheet<void>(
@@ -44,14 +45,10 @@ Future<void> showContractInspectorSheet(BuildContext context, SwapInfo swap) {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    const Expanded(
+                    Expanded(
                       child: Text(
                         'Contract Inspector',
-                        style: TextStyle(
-                          color: AppTheme.textPrimary,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: Theme.of(context).textTheme.titleSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
                       ),
                     ),
                     Container(
@@ -66,11 +63,7 @@ Future<void> showContractInspectorSheet(BuildContext context, SwapInfo swap) {
                       ),
                       child: Text(
                         lockLabel,
-                        style: TextStyle(
-                          color: lockColor,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                        ),
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: lockColor, fontWeight: FontWeight.w700),
                       ),
                     ),
                   ],
@@ -80,22 +73,13 @@ Future<void> showContractInspectorSheet(BuildContext context, SwapInfo swap) {
                 const SizedBox(height: 6),
                 Text(
                   '$pairName — $lockLabel',
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
                 ),
                 if (ptlcDesc != null && ptlcDesc.isNotEmpty) ...[
                   const SizedBox(height: 4),
                   Text(
                     ptlcDesc,
-                    style: const TextStyle(
-                      color: AppTheme.textSecondary,
-                      fontSize: 11,
-                      fontStyle: FontStyle.italic,
-                      height: 1.35,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontStyle: FontStyle.italic, height: 1.35),
                   ),
                 ],
                 const SizedBox(height: 16),
@@ -111,13 +95,9 @@ Future<void> showContractInspectorSheet(BuildContext context, SwapInfo swap) {
                     chain: pairName,
                   ),
                 ] else ...[
-                  const Text(
+                  Text(
                     'Lock tx — not yet broadcast',
-                    style: TextStyle(
-                      color: AppTheme.textMuted,
-                      fontSize: 11,
-                      fontStyle: FontStyle.italic,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(fontStyle: FontStyle.italic),
                   ),
                 ],
                 const SizedBox(height: 8),
@@ -130,33 +110,21 @@ Future<void> showContractInspectorSheet(BuildContext context, SwapInfo swap) {
                     chain: pairName,
                   ),
                 ] else ...[
-                  const Text(
+                  Text(
                     'Adaptor point — not yet exchanged',
-                    style: TextStyle(
-                      color: AppTheme.textMuted,
-                      fontSize: 11,
-                      fontStyle: FontStyle.italic,
-                    ),
+                    style: Theme.of(context).textTheme.labelSmall!.copyWith(fontStyle: FontStyle.italic),
                   ),
                 ],
                 const SizedBox(height: 8),
                 Row(
                   children: [
-                    const Text(
+                    Text(
                       'Lock type: ',
-                      style: TextStyle(
-                        color: AppTheme.textSecondary,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
                     ),
                     Text(
                       lockLabel,
-                      style: TextStyle(
-                        color: lockColor,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(color: lockColor, fontWeight: FontWeight.w700),
                     ),
                   ],
                 ),
@@ -170,7 +138,7 @@ Future<void> showContractInspectorSheet(BuildContext context, SwapInfo swap) {
                       color: AppTheme.textMuted.withValues(alpha: 0.15),
                     ),
                   ),
-                  child: const Row(
+                  child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Icon(
@@ -183,12 +151,7 @@ Future<void> showContractInspectorSheet(BuildContext context, SwapInfo swap) {
                         child: Text(
                           'Full chainState inspection available when daemon exposes chainState via SwapInfo. '
                           'Expected format: p2tr:<tweaked>|ptlc:<T> vs redeem|ptlc:<T>.',
-                          style: TextStyle(
-                            color: AppTheme.textMuted,
-                            fontSize: 10,
-                            fontStyle: FontStyle.italic,
-                            height: 1.4,
-                          ),
+                          style: Theme.of(context).textTheme.labelSmall!.copyWith(fontStyle: FontStyle.italic, height: 1.4),
                         ),
                       ),
                     ],
@@ -208,7 +171,7 @@ Future<void> showContractInspectorSheet(BuildContext context, SwapInfo swap) {
                         color: AppTheme.successColor.withValues(alpha: 0.25),
                       ),
                     ),
-                    child: const Row(
+                    child: Row(
                       children: [
                         Icon(
                           Icons.verified,
@@ -218,11 +181,7 @@ Future<void> showContractInspectorSheet(BuildContext context, SwapInfo swap) {
                         SizedBox(width: 8),
                         Text(
                           'Adaptor point verified',
-                          style: TextStyle(
-                            color: AppTheme.successColor,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                          ),
+                          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.successColor, fontWeight: FontWeight.w600),
                         ),
                       ],
                     ),
@@ -243,12 +202,9 @@ Future<void> showContractInspectorSheet(BuildContext context, SwapInfo swap) {
                         borderRadius: BorderRadius.circular(12),
                       ),
                     ),
-                    child: const Text(
+                    child: Text(
                       'Close',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                     ),
                   ),
                 ),
@@ -302,11 +258,7 @@ Widget _copyableRow(
     children: [
       Text(
         label,
-        style: const TextStyle(
-          color: AppTheme.textSecondary,
-          fontSize: 11,
-          fontWeight: FontWeight.w600,
-        ),
+        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary, fontWeight: FontWeight.w600),
       ),
       const SizedBox(height: 4),
       Row(
@@ -327,12 +279,7 @@ Widget _copyableRow(
             onPressed: () async {
               await Clipboard.setData(ClipboardData(text: value));
               if (context.mounted) {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Copied to clipboard'),
-                    backgroundColor: AppTheme.successColor,
-                  ),
-                );
+                AppSnackBar.success(context, 'Copied to clipboard');
               }
             },
             icon: const Icon(Icons.copy, size: 16),
@@ -351,12 +298,7 @@ Widget _copyableRow(
                   mode: LaunchMode.externalApplication,
                 );
                 if (!ok && context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Could not open $explorerUrl'),
-                      backgroundColor: AppTheme.errorColor,
-                    ),
-                  );
+                  AppSnackBar.error(context, 'Could not open $explorerUrl');
                 }
               },
               icon: const Icon(Icons.open_in_new, size: 16),

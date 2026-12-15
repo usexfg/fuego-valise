@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/swap_daemon_client.dart';
 import '../../utils/theme.dart';
+import '../../utils/app_snackbar.dart';
 
 class SwapReceipt {
   const SwapReceipt({
@@ -132,13 +133,9 @@ Future<void> showSwapReceiptSheet(BuildContext context, SwapInfo swap) async {
                   ),
                 ),
                 const SizedBox(height: 12),
-                const Text(
+                Text(
                   'Swap Receipt',
-                  style: TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  style: Theme.of(context).textTheme.bodySmall!.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 4),
                 Text(
@@ -180,21 +177,13 @@ Future<void> showSwapReceiptSheet(BuildContext context, SwapInfo swap) async {
                         onPressed: () async {
                           await Clipboard.setData(ClipboardData(text: pretty));
                           if (ctx.mounted) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(
-                              const SnackBar(
-                                content: Text('Receipt JSON copied'),
-                                backgroundColor: AppTheme.successColor,
-                              ),
-                            );
+                            AppSnackBar.success(ctx, 'Receipt JSON copied');
                           }
                         },
                         icon: const Icon(Icons.copy, size: 16),
-                        label: const Text(
+                        label: Text(
                           'Copy JSON',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                         ),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppTheme.surfaceColor,
@@ -215,23 +204,13 @@ Future<void> showSwapReceiptSheet(BuildContext context, SwapInfo swap) async {
                           // await Share.share(pretty, subject: 'Swap ${swap.swapId} receipt');
                           await Clipboard.setData(ClipboardData(text: pretty));
                           if (ctx.mounted) {
-                            ScaffoldMessenger.of(ctx).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Receipt copied — share via clipboard (share_plus not installed)',
-                                ),
-                                backgroundColor: AppTheme.infoColor,
-                              ),
-                            );
+                            AppSnackBar.show(ctx, 'Receipt copied — share via clipboard (share_plus not installed)', color: AppTheme.infoColor);
                           }
                         },
                         icon: const Icon(Icons.share, size: 16),
-                        label: const Text(
+                        label: Text(
                           'Share',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700, color: AppTheme.textPrimary),
                         ),
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppTheme.primaryColor,
@@ -266,9 +245,9 @@ class SwapReceiptButton extends StatelessWidget {
         showSwapReceiptSheet(context, swap);
       },
       icon: const Icon(Icons.receipt_long, size: 16),
-      label: const Text(
+      label: Text(
         'Receipt',
-        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+        style: Theme.of(context).textTheme.labelSmall!.copyWith(fontWeight: FontWeight.w700),
       ),
       style: OutlinedButton.styleFrom(
         foregroundColor: AppTheme.primaryColor,

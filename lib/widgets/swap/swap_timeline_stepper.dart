@@ -229,26 +229,19 @@ class SwapTimelineStepper extends StatelessWidget {
                     children: [
                       Text(
                         steps[i].label,
-                        style: TextStyle(
-                          color: _isCompleted(i, currentPos)
+                        style: Theme.of(context).textTheme.labelSmall!.copyWith(color: _isCompleted(i, currentPos)
                               ? AppTheme.textPrimary
                               : i == currentPos
                               ? AppTheme.primaryColor
-                              : AppTheme.textMuted,
-                          fontSize: 11,
-                          fontWeight: i == currentPos
+                              : AppTheme.textMuted, fontWeight: i == currentPos
                               ? FontWeight.w700
-                              : FontWeight.w500,
-                        ),
+                              : FontWeight.w500),
                       ),
                       if (i == currentPos) ...[
                         const SizedBox(height: 2),
                         Text(
                           swap.displayState,
-                          style: const TextStyle(
-                            color: AppTheme.textSecondary,
-                            fontSize: 10,
-                          ),
+                          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
                         ),
                         if (swap.updatedAt > 0) ...[
                           const SizedBox(height: 2),
@@ -289,16 +282,11 @@ class SwapTimelineStepper extends StatelessWidget {
         Text(
           step.label,
           textAlign: TextAlign.center,
-          style: TextStyle(
-            color: completed
+          style: Theme.of(context).textTheme.labelSmall!.copyWith(color: completed
                 ? AppTheme.textPrimary
                 : current
                 ? AppTheme.primaryColor
-                : AppTheme.textMuted,
-            fontSize: 11,
-            fontWeight: current ? FontWeight.w700 : FontWeight.w500,
-            height: 1.2,
-          ),
+                : AppTheme.textMuted, fontWeight: current ? FontWeight.w700 : FontWeight.w500, height: 1.2),
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
         ),
@@ -307,7 +295,7 @@ class SwapTimelineStepper extends StatelessWidget {
           Text(
             swap.displayState,
             textAlign: TextAlign.center,
-            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 9),
+            style: Theme.of(context).textTheme.labelSmall!.copyWith(color: AppTheme.textSecondary),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
