@@ -137,7 +137,7 @@ void main() {
       expect(svc.chainIdFor('eth'), 1);
       expect(svc.chainIdFor('sei'), 1329);
       expect(svc.chainIdFor('tempo'), 4217);
-      expect(svc.rpcUrlFor('eth'), contains('llamarpc'));
+      expect(svc.rpcUrlFor('eth'), kChainRpcs['eth']);
       expect(svc.chainIdFor('unknown'), 1); // legacy fallback preserved
       svc.dispose();
     });

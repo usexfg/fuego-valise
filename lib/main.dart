@@ -24,6 +24,7 @@ import 'screens/auth/pin_entry_screen.dart';
 import 'screens/splash_screen.dart';
 import 'services/daemon_manager.dart';
 import 'services/evm_account_service.dart';
+import 'services/evm_endpoint_overrides.dart';
 import 'services/fuego_daemon_client.dart' as hearth;
 import 'services/fuego_rpc_service.dart';
 import 'services/fuego_vault_service.dart';
@@ -174,6 +175,13 @@ Future<void> main() async {
     await _evmAccountService.init();
   } catch (e) {
     _log.warning('EVM account registry probe failed (non-fatal)');
+  }
+  // Endpoints saved in swap settings serve the wallet's reads and broadcasts
+  // from the first frame, without opening the settings screen first.
+  try {
+    await EvmEndpointOverrides.loadPersisted();
+  } catch (e) {
+    _log.warning('Saved EVM endpoints could not be loaded (using defaults)');
   }
 
   final envTestnet = Platform.environment['FUEGO_TESTNET'];

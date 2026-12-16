@@ -382,15 +382,31 @@ class SwapConfigService {
       if (credential.isEmpty) continue;
 
       if (_evmSwapChains.contains(chain)) {
-        final rpcUrl = cfg.rpcUrl?.trim() ?? '';
+        // No node of your own: when no endpoint was typed, the chain's shipped
+        // public RPC is the default. A user-supplied URL still wins. xfg-swapd
+        // takes one URL per chain, so it gets the primary only; the wallet's
+        // own reads fail over across the whole `rpcs` list in chains.yaml.
+        final typed = cfg.rpcUrl?.trim() ?? '';
+        final rpcUrl = typed.isNotEmpty ? typed : (kChainRpcs[chain] ?? '');
+        // xfg-swapd accepts one URL per chain, so the optional fallback is not
+        // written to the daemon config: it is validated here and consumed by
+        // the wallet's own endpoint pool (see [walletEndpoints]).
+        final rpcUrlFallback = cfg.rpcUrlFallback?.trim() ?? '';
+        if (rpcUrlFallback.isNotEmpty) {
+          final fallbackUri = Uri.tryParse(rpcUrlFallback);
+          if (fallbackUri == null ||
+              fallbackUri.host.isEmpty ||
+              (fallbackUri.scheme != 'http' && fallbackUri.scheme != 'https')) {
+            throw ArgumentError('$chain fallback RPC URL must be HTTP(S)');
+          }
+        }
         final registry = cfg.htlcRegistry?.trim() ?? '';
         final ptlcRegistry = cfg.ptlcRegistry?.trim() ?? '';
         final chainId = cfg.chainId;
-        final uri = Uri.tryParse(rpcUrl);
-        if (uri == null ||
-            uri.host.isEmpty ||
-            (uri.scheme != 'http' && uri.scheme != 'https')) {
-          throw ArgumentError('$chain requires an HTTP(S) RPC URL');
+        if (!isUsableRpcUrl(rpcUrl)) {
+          throw ArgumentError(
+            '$chain requires an https RPC URL (http only on this machine)',
+          );
         }
         if (chainId == null || chainId <= 0) {
           throw ArgumentError('$chain requires an explicit chain ID');
@@ -651,6 +667,36 @@ class SwapConfigService {
 
   static bool isLocalSolanaRpcHost(String host) => host == '127.0.0.1';
 
+  /// Secure-storage key for a chain's optional second endpoint.
+  /// An endpoint the wallet can actually use: https anywhere, http only on
+  /// this machine. Plain http to a remote host is dropped by the endpoint
+  /// pool, so it is refused here instead of saved as a setting that could
+  /// never be contacted.
+  static bool isUsableRpcUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null || uri.host.isEmpty) return false;
+    if (uri.scheme == 'https') return true;
+    final host = uri.host;
+    return uri.scheme == 'http' &&
+        (host == '127.0.0.1' || host == 'localhost' || host == '::1');
+  }
+
+  static String rpcFallbackStorageKey(String chain) =>
+      'swap_rpc_url_fallback_$chain';
+
+  /// Endpoints the wallet should try, primary first, blanks and repeats
+  /// dropped. Read-only calls can safely move to the second endpoint; a
+  /// broadcast cannot, so this list is never used to send a transaction.
+  static List<String> walletEndpoints({String? primary, String? fallback}) {
+    final endpoints = <String>[];
+    for (final raw in [primary ?? '', fallback ?? '']) {
+      final url = raw.trim();
+      if (url.isEmpty || endpoints.contains(url)) continue;
+      endpoints.add(url);
+    }
+    return List.unmodifiable(endpoints);
+  }
+
   static bool _isSolanaBase58(String value, int expectedLength) {
     if (!RegExp(r'^[1-9A-HJ-NP-Za-km-z]+$').hasMatch(value)) return false;
     try {
@@ -790,6 +836,7 @@ class SwapChainConfig {
   final int? checkpointHeight;
   final String? checkpointHash;
   final String? rpcUrl;
+  final String? rpcUrlFallback;
   final String? rpcUser;
   final String? rpcPassword;
   final int? chainId;
@@ -807,6 +854,7 @@ class SwapChainConfig {
     this.checkpointHeight,
     this.checkpointHash,
     this.rpcUrl,
+    this.rpcUrlFallback,
     this.rpcUser,
     this.rpcPassword,
     this.chainId,
@@ -825,6 +873,7 @@ class SwapChainConfig {
     if (checkpointHeight != null) 'checkpointHeight': checkpointHeight,
     if (checkpointHash != null) 'checkpointHash': checkpointHash,
     if (rpcUrl != null) 'rpcUrl': rpcUrl,
+    if (rpcUrlFallback != null) 'rpcUrlFallback': rpcUrlFallback,
     if (rpcUser != null) 'rpcUser': rpcUser,
     if (rpcPassword != null) 'rpcPassword': rpcPassword,
     if (chainId != null) 'chainId': chainId,
@@ -845,6 +894,7 @@ class SwapChainConfig {
     checkpointHeight: j['checkpointHeight'] as int?,
     checkpointHash: j['checkpointHash'] as String?,
     rpcUrl: j['rpcUrl'] as String?,
+    rpcUrlFallback: j['rpcUrlFallback'] as String?,
     rpcUser: j['rpcUser'] as String?,
     rpcPassword: j['rpcPassword'] as String?,
     chainId: j['chainId'] as int?,

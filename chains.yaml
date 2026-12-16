@@ -10,7 +10,11 @@
 #   name          human display name
 #   family        evm | utxo | cryptonote | sol
 #   chainId       EVM chain id
-#   rpc           default public JSON-RPC endpoint
+#   rpc           primary public JSON-RPC endpoint (what xfg-swapd is given)
+#   rpcs          every public endpoint for the chain, primary first
+#                 (comma separated). The wallet fails over down this list, so
+#                 one dead provider is not an unreachable chain. No node of
+#                 your own is required for any EVM chain.
 #   gasToken      native gas ticker ('' when none, e.g. Tempo)
 #   color         brand color "#RRGGBB"
 #   icon          asset path (missing files are tolerated by the UI)
@@ -29,7 +33,8 @@ chains:
     name: Ethereum
     family: evm
     chainId: 1
-    rpc: https://eth.llamarpc.com
+    rpc: https://ethereum-rpc.publicnode.com
+    rpcs: https://ethereum-rpc.publicnode.com, https://eth.drpc.org, https://rpc.flashbots.net, https://eth.llamarpc.com
     gasToken: ETH
     color: "#627EEA"
     icon: assets/coin-icons/eth.png
@@ -42,6 +47,7 @@ chains:
     family: evm
     chainId: 42161
     rpc: https://arb1.arbitrum.io/rpc
+    rpcs: https://arb1.arbitrum.io/rpc, https://arbitrum-one-rpc.publicnode.com, https://arbitrum.drpc.org
     gasToken: ETH
     color: "#28A0F0"
     icon: assets/coin-icons/arb.png
@@ -54,6 +60,7 @@ chains:
     family: evm
     chainId: 8453
     rpc: https://mainnet.base.org
+    rpcs: https://mainnet.base.org, https://base-rpc.publicnode.com, https://base.drpc.org
     gasToken: ETH
     color: "#0052FF"
     icon: assets/coin-icons/base.png
@@ -66,6 +73,7 @@ chains:
     family: evm
     chainId: 56
     rpc: https://bsc-dataseed.binance.org
+    rpcs: https://bsc-dataseed.binance.org, https://bsc-rpc.publicnode.com, https://bsc.drpc.org
     gasToken: BNB
     color: "#F0B90B"
     icon: assets/coin-icons/bnb.png
@@ -77,7 +85,8 @@ chains:
     name: Polygon
     family: evm
     chainId: 137
-    rpc: https://polygon-rpc.com
+    rpc: https://polygon-bor-rpc.publicnode.com
+    rpcs: https://polygon-bor-rpc.publicnode.com, https://polygon.drpc.org, https://polygon-rpc.com
     gasToken: POL
     color: "#8247E5"
     icon: assets/coin-icons/matic.png
@@ -90,6 +99,7 @@ chains:
     family: evm
     chainId: 10
     rpc: https://mainnet.optimism.io
+    rpcs: https://mainnet.optimism.io, https://optimism-rpc.publicnode.com, https://optimism.drpc.org
     gasToken: ETH
     color: "#FF0420"
     icon: assets/coin-icons/op.jpg
@@ -102,6 +112,7 @@ chains:
     family: evm
     chainId: 43114
     rpc: https://api.avax.network/ext/bc/C/rpc
+    rpcs: https://api.avax.network/ext/bc/C/rpc, https://avalanche-c-chain-rpc.publicnode.com, https://avalanche.drpc.org
     gasToken: AVAX
     color: "#E84142"
     icon: assets/coin-icons/avax.png
@@ -114,6 +125,7 @@ chains:
     family: evm
     chainId: 25
     rpc: https://evm.cronos.org
+    rpcs: https://evm.cronos.org, https://cronos-evm-rpc.publicnode.com, https://cronos.drpc.org
     gasToken: CRO
     color: "#002D74"
     icon: assets/coin-icons/cronos.png
@@ -126,6 +138,7 @@ chains:
     family: evm
     chainId: 143
     rpc: https://rpc.monad.xyz
+    rpcs: https://rpc.monad.xyz, https://rpc1.monad.xyz, https://monad.drpc.org
     gasToken: MON
     color: "#836EF9"
     icon: assets/coin-icons/monad.png
@@ -138,6 +151,7 @@ chains:
     family: evm
     chainId: 9745
     rpc: https://rpc.plasma.to
+    rpcs: https://rpc.plasma.to
     gasToken: XPL
     color: "#4FA9E0"
     icon: assets/coin-icons/xpl.png
@@ -150,6 +164,7 @@ chains:
     family: evm
     chainId: 369
     rpc: https://rpc.pulsechain.com
+    rpcs: https://rpc.pulsechain.com, https://pulsechain-rpc.publicnode.com
     gasToken: PLS
     color: "#9C27B0"
     icon: assets/coin-icons/pls.png
@@ -162,6 +177,7 @@ chains:
     family: evm
     chainId: 130
     rpc: https://mainnet.unichain.org
+    rpcs: https://mainnet.unichain.org, https://unichain-rpc.publicnode.com, https://unichain.drpc.org
     gasToken: ETH
     color: "#FF007A"
     icon: assets/coin-icons/uni.png
@@ -174,6 +190,7 @@ chains:
     family: evm
     chainId: 4663
     rpc: https://rpc.mainnet.chain.robinhood.com
+    rpcs: https://rpc.mainnet.chain.robinhood.com
     gasToken: ETH
     color: "#6B7280"
     icon: assets/coin-icons/rhc.png
@@ -186,6 +203,7 @@ chains:
     family: evm
     chainId: 60808
     rpc: https://rpc.nodeflare.app/bob/public
+    rpcs: https://rpc.nodeflare.app/bob/public, https://bob.drpc.org
     gasToken: ETH
     color: "#FF6D00"
     icon: assets/coin-icons/bob.png
@@ -198,6 +216,7 @@ chains:
     family: evm
     chainId: 11169
     rpc: https://evm-rpc.gleec.com
+    rpcs: https://evm-rpc.gleec.com
     gasToken: GLEEC
     color: "#00A3C4"
     icon: assets/coin-icons/gleec.png
@@ -210,6 +229,7 @@ chains:
     family: evm
     chainId: 59144
     rpc: https://rpc.linea.build
+    rpcs: https://rpc.linea.build, https://linea-rpc.publicnode.com, https://linea.drpc.org
     gasToken: ETH
     color: "#61DFFF"
     icon: assets/coin-icons/linea.png
@@ -222,6 +242,7 @@ chains:
     family: evm
     chainId: 324
     rpc: https://mainnet.era.zksync.io
+    rpcs: https://mainnet.era.zksync.io, https://zksync.drpc.org
     gasToken: ETH
     color: "#8C8DFC"
     icon: assets/coin-icons/zksync.png
@@ -234,6 +255,7 @@ chains:
     family: evm
     chainId: 999
     rpc: https://rpc.hyperliquid.xyz/evm
+    rpcs: https://rpc.hyperliquid.xyz/evm, https://hyperliquid-rpc.publicnode.com, https://hyperliquid.drpc.org
     gasToken: HYPE
     color: "#97FCE4"
     icon: assets/coin-icons/hyperevm.png
@@ -246,6 +268,7 @@ chains:
     family: evm
     chainId: 57073
     rpc: https://rpc-gel.inkonchain.com
+    rpcs: https://rpc-gel.inkonchain.com, https://ink-rpc.publicnode.com, https://ink.drpc.org
     gasToken: ETH
     color: "#7132F5"
     icon: assets/coin-icons/ink.png
@@ -258,6 +281,7 @@ chains:
     family: evm
     chainId: 30
     rpc: https://public-node.rsk.co
+    rpcs: https://public-node.rsk.co
     gasToken: RBTC
     color: "#E9B64E"
     icon: assets/coin-icons/rootstock.png
@@ -270,6 +294,7 @@ chains:
     family: evm
     chainId: 100
     rpc: https://rpc.gnosischain.com
+    rpcs: https://rpc.gnosischain.com, https://gnosis-rpc.publicnode.com, https://gnosis.drpc.org
     gasToken: XDAI
     color: "#1D6C4E"
     icon: assets/coin-icons/gnosis.png
@@ -281,7 +306,8 @@ chains:
     name: Flare
     family: evm
     chainId: 14
-    rpc: https://flare-api.flare.network/ext/C-rpc
+    rpc: https://flare-api.flare.network/ext/bc/C/rpc
+    rpcs: https://flare-api.flare.network/ext/bc/C/rpc, https://flare.drpc.org
     gasToken: FLR
     color: "#E6413E"
     icon: assets/coin-icons/flare.png
@@ -294,6 +320,7 @@ chains:
     family: evm
     chainId: 8217
     rpc: https://public-en.node.kaia.io
+    rpcs: https://public-en.node.kaia.io, https://kaia.drpc.org
     gasToken: KAIA
     color: "#FF1D01"
     icon: assets/coin-icons/kaia.png
@@ -306,6 +333,7 @@ chains:
     family: evm
     chainId: 534352
     rpc: https://rpc.scroll.io
+    rpcs: https://rpc.scroll.io, https://scroll-rpc.publicnode.com, https://scroll.drpc.org
     gasToken: ETH
     color: "#EBC28E"
     icon: assets/coin-icons/scroll.png
@@ -317,7 +345,8 @@ chains:
     name: Abstract
     family: evm
     chainId: 2741
-    rpc: https://rpc.abstract.xyz
+    rpc: https://api.mainnet.abs.xyz
+    rpcs: https://api.mainnet.abs.xyz, https://abstract.drpc.org
     gasToken: ETH
     color: "#202020"
     icon: assets/coin-icons/abstract.png
@@ -330,6 +359,7 @@ chains:
     family: evm
     chainId: 98866
     rpc: https://rpc.plume.org
+    rpcs: https://rpc.plume.org, https://plume.drpc.org
     gasToken: PLUME
     color: "#FF3D00"
     icon: assets/coin-icons/plume.png
@@ -342,6 +372,7 @@ chains:
     family: evm
     chainId: 1868
     rpc: https://rpc.soneium.org
+    rpcs: https://rpc.soneium.org, https://soneium-rpc.publicnode.com, https://soneium.drpc.org
     gasToken: ETH
     color: "#937DFF"
     icon: assets/coin-icons/soneium.png
@@ -354,6 +385,7 @@ chains:
     family: evm
     chainId: 97477
     rpc: https://rpc.doma.xyz
+    rpcs: https://rpc.doma.xyz, https://doma.drpc.org
     gasToken: ETH
     color: "#4F46E5"
     icon: assets/coin-icons/doma.png
@@ -366,6 +398,7 @@ chains:
     family: evm
     chainId: 4337
     rpc: https://build.onbeam.com/rpc
+    rpcs: https://build.onbeam.com/rpc
     gasToken: BEAM
     color: "#0BDBB5"
     icon: assets/coin-icons/beam.png
@@ -377,7 +410,8 @@ chains:
     name: Moonriver
     family: evm
     chainId: 1285
-    rpc: https://rpc.api.moonriver.moonbeam.network
+    rpc: https://moonriver.api.onfinality.io/public
+    rpcs: https://moonriver.api.onfinality.io/public, https://rpc.api.moonriver.moonbeam.network
     gasToken: MOVR
     color: "#F5B700"
     icon: assets/coin-icons/moonriver.png
@@ -390,6 +424,7 @@ chains:
     family: evm
     chainId: 3338
     rpc: https://peaq.api.onfinality.io/public
+    rpcs: https://peaq.api.onfinality.io/public, https://peaq-rpc.publicnode.com, https://peaq.drpc.org
     gasToken: PEAQ
     color: "#7A2BF5"
     icon: assets/coin-icons/peaq.png
@@ -402,6 +437,7 @@ chains:
     family: evm
     chainId: 4217
     rpc: https://rpc.tempo.xyz
+    rpcs: https://rpc.tempo.xyz, https://tempo.drpc.org
     gasToken: ''
     color: "#111111"
     icon: assets/coin-icons/tempo.png
@@ -414,6 +450,7 @@ chains:
     family: evm
     chainId: 1329
     rpc: https://evm-rpc.sei-apis.com
+    rpcs: https://evm-rpc.sei-apis.com, https://sei.drpc.org
     gasToken: SEI
     color: "#9E1F19"
     icon: assets/coin-icons/sei.png

@@ -310,15 +310,31 @@ class SwapDaemonClient {
     for (final chain in chains) {
       if (chain.key == pair) {
         if (!chain.readyAs(role)) {
-          final detail = chain.readinessError.isEmpty
-              ? 'adapter is not configured and ready'
-              : chain.readinessError;
-          throw SwapRpcException('${chain.symbol}: $detail', -1);
+          throw SwapRpcException(
+            '${chain.symbol}: ${_notReadyReason(chain, role)}',
+            -1,
+          );
         }
         return chain;
       }
     }
     throw SwapRpcException('Unknown protocol chain: $pair', -1);
+  }
+
+  /// Why [chain] cannot start a swap in [role]. The daemon's own
+  /// `readinessError` wins; the fallbacks name the actual cause instead of
+  /// blaming an "adapter", which UTXO and Solana chains do not have at all and
+  /// which is rarely what a configured chain is missing.
+  static String _notReadyReason(SwapChain chain, String role) {
+    if (chain.readinessError.isNotEmpty) return chain.readinessError;
+    if (!chain.configured) {
+      return 'not configured for swaps yet: it needs a signer and an RPC in '
+          'Swap Settings';
+    }
+    if (chain.readyRoles.isNotEmpty && !chain.readyRoles.contains(role)) {
+      return 'ready as ${chain.readyRoles.join('/')} only, not $role';
+    }
+    return 'configured but not ready for a swap yet';
   }
 
   Future<String> initiatePeerSwap({

@@ -28,7 +28,7 @@ The Fuego swap system uses **two daemons** that serve different purposes:
 ## Swap Chains
 
 Source of truth: suite `src/SwapDaemon/SwapPairCatalog.h`, an append-only X-macro table of
-46 wire ids (25 ACTIVE, 17 ADAPTER, 4 STAGED). The suite derives its bounds, divisors and
+46 wire ids (19 ACTIVE, 17 ADAPTER, 6 GATED, 4 STAGED). The suite derives its bounds, divisors and
 name parsing from it. The wallet mirrors it in three places, locked together by
 `test/swap_pair_drift_test.dart`, `test/swap_pair_expansion_test.dart` and
 `test/chains_registry_test.dart`:
@@ -37,7 +37,8 @@ name parsing from it. The wallet mirrors it in three places, locked together by
 - `ChainInfo` (ticker-keyed display metadata; `swapableChains` derives from `SwapPairSdk`)
 
 A pair can start a swap only when all four hold:
-1. Its catalog support is not STAGED.
+1. Its catalog support is ACTIVE or ADAPTER (`isExecutableSwapPair`); GATED and STAGED are
+   refused.
 2. `SwapOfferRelay::isExecutablePair` admits it.
 3. Its chain client is ready: signer, matching chain id, and a deployed HTLC registry (EVM)
    or program (SOL) **on that chain**.
@@ -46,10 +47,11 @@ A pair can start a swap only when all four hold:
 | Pairs (wire id) | Status |
 |---|---|
 | ETH 1, ARB 4, BASE 5, BNB 7, POLY 11, RHC 13, AVAX 14, CRO 15, BOB 16, UNI 18, XPL 19, PLS 23, MON 25, OP 26 | EVM, dedicated client (ACTIVE): executable once configured |
-| LINEA 29, ZKS 30, HYPER 31, INK 32, RSK 33, GNO 34, FLR 35, KAIA 36, SCR 37, ABS 38, PLUME 39, SONEIUM 40, DOMA 41, BEAM 42, MOVR 43, SEI 45 | EVM, generic adapter via `evm_chains` (ADAPTER): executable once configured |
-| SOL 0 | executable once configured (local RPC at 127.0.0.1 and a deployed program) |
-| GLEEC 12, PEAQ 44 | blocked by gate 4: no verified price feed id, so quotes fail closed |
-| XMR 2, BCH 3, KMD 6, DCR 8, BTC 9, LTC 10, DOGE 20, DASH 21, ZEC 22 | blocked by gates 2 and 3: SPV clients cannot submit locks and full-node modes lack independent claim discovery (`isReadyForNewSwap()` is false) |
+| LINEA 29, ZKS 30, HYPER 31, INK 32, RSK 33, GNO 34, FLR 35, KAIA 36, SCR 37, ABS 38, PLUME 39, SONEIUM 40, DOMA 41, BEAM 42, MOVR 43, PEAQ 44, SEI 45 | EVM, generic adapter via `evm_chains` (ADAPTER): executable once configured |
+| SOL 0 | ACTIVE: executable once configured (local RPC at 127.0.0.1 and a deployed program); `sol-validator-gate` runs its point-lock transport gate in CI |
+| BCH 3, BTC 9, LTC 10 | UTXO, full node (ACTIVE since 2026-11-10 with their point locks): executable once configured; `utxo-regtest-gate` runs their transport gate in CI |
+| GLEEC 12 | blocked by gate 4: no verified price feed id, so quotes are `UNPRICED` and every new GLEEC swap is refused |
+| XMR 2, KMD_SPV 6, DCR 8, DOGE 20, DASH 21, ZCASH 22 | GATED: client implemented and gossiped, but no swap may start until its transport passes the plan 1.9 end-to-end gate |
 | SIA 17, ZANO 24, TON 27, DOT 28 | STAGED |
 | TEMPO | not in the catalog: no native coin, and `HashedTimelock.lock()` escrows only native value |
 

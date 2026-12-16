@@ -123,8 +123,8 @@ class ChainInfo {
       'connect': 'Full node RPC (bitcoind with a wallet) or Electrum SPV',
       'user':
           'Swap Settings: a local full node buys or sells XFG; SPV (three '
-          'Electrum servers) only sells XFG. Not swappable until the transport '
-          'passes its end-to-end gate.',
+          'Electrum servers) only sells XFG. Swappable once configured: the '
+          'transport passes its regtest end-to-end gate in CI.',
       'htlc': 'P2WSH SegWit',
     },
     'LTC': {
@@ -132,8 +132,8 @@ class ChainInfo {
       'connect': 'Full node RPC (litecoind with a wallet) or Electrum SPV',
       'user':
           'Swap Settings: a local full node buys or sells XFG; SPV (three '
-          'Electrum servers) only sells XFG. Not swappable until the transport '
-          'passes its end-to-end gate.',
+          'Electrum servers) only sells XFG. Swappable once configured: the '
+          'transport passes its regtest end-to-end gate in CI.',
       'htlc': 'P2WSH SegWit',
     },
     'KMD': {
@@ -149,8 +149,8 @@ class ChainInfo {
       'connect': 'Full node RPC (BCHN with a wallet) or Electrum SPV',
       'user':
           'Swap Settings: a local full node buys or sells XFG; SPV (three '
-          'Electrum servers) only sells XFG. Not swappable until the transport '
-          'passes its end-to-end gate.',
+          'Electrum servers) only sells XFG. Swappable once configured: the '
+          'transport passes its regtest end-to-end gate in CI.',
       'htlc': 'P2SH',
     },
     'ETH': {

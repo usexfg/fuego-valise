@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:web3dart/web3dart.dart';
 import 'package:fuego/services/erc20_service.dart';
+import 'package:fuego/models/chain_registry.g.dart';
 import 'package:fuego/models/erc20_token.dart';
 
 void main() {
@@ -59,8 +60,8 @@ void main() {
 
     test('rpcUrlFor defaults', () {
       final svc = Erc20Service();
-      expect(svc.rpcUrlFor('eth'), contains('llamarpc'));
-      expect(svc.rpcUrlFor('poly'), contains('polygon'));
+      expect(svc.rpcUrlFor('eth'), kChainRpcs['eth']);
+      expect(svc.rpcUrlFor('poly'), kChainRpcs['poly']);
       svc.dispose();
     });
 
