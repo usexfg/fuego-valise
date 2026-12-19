@@ -11,7 +11,7 @@ runs:
       shell: bash
       run: |
         if [ "$RUNNER_OS" = "macOS" ]; then
-          brew install boost openssl icu4c jsoncpp cmake ninja || true
+          brew install boost openssl icu4c jsoncpp cmake ninja
         elif [ "$RUNNER_OS" = "Windows" ]; then
           :
         else
