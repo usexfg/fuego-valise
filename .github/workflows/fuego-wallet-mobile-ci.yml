@@ -117,7 +117,9 @@ jobs:
 
   build-ios:
     name: Build iOS
-    runs-on: macos-13
+    # Intel image: the arm64 macOS runners are capacity-constrained (jobs queue
+    # until cancelled), and macos-13 is a retired label.
+    runs-on: macos-26-intel
     timeout-minutes: 90
     needs: analyze
 
