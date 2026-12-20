@@ -13,11 +13,8 @@
 
 import 'dart:io';
 
-const suiteEnum = 'fuego-suite/src/SwapDaemon/SwapTypes.h';
+const suiteCatalog = 'fuego-suite/src/SwapDaemon/SwapPairCatalog.h';
 const suiteStrings = 'fuego-suite/src/SwapDaemon/SwapTypes.cpp';
-const suiteTimelock = 'fuego-suite/src/SwapDaemon/SwapTimelock.cpp';
-const suiteOracle = 'fuego-suite/src/SwapDaemon/PriceOracle.cpp';
-const suiteDaemon = 'fuego-suite/src/SwapDaemon/SwapDaemon.cpp';
 const yamlPath = 'chains.yaml';
 
 const dartOut = 'lib/models/network_catalog.g.dart';
@@ -47,6 +44,7 @@ const rustNameOverride = {
   'BTC': 'XfgBtc',
   'LTC': 'XfgLtc',
   'POLYGON': 'XfgPoly',
+  'ZCASH': 'XfgZec',
 };
 
 const chainTypeByWire = {
@@ -135,74 +133,50 @@ void _check(String path, String expected) {
 
 // ── Pin ───────────────────────────────────────────────────────────────
 
+final RegExp _catalogRow = RegExp(
+  r'^\s*X\(\s*([A-Z_0-9]+)\s*,\s*(\d+)\s*,\s*"([^"]*)"\s*,\s*"([^"]*)"\s*,'
+  r'\s*"([^"]*)"\s*,\s*([A-Z0-9_]+)\s*,\s*(\d+)\s*,\s*\d+\s*,\s*(\d+)\s*,'
+  r'\s*(\d+)\s*,\s*([A-Z_]+)\s*,',
+  multiLine: true,
+);
+
 List<PinPair> loadPin() {
-  final header = File(suiteEnum).readAsStringSync();
+  final catalog = File(suiteCatalog).readAsStringSync();
   final strings = File(suiteStrings).readAsStringSync();
-  final timelock = File(suiteTimelock).readAsStringSync();
-  final oracle = File(suiteOracle).readAsStringSync();
-  final daemon = File(suiteDaemon).readAsStringSync();
-
-  final enumBody = _extractEnum(header);
-  final arms = <String, int>{};
-  for (final m in RegExp(r'(\w+)\s*=\s*(\d+)').allMatches(enumBody)) {
-    final name = m.group(1)!;
-    final id = int.parse(m.group(2)!);
-    if (arms.containsKey(name)) {
-      throw StateError('Duplicate SwapPair arm $name');
-    }
-    if (arms.containsValue(id)) {
-      throw StateError('Duplicate SwapPair id $id');
-    }
-    arms[name] = id;
-  }
-  if (arms.isEmpty) throw StateError('No SwapPair arms in $suiteEnum');
-
-  final wire = _caseStrings(_functionBody(strings, 'swapPairToString'));
-  final aliases = _fromStringAliases(
+  final explicit = _fromStringAliases(
     _functionBody(strings, 'swapPairFromString'),
   );
-  final blocks = _caseInts(_functionBody(timelock, 'msPerBlock'));
-  final divisors = _caseExprs(_functionBody(oracle, 'ctrDivisor'));
-
   final pairs = <PinPair>[];
-  final sorted = arms.entries.toList()
-    ..sort((a, b) => a.value.compareTo(b.value));
-  for (final arm in sorted) {
-    final name = arm.key;
-    final missing = <String>[];
-    if (!wire.containsKey(name)) missing.add('swapPairToString');
-    if (!blocks.containsKey(name)) missing.add('msPerBlock');
-    if (!divisors.containsKey(name)) missing.add('ctrDivisor');
-    final registered = daemon.contains('registerChain(SwapPair::$name');
-    final staged = _stagedMention(daemon, wire[name]);
-    if (!registered && !staged) {
-      missing.add('registerChain or staged refusal in SwapDaemon.cpp');
-    }
-    if (missing.isNotEmpty) {
-      throw StateError('SwapPair::$name is missing: ${missing.join(', ')}');
-    }
+  final seen = <int>{};
+  for (final m in _catalogRow.allMatches(catalog)) {
+    final name = m.group(1)!;
+    final id = int.parse(m.group(2)!);
+    final key = m.group(3)!;
+    final msPerBlock = int.parse(m.group(8)!);
+    final decimals = int.parse(m.group(9)!);
+    final support = m.group(10)!;
+    if (!seen.add(id)) throw StateError('Duplicate SwapPair id $id');
+    final aliases = <String>{name, key, ...?explicit[name]}.toList();
     pairs.add(
       PinPair(
         enumName: name,
-        id: arm.value,
-        wireName: wire[name]!,
-        aliases: aliases[name] ?? const [],
-        msPerBlock: blocks[name]!,
-        divisor: divisors[name]!,
-        suiteStatus: registered ? 'registers' : 'staged',
+        id: id,
+        wireName: name,
+        aliases: aliases,
+        msPerBlock: msPerBlock,
+        divisor: '1e$decimals',
+        suiteStatus: support == 'STAGED' ? 'staged' : 'registers',
       ),
     );
   }
+  pairs.sort((a, b) => a.id.compareTo(b.id));
+  if (pairs.isEmpty) throw StateError('No SwapPair rows in $suiteCatalog');
+  for (var i = 0; i < pairs.length; i++) {
+    if (pairs[i].id != i) {
+      throw StateError('SwapPair ids are not contiguous at row $i');
+    }
+  }
   return pairs;
-}
-
-String _extractEnum(String header) {
-  final start = header.indexOf('enum class SwapPair');
-  if (start < 0) throw StateError('SwapPair enum not found');
-  final brace = header.indexOf('{', start);
-  final end = header.indexOf('};', brace);
-  if (brace < 0 || end < 0) throw StateError('SwapPair enum is not closed');
-  return header.substring(brace + 1, end);
 }
 
 String _functionBody(String src, String name) {
@@ -222,56 +196,15 @@ String _functionBody(String src, String name) {
   throw StateError('function $name body does not close');
 }
 
-Map<String, String> _caseStrings(String body) {
-  final out = <String, String>{};
-  final re = RegExp(r'case\s+SwapPair::(\w+)\s*:\s*return\s+"([^"]+)"');
-  for (final m in re.allMatches(body)) {
-    out[m.group(1)!] = m.group(2)!;
-  }
-  return out;
-}
-
-Map<String, int> _caseInts(String body) {
-  final out = <String, int>{};
-  final re = RegExp(r'case\s+SwapPair::(\w+)\s*:\s*return\s+(\d+)\s*;');
-  for (final m in re.allMatches(body)) {
-    out[m.group(1)!] = int.parse(m.group(2)!);
-  }
-  return out;
-}
-
-Map<String, String> _caseExprs(String body) {
-  final out = <String, String>{};
-  final re = RegExp(r'case\s+SwapPair::(\w+)\s*:\s*return\s+([^;]+);');
-  for (final m in re.allMatches(body)) {
-    out[m.group(1)!] = m.group(2)!.trim();
-  }
-  return out;
-}
-
 Map<String, List<String>> _fromStringAliases(String body) {
   final out = <String, List<String>>{};
   final re = RegExp(
-    r'iequal\(\s*p\s*,\s*"([^"]+)"\s*,\s*n\s*\)[\s\S]*?SwapPair::(\w+)',
+    r'iequal\(\s*\w+\s*,\s*"([^"]+)"\s*\)[\s\S]*?SwapPair::(\w+)',
   );
   for (final m in re.allMatches(body)) {
     out.putIfAbsent(m.group(2)!, () => []).add(m.group(1)!);
   }
   return out;
-}
-
-bool _stagedMention(String daemon, String? wireName) {
-  if (wireName == null) return false;
-  const needle = 'not yet registered';
-  var start = 0;
-  final word = RegExp('\\b${RegExp.escape(wireName)}\\b');
-  while (true) {
-    final i = daemon.indexOf(needle, start);
-    if (i < 0) return false;
-    final from = i - 500 < 0 ? 0 : i - 500;
-    if (word.hasMatch(daemon.substring(from, i))) return true;
-    start = i + needle.length;
-  }
 }
 
 // ── YAML ──────────────────────────────────────────────────────────────
@@ -417,8 +350,7 @@ List<Row> join(List<PinPair> pin, List<Overlay> overlays) {
         '${o.key}: activation staged_in_suite but suite ${p.suiteStatus}',
       );
     }
-    if (o.activation == 'needs_wallet_wiring' &&
-        p.suiteStatus != 'registers') {
+    if (o.activation == 'needs_wallet_wiring' && p.suiteStatus != 'registers') {
       throw StateError(
         '${o.key}: needs_wallet_wiring but suite will not register ${p.enumName}',
       );
@@ -456,8 +388,12 @@ String renderDart(List<Row> rows) {
     ..writeln('// GENERATED FILE — tool/gen_networks.dart. DO NOT EDIT.')
     ..writeln('//')
     ..writeln('// Pair identity is the pinned fuego-suite SwapPair uint8.')
-    ..writeln('// SwapPairSdk is only the activation: ready set. Unknown ids')
-    ..writeln('// are not ETH. Wallet-only and staged rows live on NetworkRow.')
+    ..writeln(
+      '// kReadyNetworks is the activation: ready set. SwapPairSdk lives in',
+    )
+    ..writeln(
+      '// swap_models.dart. Wallet-only and non-ready rows are on NetworkRow.',
+    )
     ..writeln()
     ..writeln('class NetworkRow {')
     ..writeln('  final String key;')
@@ -544,48 +480,6 @@ String renderDart(List<Row> rows) {
   }
   buf
     ..writeln('];')
-    ..writeln()
-    ..writeln('/// Trader-facing set: unlocks partner SwapPair rows.')
-    ..writeln('/// Wire calls send [NetworkRow.swapPairId] as u8.')
-    ..writeln('enum SwapPairSdk {');
-  for (var i = 0; i < ready.length; i++) {
-    final r = ready[i];
-    final tail = i == ready.length - 1 ? ';' : ',';
-    buf.writeln(
-      "  ${r.enumName}(${r.swapPairId}, '${_dart(r.ticker)}', "
-      "'XFG/${_dart(r.ticker)}')$tail",
-    );
-  }
-  buf
-    ..writeln()
-    ..writeln('  final int id;')
-    ..writeln('  final String ticker;')
-    ..writeln('  final String displayName;')
-    ..writeln('  const SwapPairSdk(this.id, this.ticker, this.displayName);')
-    ..writeln()
-    ..writeln('  static SwapPairSdk? tryFromId(int id) {')
-    ..writeln('    for (final pair in values) {')
-    ..writeln('      if (pair.id == id) return pair;')
-    ..writeln('    }')
-    ..writeln('    return null;')
-    ..writeln('  }')
-    ..writeln()
-    ..writeln('  /// Throws. An unknown id is not ETH.')
-    ..writeln('  static SwapPairSdk fromId(int id) {')
-    ..writeln('    final pair = tryFromId(id);')
-    ..writeln('    if (pair == null) {')
-    ..writeln("      throw ArgumentError('unknown swap pair id \$id');")
-    ..writeln('    }')
-    ..writeln('    return pair;')
-    ..writeln('  }')
-    ..writeln()
-    ..writeln('  static NetworkRow? rowFor(SwapPairSdk pair) {')
-    ..writeln('    for (final row in kReadyNetworks) {')
-    ..writeln('      if (row.swapPairId == pair.id) return row;')
-    ..writeln('    }')
-    ..writeln('    return null;')
-    ..writeln('  }')
-    ..writeln('}')
     ..writeln()
     ..writeln('NetworkRow? networkBySwapPairId(int id) {')
     ..writeln('  for (final row in kNetworkCatalog) {')
@@ -687,7 +581,9 @@ String renderRust(List<Row> rows) {
   b.writeln(
     '    /// None is not a new chain id. Do not extend ChainType here.',
   );
-  b.writeln('    pub fn chain_type(&self) -> Option<crate::chain::ChainType> {');
+  b.writeln(
+    '    pub fn chain_type(&self) -> Option<crate::chain::ChainType> {',
+  );
   b.writeln('        match self {');
   for (final r in pairs) {
     final p = r.pin!;
@@ -738,9 +634,13 @@ String renderRust(List<Row> rows) {
     '            assert!(SwapPair::from_id_str(pair.wire_name()).is_some());',
   );
   b.writeln('        }');
-  b.writeln('        // The next id after the pin max must not resolve — a new');
+  b.writeln(
+    '        // The next id after the pin max must not resolve — a new',
+  );
   b.writeln('        // member simply extends the set.');
-  b.writeln('        let max = SwapPair::all().iter().map(|p| *p as u8).max().expect("pin");');
+  b.writeln(
+    '        let max = SwapPair::all().iter().map(|p| *p as u8).max().expect("pin");',
+  );
   b.writeln('        assert!(SwapPair::from_id(max + 1).is_none());');
   b.writeln('    }');
   b.writeln('}');
@@ -814,7 +714,7 @@ String renderBacklog(List<Row> rows, String sha) {
   section(
     'Needs Valise wiring',
     'needs_wallet_wiring',
-    'The pin will `registerChain` when a host is set. Valise has no settings path. Do not mark these `ready` until that path exists.',
+    'The pinned suite client registers, but Valise cannot execute a swap yet: no settings path, or the suite gates new swaps. Do not mark these `ready` until that path exists.',
   );
   section(
     'Staged in suite',
