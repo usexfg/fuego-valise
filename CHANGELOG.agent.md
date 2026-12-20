@@ -1,5 +1,192 @@
 # CHANGELOG.agent.md
 
+## [2026-12-06] Valise 12 — maiden-start FFI symbol root cause (stale dylib)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P3-FFI-STALE | Local macOS build carried a **stale `libfuego_ffi.dylib`** that predated the `fuego_vault_get_address_for_network` / `fuego_make_address_for_network` exports added to the Rust SDK — the maiden-start (create wallet) flow failed at the address step with `Failed to lookup symbol 'fuego_vault_get_address_for_network': dlsym(...)` (-34018-adjacent FFI lookup failure). Fix: `cargo build -p fuego-ffi --release` → copy to `macos/Runner/libfuego_ffi.dylib` → `flutter build macos --release`; fresh bundle dylib md5-verified identical across Runner/Frameworks/rust target. FFI boundary checker: 0 errors/0 warnings (24 lookups vs 39 exports); `cargo test -p fuego-ffi`: 6/6 passed |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `python3 .claude/skills/fuego-ffi/scripts/check_ffi_bindings.py` | 0 errors / 0 warnings |
+| `cargo test -p fuego-ffi` | 6 passed / 0 failed |
+| `flutter analyze` | 0 errors / 0 warnings |
+| `flutter test` | 191/191 passed |
+
+## [2026-12-03] Phase 3 follow-ups round 2 — swap page scaffold, maiden start, home swap removal
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P3-FOLLOW-2 | `SwapSettingsScreen` → **Open Swap** now pushes `PeerSwapScreen` wrapped in a `Scaffold` + `AppBar` (title "Swap") — the page previously pushed bare (no app bar / back button / frame), which is why it looked broken ("kindergarten styled"); post-reset navigation now routes to `OnboardingScreen` (maiden start) instead of the app shell; home balance-card SWAP action removed entirely (swap entry moved to swap wallet menu) |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | 0 errors / 0 warnings |
+| `dart format --set-exit-if-changed` | clean |
+| `flutter test` | 191/191 passed |
+
+## [2026-12-03] Phase 3 follow-ups — home swap entry, post-reset maiden start
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P3-FOLLOW | Home balance-card SWAP action removed (no longer links to `PeerSwapScreen`); new **Open Swap** entry added to the swap wallet menu (`SwapSettingsScreen`) that pushes `PeerSwapScreen`; post-reset navigation now routes to `OnboardingScreen` (maiden start) instead of dropping into the app shell |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | 0 errors / 0 warnings |
+| `dart format --set-exit-if-changed` | clean |
+| `flutter test` | 191/191 passed |
+
+## [2026-12-01] Phase 3 D4 — real xfg-swapd + unified daemon build/bundle
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P3-D4 | `scripts/build-and-run.sh`: unifyd build fixed to the real ninja target (`unified` → binary at `fuego-suite/build/src/unified`); new Step 2 builds `xfg-swapd` via Go (`go build -o ../build/src/xfg-swapd .`); steps renumbered (Rust=3, Flutter=4, Run=5); macOS/Linux bundle now copies `unified` + `xfg-swapd` into the app bundle; `scripts/sign-macos-app.sh`, `scripts/bundle-macos-dylibs.sh`, `scripts/test-daemon.sh`, and `DaemonManager` binary discovery/pid-allowlist updated from stale `unifyd` name to real `unified` binary name |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `bash -n` on touched scripts | OK |
+| `flutter analyze` | 0 errors / 0 warnings |
+| `dart format --set-exit-if-changed` | clean |
+| `flutter test` | 191/191 passed |
+
+## [2026-11-30] Phase 3 D1 — active wallet key for xfg-swapd
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P3-D1 | `WalletProvider.getActiveSpendSecret()` added (unlocked-gated, index 0); `SwapSettingsScreen` gains "Use active wallet key" flow — confirmation dialog with custody warning ("This key controls your active Fuego wallet. xfg-swapd will store it encrypted in the swap keystore. Anyone with this key can spend your XFG.") → loads derived key into swap secret field → persisted via `_saveConfig` → `SwapConfigService.generateConfig` (SwapKeystore seal) | agent | 2026-11-30 | DONE |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | clean (0 errors/warnings) |
+| `flutter test` | 191/191 passed |
+
+## [2026-12-01] macOS -34018 — reset flow keychain deletes made best-effort end-to-end
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P0-3a | `FuegoVaultService._deleteUnlockEnvelope` keychain delete wrapped in try/catch so `vault.wipe()` (reset path) no longer aborts before `SecurityService.clearWalletData()` runs; combined with P0-2a (`clearWalletData` best-effort) the Forgot-PIN Reset Wallet flow now completes past keychain cleanup | agent | 2026-12-01 | DONE |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | clean (0 errors/warnings) |
+| `flutter test` | 191/191 passed |
+
+## [2026-11-30] Phase 3 D3 — deterministic swap config save
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P3-D3 | `SwapSettingsScreen._saveConfig` / `_saveUtxoChain` secure-storage writes wrapped in try/catch with specific error messages; counterparty-chain validation (`chains.isEmpty -> "No executable chain is configured"`) retained; config path returned only after `generateConfig` succeeds | agent | 2026-11-30 | DONE |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | clean (0 errors/warnings) |
+| `flutter test` | 191/191 passed |
+
+## [2026-11-30] macOS `-34018` on wallet reset (Forgot PIN)
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P0-2a | `SecurityService.clearWalletData` made best-effort per-key (`safeDelete` swallows keychain cleanup failures) so the Forgot-PIN **Reset Wallet** flow is not aborted by `errSecMissingEntitlement` (-34018) during keychain deletes | agent | 2026-11-30 | DONE |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | clean (0 errors/warnings) |
+| `flutter test` (security/startup/pin/bloc suites) | 22/22 passed |
+
+## [2026-11-30] macOS `-34018` on saving PIN + stale `wallet_pin_hash`
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P0-1a | `SecurityService.setPIN` made atomic: `_pinKey` write is the only required step; secondary `_failedAttemptsKey` / `_lockUntilKey` / `_encSaltKey` writes and `_lockUntilKey` delete are best-effort (no `errSecMissingEntitlement` (-34018) false "Could not save PIN" when the PIN was stored) | agent | 2026-11-30 | DONE |
+| P0-1b | `_initStorage` now probes **write + delete** (`__probe__`), not only `read`, so an unreadable/unwritable keychain fails closed instead of surfacing on first `_write` | agent | 2026-11-30 | DONE |
+| P0-1c | CI re-sign preserves entitlements: `scripts/sign-macos-app.sh` optional 3rd arg; `macos-release.yml` passes `macos/Runner/Release.entitlements`; no `keychain-access-groups`, `com.apple.security.app-sandbox` not enabled | agent | 2026-11-30 | DONE |
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | clean (0 errors/warnings) |
+| `flutter test` | 191/191 passed 2026-11-30 (after clearing a corrupted `build/test_cache`; full suite ~85s, `--concurrency=1`) |
+
+### Known keychain cleanup (user/runtime, not code)
+Service `flutter_secure_storage_service`. Clear stale `wallet_pin_hash`, `pin_failed_attempts`, `pin_lock_until_ms`, `pin_enc_salt`, `wallet_enc_salt`, `wallet_seed_enc`, `wallet_keys_enc`, `vault_unwrap_key`, `walletd_container_password`, `walletd_auth_token`, `vault_envelope_key_*`. Stale `wallet_pin_hash` => `hasPIN()==true` => PIN screen for a PIN never created. Verify with `security add-generic-password` write probe.
+
+## [2026-11-29] Valise bug remediation phases 2–3: swapd ownership, alias gate, mining gate
+
+**Started**: 2026-11-29
+**Agent**: Claude Code
+**Status**: Phase 2 C3 + Phase 3 D2 implemented locally; C2/D1/D4 follow-ups open
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P2-1 | Home mining gate: mining start now requires `WalletCubit.state.isUnlocked` and an address (Phase 2, C3); status text "Unlock your wallet to start mining" | agent | 2026-11-29 | DONE |
+| P2-2 | Sub-address FFI + walletd count sync / legacy sweep (Phase 2, C2) | agent | 2026-11-29 | DONE (changelog rows 81–84) |
+| P3-1 | `SwapSettingsScreen._startSwapd` now starts xfg-swapd through `DaemonManager.startAll(swapConfigPath: …)` — DaemonManager is the sole process owner (Phase 3, D2); `SwapConfigService.startDaemon` no longer used by the settings start path | agent | 2026-11-29 | DONE |
+| P3-2 | Settings → Alias: Register Alias tile is unclickable, subtitle `Register a human-readable alias (coming v12)` | agent | 2026-11-29 | DONE |
+
+### Not done / open items (PR notes)
+
+- Phase 3 D1: dedicated swap wallet key (Phase 2 workstream) — deferred; Phase 1 keeps the primary wallet spend key with the custody warning flow.
+- Phase 3 D4: real `xfg-swapd` binary bundling/offline swap test — blocked locally (no `xfg-swapd` binary, empty `fuego-suite` submodule).
+- Phase 5: alias registration implementation (walletd `register_alias` Phase-7 stub).
+- iOS keychain entitlement mirror.
+- Real-device keychain write/unlock run.
+
+### Sign-off
+
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | OK locally 2026-11-29: 0 errors, 0 warnings |
+| `flutter test` | OK locally 2026-11-29: 191/191 passed |
+| Real swapd run | Not run (no binary) |
+
+## [2026-11-29] Valise bug remediation phases 0–1: secure storage, first-run onboarding, truthful unlock state
+
+**Started**: 2026-11-28
+**Agent**: Claude Code
+**Status**: Phase 0 done; Phase 1 code implemented and analyzed/tested locally
+
+### Phase 0 — secure storage & PIN correctness
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P0-1 | macOS keychain `-34018` "a required entitlement isn't present": removed the `keychain-access-groups` entitlement additions (they require a development certificate to sign; unsigned/ad-hoc builds fail signing AND keychain access) and default `createSecureStorage()` to `usesDataProtectionKeychain: false` (legacy login keychain, no entitlement needed). Secrets remain encrypted at rest. | agent | 2026-11-29 | DONE |
+| P0-2 | New `lib/services/secure_storage.dart` with `createSecureStorage()` factory (`usesDataProtectionKeychain: true`, iOS accessibility `first_unlock_this_device`) as the single keychain construction point | agent | 2026-11-29 | DONE |
+| P0-3 | `SecurityService._initStorage` and all direct `FlutterSecureStorage()` constructors (`swap_keystore`, `evm_account_service`, `auth_cubit`, `swap_settings_screen`) moved to the factory; `_initFailed` / `_storageFuture` reset via `secureStorageReadable(retry: true)` | agent | 2026-11-29 | DONE |
+| P0-4 | `SensitiveBytes` returned by `extractBytes()` is unmodifiable; `_hashPIN`, `_encryptBytes`, `_decryptBytes` now copy to a mutable `Uint8List` before zeroizing (was throwing "bytes are unmodifiable" before the PIN hash path could complete) | agent | 2026-11-29 | DONE |
+| P0-5 | Shared PIN policy exported as `SecurityService.validatePin` (6–12 numeric digits, rejects repeated/sequential); change-PIN dialog now uses it, digits-only input, `LengthLimitingTextInputFormatter(12)`, `barrierDismissible: false`, try/catch/finally around verify + set | agent | 2026-11-29 | DONE |
+| P0-6 | Home middle action replaced `MINT ΗΞΔŦ` → `SWAP` (`PeerSwapScreen`); the HeatPlate/PortfolioSheet mint stays | agent | 2026-11-29 | DONE |
+
+### Phase 1 — device-bound vault envelope, onboarding, truthful lock state
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| P1-1 | `SecurityService`: `vault_envelope_key_<walletId>` keychain key + `getVaultEnvelopeKey` / `getOrCreateVaultEnvelopeKey` / `deleteVaultEnvelopeKey` (random 32-byte device key; never derived from PIN or password) | agent | 2026-11-29 | DONE |
+| P1-2 | `FuegoVaultService`: writes `vault_unlock_<walletId>.json` (`encryptBytesWithKey` under device key) on create / unlock / switch; `unlockActiveWithEnvelope`, `hasUnlockEnvelope`; `cachedAddress` getter; remove/wipe clean up envelope + key | agent | 2026-11-29 | DONE |
+| P1-3 | `WalletProvider`: `unlockWithEnvelope()`, `_isUnlocked` synced from vault after create/restore/switch/unlock/biometric; refresh uses `cachedAddress` | agent | 2026-11-29 | DONE |
+| P1-4 | `WalletCubit`: `isUnlocked` now comes from the vault (`_vaultUnlocked`) instead of hardcoding `true`; `address` uses vault cached address; `lock()` preserves address with `isUnlocked: false` | agent | 2026-11-29 | DONE |
+| P1-5 | `PinEntryScreen`: PIN verifies then tries device envelope; falls back to one-shot wallet-password prompt (dialog with error) which rewrites the envelope on success | agent | 2026-11-29 | DONE |
+| P1-6 | Startup routing: `StartupDestination { onboarding, pin, storageError }`; unreadable keyring → storage error (retry = re-run splash); wallet with no PIN / no wallet → onboarding; wallet + PIN or lockout → pin | agent | 2026-11-29 | DONE |
+| P1-7 | New `OnboardingScreen` (create / restore / set-PIN step), new `StorageErrorScreen` (retry re-runs splash) | agent | 2026-11-29 | DONE |
+| P1-8 | Create/restore flow: wallet is written before the first-PIN step; `_walletCreated` guard prevents duplicate create/restore after backing into an already-written wallet | agent | 2026-11-29 | DONE |
+
+### Sign-off
+
+| Check | Result |
+|-------|--------|
+| Build compiles | OK locally 2026-11-29: `flutter analyze` exit 0, 0 errors, 0 warnings |
+| Tests pass | OK locally 2026-11-29: `flutter test` 191/191 passed (incl. rewritten `test/startup_route_test.dart`) |
+| Real keychain write/unlock | Not run — needs device/simulator with signed keychain entitlement (ad-hoc/debug unsigned builds may still fail until a real signing identity is used) |
+| iOS entitlement added | Not added yet (macOS only) — follow-up for `ios/Runner/*.entitlements` |
+
 ## [2026-11-28] CI all-OS: macOS bash 3.2 empty array, Windows vcpkg flag
 
 | # | Task | Owner | Date | Status |
