@@ -1,4 +1,4 @@
-#  Fuego Valise 💼
+#  Fuego Valise
 
 <p align="center">
   <img src="https://img.shields.io/badge/Flutter-3.44.4-blue?logo=flutter" alt="Flutter Version" />
