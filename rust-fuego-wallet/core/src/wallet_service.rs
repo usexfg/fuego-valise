@@ -29,6 +29,8 @@ const DEPOSIT_MIN_TERM: u32 = 5400;
 const DEPOSIT_MAX_TERM: u32 = 64800;
 /// CryptoNoteConfig.h HEAT_MINT_MIN_HEAT (0.1 HEAT).
 const HEAT_MINT_MIN_HEAT: u64 = 1_000_000;
+/// CryptoNoteConfig.h HEAT_MINT_PREMIUM_BPS (v11+).
+const HEAT_MINT_PREMIUM_BPS: u64 = 100;
 
 /// Integer square root (AmmPool.cpp isqrt128).
 fn isqrt128(n: u128) -> u64 {
@@ -947,16 +949,28 @@ impl WalletService {
         ))
     }
 
-    /// mint_heat: burn XFG, mint HEAT at the Hearth pool spot price.
+    /// HEAT consensus allows for burning `xfg_burned`: its value at the oracle
+    /// price less the value of the mint premium. Both come from `/amm_quote`;
+    /// the pool spot price is not the price a mint is checked against.
+    async fn mintable_heat(&self, xfg_burned: u64) -> std::result::Result<u64, String> {
+        let burn_value = self.daemon.amm_quote(xfg_burned, 0).await?.mint_output;
+        if burn_value == 0 {
+            return Err("no oracle price available".into());
+        }
+        let premium_xfg =
+            (xfg_burned as u128 * HEAT_MINT_PREMIUM_BPS as u128 / 10_000) as u64;
+        let premium_value = self.daemon.amm_quote(premium_xfg, 0).await?.mint_output;
+        burn_value
+            .checked_sub(premium_value)
+            .ok_or_else(|| "mint premium exceeds the burn".into())
+    }
+
+    /// mint_heat: burn XFG, mint HEAT at the Hearth oracle price.
     pub async fn mint_heat(&self, xfg_burned: u64) -> std::result::Result<String, String> {
         if xfg_burned == 0 {
             return Err("xfg_burned must be > 0".into());
         }
-        let (_rx, _rh, spot_price) = self.daemon.amm_pool_info().await?;
-        if spot_price == 0 {
-            return Err("no pool price available".into());
-        }
-        let heat_minted = (xfg_burned as u128 * spot_price as u128 / COIN as u128) as u64;
+        let heat_minted = self.mintable_heat(xfg_burned).await?;
         if heat_minted < HEAT_MINT_MIN_HEAT {
             return Err(format!(
                 "minted HEAT {} below minimum {}",
@@ -1706,17 +1720,13 @@ impl WalletService {
 
         let fee = MINIMUM_FEE;
 
-        // Interest per deposit via /estimate_cd_yield (the daemon's
-        // calculateCdInterest). Fall back to 0 if the endpoint is
-        // unavailable; the daemon caps per-tx claims against the fee pool.
         let mut interests = Vec::with_capacity(deposits.len());
         for deposit in &deposits {
-            let interest = self
+            let cd_yield = self
                 .daemon
-                .estimate_cd_yield(deposit.amount, deposit.block_height as u32)
-                .await
-                .unwrap_or(0);
-            interests.push(interest);
+                .estimate_cd_yield(deposit.amount, deposit.block_height as u32, deposit.term)
+                .await?;
+            interests.push(cd_yield.claimable_interest);
         }
 
         let mut total: u64 = 0;
@@ -1815,9 +1825,9 @@ impl WalletService {
 
         let interest = self
             .daemon
-            .estimate_cd_yield(deposit.amount, deposit.block_height as u32)
-            .await
-            .unwrap_or(0);
+            .estimate_cd_yield(deposit.amount, deposit.block_height as u32, deposit.term)
+            .await?
+            .claimable_interest;
         let rolled_amount = deposit.amount.saturating_add(interest);
 
         let epoch_blocks: u64 = if self.testnet { 10 } else { 900 };
@@ -2186,8 +2196,9 @@ impl WalletService {
             let matured = blocks_to_maturity == 0 && height >= maturity_height;
             let interest = self
                 .daemon
-                .estimate_cd_yield(d.amount, d.block_height as u32)
+                .estimate_cd_yield(d.amount, d.block_height as u32, d.term)
                 .await
+                .map(|cd_yield| cd_yield.estimated_interest)
                 .unwrap_or(0);
             let total = d.amount.saturating_add(interest);
             let rate_pct = if d.amount > 0 {
@@ -2405,5 +2416,36 @@ mod subaddress_service_tests {
         svc.sync_engine().start_rescan();
         assert_eq!(svc.wallet.lock().unwrap().height(), 0);
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod hearth_tests {
+    use super::*;
+    use crate::mock_fuegod::MockFuegod;
+    use serde_json::json;
+
+    fn service(url: &str, dir: &tempfile::TempDir) -> WalletService {
+        WalletService::new([7u8; 32], url, dir.path().to_path_buf(), false).unwrap()
+    }
+
+    /// Oracle price 8 HEAT per XFG, pool spot deliberately different.
+    fn oracle_replies(target: &str, body: &serde_json::Value) -> Option<serde_json::Value> {
+        match target {
+            "/amm_quote" => Some(json!({
+                "status": "OK", "expected_output": 0, "price_impact_bps": 0, "fee": 0,
+                "mint_output": body["input_amount"].as_u64()? * 8
+            })),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn mint_takes_the_oracle_value_less_the_premium() {
+        let fuegod = MockFuegod::start(oracle_replies).await;
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = service(&fuegod.url, &dir);
+
+        assert_eq!(wallet.mintable_heat(1_000 * COIN).await.unwrap(), 7_920 * COIN);
     }
 }

@@ -1,5 +1,11 @@
 # CHANGELOG.agent.md
 
+## [2026-12-25] Hearth trading works end to end
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| HEARTH-1 | walletd POSTs JSON to fuegod's `/amm_pool_info`, `/amm_quote` and `/estimate_cd_yield` REST paths; a missing field or non-OK status is an error. Because the pool call now works, `mint_heat` takes the oracle value less the 1% premium instead of pool spot, and CD claim and rollover claim the pool-capped interest for the real term, failing instead of claiming 0 | claude | 2026-12-25 | DONE |
+
 ## [2026-12-25] Full send address, exact swap rates
 
 | # | Task | Owner | Date | Status |

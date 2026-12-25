@@ -26,6 +26,27 @@ pub struct DaemonInfo {
     pub version: String,
 }
 
+#[derive(Debug, PartialEq)]
+pub struct AmmQuote {
+    pub expected_output: u64,
+    pub price_impact_bps: u64,
+    pub fee: u64,
+    pub mint_output: u64,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct CdYield {
+    pub estimated_interest: u64,
+    /// The estimate capped by the pools; consensus rejects a larger claim.
+    pub claimable_interest: u64,
+}
+
+fn required_u64(val: &serde_json::Value, field: &str) -> Result<u64, String> {
+    val.get(field)
+        .and_then(|v| v.as_u64())
+        .ok_or_else(|| format!("daemon reply has no {}", field))
+}
+
 #[derive(Debug, Serialize)]
 struct JsonRpcRequest {
     jsonrpc: String,
@@ -166,27 +187,53 @@ impl DaemonClient {
         parse_get_random_commitment_outs_response(&resp).map_err(|e| e.to_string())
     }
 
+    /// REST call. fuegod has no json_rpc method for these paths.
+    async fn post_rest(&self, path: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self.client.post(&url).json(&body).send().await
+            .map_err(|e| format!("HTTP: {}", e))?;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {} from {}", resp.status(), path));
+        }
+        let val: serde_json::Value = resp.json().await
+            .map_err(|e| format!("JSON: {}", e))?;
+        match val.get("status").and_then(|s| s.as_str()) {
+            Some("OK") => Ok(val),
+            other => Err(format!("{} status: {}", path, other.unwrap_or("missing"))),
+        }
+    }
+
     /// /amm_pool_info — Hearth pool reserves and spot price.
     pub async fn amm_pool_info(&self) -> Result<(u64, u64, u64), String> {
-        let val = self
-            .json_rpc::<serde_json::Value>("amm_pool_info", serde_json::json!({}))
-            .await?;
-        let reserve_xfg = val.get("reserve_xfg").and_then(|v| v.as_u64()).unwrap_or(0);
-        let reserve_heat = val.get("reserve_heat").and_then(|v| v.as_u64()).unwrap_or(0);
-        let spot_price = val.get("spot_price").and_then(|v| v.as_u64()).unwrap_or(0);
+        let (reserve_xfg, reserve_heat, _shares, spot_price) = self.amm_pool_full().await?;
         Ok((reserve_xfg, reserve_heat, spot_price))
     }
 
     /// /amm_pool_info — full Hearth pool state including LP share supply.
     pub async fn amm_pool_full(&self) -> Result<(u64, u64, u64, u64), String> {
+        let val = self.post_rest("/amm_pool_info", serde_json::json!({})).await?;
+        Ok((
+            required_u64(&val, "reserve_xfg")?,
+            required_u64(&val, "reserve_heat")?,
+            required_u64(&val, "total_lp_shares")?,
+            required_u64(&val, "spot_price")?,
+        ))
+    }
+
+    /// /amm_quote — `direction` 0 sells XFG, 1 sells HEAT.
+    pub async fn amm_quote(&self, input_amount: u64, direction: u8) -> Result<AmmQuote, String> {
         let val = self
-            .json_rpc::<serde_json::Value>("amm_pool_info", serde_json::json!({}))
+            .post_rest(
+                "/amm_quote",
+                serde_json::json!({ "input_amount": input_amount, "direction": direction }),
+            )
             .await?;
-        let reserve_xfg = val.get("reserve_xfg").and_then(|v| v.as_u64()).unwrap_or(0);
-        let reserve_heat = val.get("reserve_heat").and_then(|v| v.as_u64()).unwrap_or(0);
-        let total_lp_shares = val.get("total_lp_shares").and_then(|v| v.as_u64()).unwrap_or(0);
-        let spot_price = val.get("spot_price").and_then(|v| v.as_u64()).unwrap_or(0);
-        Ok((reserve_xfg, reserve_heat, total_lp_shares, spot_price))
+        Ok(AmmQuote {
+            expected_output: required_u64(&val, "expected_output")?,
+            price_impact_bps: required_u64(&val, "price_impact_bps")?,
+            fee: required_u64(&val, "fee")?,
+            mint_output: required_u64(&val, "mint_output")?,
+        })
     }
 
     /// /estimate_cd_yield — interest a CD would pay today.
@@ -194,19 +241,22 @@ impl DaemonClient {
         &self,
         amount: u64,
         creation_height: u32,
-    ) -> Result<u64, String> {
+        term: u32,
+    ) -> Result<CdYield, String> {
         let val = self
-            .json_rpc::<serde_json::Value>(
-                "estimate_cd_yield",
+            .post_rest(
+                "/estimate_cd_yield",
                 serde_json::json!({
                     "amount": amount,
                     "creation_height": creation_height,
+                    "term": term,
                 }),
             )
             .await?;
-        val.get("estimated_interest")
-            .and_then(|v| v.as_u64())
-            .ok_or_else(|| format!("bad estimate_cd_yield response: {}", val))
+        Ok(CdYield {
+            estimated_interest: required_u64(&val, "estimated_interest")?,
+            claimable_interest: required_u64(&val, "claimable_interest")?,
+        })
     }
 
     /// /is_key_image_spent (JSON-RPC). Returns an error if the daemon does
@@ -244,5 +294,82 @@ impl DaemonClient {
         } else {
             resp.result.ok_or("no result".into())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mock_fuegod::MockFuegod;
+    use serde_json::json;
+
+    fn hearth_replies(target: &str, _body: &serde_json::Value) -> Option<serde_json::Value> {
+        match target {
+            "/amm_pool_info" => Some(json!({
+                "status": "OK", "reserve_xfg": 800, "reserve_heat": 100,
+                "total_lp_shares": 282, "spot_price": 1_250_000
+            })),
+            "/amm_quote" => Some(json!({
+                "status": "OK", "expected_output": 9, "price_impact_bps": 2,
+                "fee": 1, "mint_output": 11
+            })),
+            "/estimate_cd_yield" => Some(json!({
+                "status": "OK", "estimated_interest": 7, "claimable_interest": 5
+            })),
+            _ => None,
+        }
+    }
+
+    #[tokio::test]
+    async fn hearth_calls_post_json_to_rest_paths() {
+        let fuegod = MockFuegod::start(hearth_replies).await;
+        let daemon = DaemonClient::new(&fuegod.url);
+
+        assert_eq!(daemon.amm_pool_info().await.unwrap(), (800, 100, 1_250_000));
+        assert_eq!(daemon.amm_pool_full().await.unwrap(), (800, 100, 282, 1_250_000));
+        assert_eq!(daemon.amm_quote(1000, 1).await.unwrap().expected_output, 9);
+        assert_eq!(daemon.estimate_cd_yield(5, 6, 7).await.unwrap().claimable_interest, 5);
+
+        let seen: Vec<(String, String)> = fuegod
+            .requests()
+            .into_iter()
+            .map(|r| (r.method, r.target))
+            .collect();
+        let post = |path: &str| ("POST".to_string(), path.to_string());
+        assert_eq!(
+            seen,
+            vec![
+                post("/amm_pool_info"),
+                post("/amm_pool_info"),
+                post("/amm_quote"),
+                post("/estimate_cd_yield"),
+            ]
+        );
+        assert_eq!(fuegod.requests()[2].body, json!({"input_amount": 1000, "direction": 1}));
+        assert_eq!(
+            fuegod.requests()[3].body,
+            json!({"amount": 5, "creation_height": 6, "term": 7})
+        );
+    }
+
+    #[tokio::test]
+    async fn a_missing_field_is_an_error_never_zero() {
+        let fuegod = MockFuegod::start(|_, _| Some(json!({"status": "OK"}))).await;
+        let daemon = DaemonClient::new(&fuegod.url);
+
+        assert_eq!(daemon.amm_pool_info().await.unwrap_err(), "daemon reply has no reserve_xfg");
+        assert!(daemon.amm_pool_full().await.is_err());
+        assert!(daemon.amm_quote(1, 0).await.is_err());
+        assert!(daemon.estimate_cd_yield(1, 1, 1).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_refusing_daemon_is_an_error() {
+        let fuegod = MockFuegod::start(|_, _| Some(json!({
+            "status": "Failed", "reserve_xfg": 1, "reserve_heat": 1,
+            "total_lp_shares": 1, "spot_price": 1
+        })))
+        .await;
+        assert!(DaemonClient::new(&fuegod.url).amm_pool_full().await.is_err());
     }
 }

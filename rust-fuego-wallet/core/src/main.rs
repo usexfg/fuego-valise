@@ -5,6 +5,8 @@ mod crypto;
 mod daemon;
 mod fuegod;
 mod keystore;
+#[cfg(test)]
+mod mock_fuegod;
 mod release;
 mod scanner;
 mod server;
