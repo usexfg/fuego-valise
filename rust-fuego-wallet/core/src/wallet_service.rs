@@ -1,3 +1,6 @@
+mod limit_orders;
+pub use limit_orders::parse_order_price;
+
 use crate::amm::{amm_swap_net_output, swap_exceeds_price_band};
 use crate::daemon::DaemonClient;
 
@@ -1446,111 +1449,6 @@ impl WalletService {
         .map_err(|e| format!("build: {e}"))?;
 
         let key_images: Vec<[u8; 32]> = selected.iter().map(|d| d.key_image).collect();
-        self.broadcast_built(built, key_images).await
-    }
-
-    /// Hearth limit order (place_order): deposit XFG (SELL) or HEAT (BUY)
-    /// into the pool commit key with a 0xFB limit-deposit extra.
-    pub async fn place_limit_order(
-        &self,
-        side: u8,
-        amount: u64,
-        target_price: u64,
-        expiration: u32,
-    ) -> std::result::Result<String, String> {
-        if amount == 0 {
-            return Err("amount must be > 0".into());
-        }
-        if target_price == 0 {
-            return Err("target_price must be > 0".into());
-        }
-        if side > 1 {
-            return Err("side must be 0 (BUY) or 1 (SELL)".into());
-        }
-        // BUY must spend HEAT commitment inputs. This path only selects XFG
-        // key inputs. Reject until the HEAT selection path exists.
-        if side == 0 {
-            return Err("BUY limit orders are not implemented: HEAT commitment inputs required".into());
-        }
-
-        let fee = MINIMUM_FEE;
-        let mixin = DEFAULT_MIXIN;
-        let keys = self.wallet.lock().unwrap().wallet_keys();
-
-        let selected = {
-            let wallet = self.wallet.lock().unwrap();
-            wallet
-                .select_for_send(amount.checked_add(fee).ok_or("amount overflow")?, &mut rand::thread_rng())
-                .map_err(|e| format!("coin selection: {e}"))?
-        };
-        let found: u64 = selected.iter().map(|u| u.amount).sum();
-        let need = amount.checked_add(fee).ok_or("amount overflow")?;
-        if found < need {
-            return Err(format!("insufficient balance: need {}, have {}", need, found));
-        }
-
-        let mut order_id = [0u8; 32];
-        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut order_id);
-
-        let mut key_data = [0u8; 64];
-        key_data[..32].copy_from_slice(&keys.spend_public);
-        key_data[32..].copy_from_slice(&keys.view_public);
-        let address_hash = fuego_crypto::ring::cn_fast_hash(&key_data);
-
-        let pool_seed = fuego_crypto::ring::cn_fast_hash(b"fuego.hearth.pool.commit.key.v1");
-        let pool_scalar = fuego_crypto::ring::hash_to_scalar(&pool_seed);
-        let pool_key = fuego_crypto::ring::secret_key_to_public_key(&pool_scalar);
-
-        let amounts: Vec<u64> = selected.iter().map(|u| u.amount).collect();
-        let groups = self.daemon.get_random_outs(&amounts, (mixin + 1) as u64).await?;
-        let mut decoys: Vec<Vec<DecoyEntry>> = Vec::with_capacity(selected.len());
-        for utxo in selected.iter() {
-            let group = groups
-                .iter()
-                .find(|g| g.amount == utxo.amount)
-                .ok_or_else(|| format!("daemon returned no decoys for amount {}", utxo.amount))?;
-            let mut entries: Vec<DecoyEntry> = group
-                .outs
-                .iter()
-                .filter(|o| o.global_amount_index != utxo.global_index as u64)
-                .map(|o| DecoyEntry {
-                    global_index: o.global_amount_index as u32,
-                    out_key: o.out_key,
-                })
-                .collect();
-            entries.sort_by_key(|e| e.global_index);
-            entries.truncate(mixin);
-            if entries.len() < mixin {
-                return Err(format!(
-                    "MIXIN_COUNT_TOO_BIG: only {} decoys available for amount {}",
-                    entries.len(),
-                    utxo.amount
-                ));
-            }
-            decoys.push(entries);
-        }
-
-        let inputs: Vec<fuego_sdk::transaction_builder::SpendableOutput> =
-            selected.iter().map(|u| u.into()).collect();
-        let built = fuego_sdk::transaction_builder::build_place_order_transaction(
-            &inputs,
-            &decoys,
-            mixin,
-            side,
-            amount,
-            target_price,
-            expiration,
-            &order_id,
-            &address_hash,
-            &pool_key,
-            (&keys.spend_public, &keys.view_public),
-            &keys.view_public,
-            fee,
-            &mut rand::thread_rng(),
-        )
-        .map_err(|e| format!("build: {e}"))?;
-
-        let key_images = selected.iter().map(|u| u.key_image).collect();
         self.broadcast_built(built, key_images).await
     }
 

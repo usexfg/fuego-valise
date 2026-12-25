@@ -34,6 +34,7 @@
 pub mod builder;
 pub mod crypto;
 pub mod error;
+pub mod limit_order;
 pub mod network;
 pub mod node;
 pub mod scanner;

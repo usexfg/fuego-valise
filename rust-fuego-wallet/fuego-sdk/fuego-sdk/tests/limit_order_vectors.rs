@@ -1,0 +1,169 @@
+//! Limit order bytes against vectors printed by fuego-suite's
+//! `TransactionExtra.cpp`, compiled from the pinned submodule.
+
+use fuego_crypto::ring::{check_signature, hash_to_scalar, secret_key_to_public_key};
+use fuego_sdk::limit_order::*;
+use fuego_sdk::serialization::{
+    add_limit_deposit_extra, CommitmentOutputTarget, OutputTarget, TxOutput, AMOUNT_PROOF_LEN,
+    HEAT_TERM,
+};
+use fuego_sdk::transaction_builder::{
+    BuiltTransaction, DecoyEntry, SpendableOutput, MINIMUM_FEE,
+};
+use rand::rngs::StdRng;
+use rand::SeedableRng;
+
+const COIN: u64 = 10_000_000;
+
+const SPEND_PUBLIC: &str = "543a524fd2f783d3efaee132d893a132dc107a5fb7a77cc65211d74a10ff020a";
+const SPEND_SECRET: &str = "2caefe4f2c6f96f779fd8ea2a93ab2f228234cddc4fe9cb75527bcd4ce0c8a03";
+const VIEW_PUBLIC: &str = "2347d43b44e4c1d538a9cadb1edcde52dd66d48264d44316a5d94c322ecaf8dc";
+const ADDRESS_HASH: &str = "71be58642b5fed1930fb4d4d12aafdd34795b804b53412d73237a9076bcb4c17";
+const CANCEL_AUTH: &str = "af0d3332345412f496ddc835a3a4ce3a5eb04c50f2c7c5f7c9b8659439ff6ee3";
+const OUTPUTS_HASH: &str = "e26ece219e149953f7996c8ddcf57a72e63b2ee5f479b8b2be4e547e7f8ee9a5";
+const WITHDRAW_AUTH: &str = "5e07fa78fd377275f51339b2866656fc8d22fd2dc2072f1c4e0237146d57c5d4";
+const CANCEL_EXTRA: &str = "0fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf543a524fd2f783d3efaee132d893a132dc107a5fb7a77cc65211d74a10ff020a2347d43b44e4c1d538a9cadb1edcde52dd66d48264d44316a5d94c322ecaf8dc000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f";
+const WITHDRAW_EXTRA: &str = "fea0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf543a524fd2f783d3efaee132d893a132dc107a5fb7a77cc65211d74a10ff020a2347d43b44e4c1d538a9cadb1edcde52dd66d48264d44316a5d94c322ecaf8dce26ece219e149953f7996c8ddcf57a72e63b2ee5f479b8b2be4e547e7f8ee9a5000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f";
+const DEPOSIT_EXTRA: &str = "fb01b5b8f0fe2dd0a54cb3f243a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf71be58642b5fed1930fb4d4d12aafdd34795b804b53412d73237a9076bcb4c17";
+
+fn wallet_secret() -> [u8; 32] {
+    std::array::from_fn(|i| if i < 31 { i as u8 + 1 } else { 0 })
+}
+
+fn order_id() -> [u8; 32] {
+    std::array::from_fn(|i| 0xA0 ^ i as u8)
+}
+
+fn fixed_proof() -> [u8; 64] {
+    std::array::from_fn(|i| i as u8)
+}
+
+fn hex32(s: &str) -> [u8; 32] {
+    hex::decode(s).unwrap().try_into().unwrap()
+}
+
+#[test]
+fn keys_hashes_and_extras_match_the_cpp() {
+    let keys = derive_limit_order_keys(&wallet_secret(), &order_id());
+    assert_eq!(hex::encode(keys.spend_public), SPEND_PUBLIC);
+    assert_eq!(hex::encode(keys.spend_secret), SPEND_SECRET);
+    assert_eq!(hex::encode(keys.view_public), VIEW_PUBLIC);
+    assert_eq!(hex::encode(keys.address_hash), ADDRESS_HASH);
+    assert!(is_own_limit_order(&wallet_secret(), &order_id(), &keys.address_hash));
+    assert!(!is_own_limit_order(&wallet_secret(), &[1u8; 32], &keys.address_hash));
+
+    assert_eq!(hex::encode(limit_cancel_auth_hash(&order_id(), &keys.address_hash)), CANCEL_AUTH);
+
+    let outputs = vec![
+        TxOutput {
+            amount: 50_000_000_000,
+            target: OutputTarget::Commitment(CommitmentOutputTarget {
+                commit_key: [0x22; 32],
+                term: HEAT_TERM,
+                amount_commitment: [0; 32],
+                amount_proof: [0; AMOUNT_PROOF_LEN],
+            }),
+        },
+        TxOutput { amount: 80_000, target: OutputTarget::Key([0x11; 32]) },
+    ];
+    let outputs_hash = limit_withdraw_outputs_hash(&outputs);
+    assert_eq!(hex::encode(outputs_hash), OUTPUTS_HASH);
+    assert_eq!(
+        hex::encode(limit_withdraw_auth_hash(&order_id(), &keys.address_hash, &outputs_hash)),
+        WITHDRAW_AUTH
+    );
+
+    assert_eq!(hex::encode(limit_cancel_extra(&order_id(), &keys, &fixed_proof())), CANCEL_EXTRA);
+    assert_eq!(
+        hex::encode(limit_withdraw_extra(&order_id(), &keys, &outputs_hash, &fixed_proof())),
+        WITHDRAW_EXTRA
+    );
+    let mut deposit = Vec::new();
+    add_limit_deposit_extra(
+        &mut deposit,
+        1,
+        12_345_678_901,
+        1_250_000,
+        1_112_371,
+        &order_id(),
+        &hex32(ADDRESS_HASH),
+    );
+    assert_eq!(hex::encode(deposit), DEPOSIT_EXTRA);
+}
+
+fn fee_input() -> SpendableOutput {
+    let secret = hash_to_scalar(b"fee input");
+    let output_key = secret_key_to_public_key(&secret);
+    SpendableOutput {
+        amount: COIN,
+        output_key,
+        secret_key: secret,
+        key_image: fuego_crypto::ring::generate_key_image(&output_key, &secret),
+        global_index: 9,
+        tx_hash: [1; 32],
+        output_position: 0,
+    }
+}
+
+fn built(spend: impl FnOnce(&OrderSpend, &mut StdRng) -> BuiltTransaction) -> BuiltTransaction {
+    let view_secret = hash_to_scalar(b"view");
+    let decoys = vec![vec![DecoyEntry {
+        global_index: 1,
+        out_key: secret_key_to_public_key(&hash_to_scalar(b"decoy")),
+    }]];
+    spend(
+        &OrderSpend {
+            order_id: &order_id(),
+            wallet_spend_secret: &wallet_secret(),
+            wallet_spend_public: &secret_key_to_public_key(&wallet_secret()),
+            wallet_view_public: &secret_key_to_public_key(&view_secret),
+            wallet_view_secret: &view_secret,
+            fee_inputs: &[fee_input()],
+            fee_decoys: &decoys,
+            fee: MINIMUM_FEE,
+        },
+        &mut StdRng::seed_from_u64(5),
+    )
+}
+
+fn totals(tx: &BuiltTransaction) -> (u64, u64) {
+    tx.tx.prefix.outputs.iter().fold((0, 0), |(xfg, heat), o| match o.target {
+        OutputTarget::Key(_) => (xfg + o.amount, heat),
+        OutputTarget::Commitment(_) => (xfg, heat + o.amount),
+    })
+}
+
+/// The extra after the 33-byte tx public key field.
+fn order_field(tx: &BuiltTransaction) -> &[u8] {
+    &tx.tx.prefix.extra[33..]
+}
+
+#[test]
+fn withdraw_pays_escrow_and_proceeds_and_signs_those_outputs() {
+    let tx = built(|order, rng| order.withdraw(3 * COIN, 7 * COIN, rng).unwrap());
+
+    assert_eq!(totals(&tx), (4 * COIN - MINIMUM_FEE, 7 * COIN));
+    let field = order_field(&tx);
+    let outputs_hash = limit_withdraw_outputs_hash(&tx.tx.prefix.outputs);
+    assert_eq!(field[0], TX_EXTRA_LIMIT_WITHDRAW);
+    assert_eq!(field[97..129], outputs_hash);
+    assert!(check_signature(
+        &limit_withdraw_auth_hash(&order_id(), &hex32(ADDRESS_HASH), &outputs_hash),
+        &hex32(SPEND_PUBLIC),
+        &field[129..].try_into().unwrap(),
+    ));
+}
+
+#[test]
+fn cancel_moves_only_the_fee() {
+    let tx = built(|order, rng| order.cancel(rng).unwrap());
+
+    assert_eq!(totals(&tx), (COIN - MINIMUM_FEE, 0));
+    let field = order_field(&tx);
+    assert_eq!(field[0], TX_EXTRA_ORDER_CANCEL);
+    assert!(check_signature(
+        &limit_cancel_auth_hash(&order_id(), &hex32(ADDRESS_HASH)),
+        &hex32(SPEND_PUBLIC),
+        &field[97..].try_into().unwrap(),
+    ));
+}

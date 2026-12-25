@@ -685,34 +685,69 @@ async fn handle_wallet_method(
             }))
         }
         "place_limit_order" => {
-            let side_raw = params.get("side").and_then(|s| s.as_str()).unwrap_or("sell");
-            let side = match side_raw {
-                "buy" | "0" => 0u8,
-                _ => 1u8,
+            let side = match params.get("side").and_then(|s| s.as_str()) {
+                Some("sell" | "1") => 1u8,
+                Some("buy" | "0") => 0u8,
+                _ => return Err("side must be \"sell\"".into()),
             };
             let amount = params.get("amount")
                 .and_then(|v| v.as_str())
                 .and_then(|s| s.parse::<u64>().ok())
                 .or_else(|| params.get("amount").and_then(|v| v.as_u64()))
                 .ok_or("missing amount")?;
-            // price arrives as a human HEAT-per-XFG decimal; convert to
-            // chain atomics (price * COIN) like spot_price scaling.
-            let price_atomic = params.get("price")
+            let price = params.get("price")
                 .and_then(|v| v.as_str())
-                .and_then(|s| s.parse::<f64>().ok().map(|p| (p * 10_000_000f64).round() as u64))
-                .or_else(|| params.get("price").and_then(|v| v.as_u64()))
-                .ok_or("missing price")?;
-            let expiration = params.get("ttlBlocks")
-                .and_then(|v| v.as_u64())
-                .or_else(|| params.get("expiration").and_then(|v| v.as_u64()))
-                .unwrap_or(8640) as u32;
+                .ok_or("price must be a decimal string")?;
+            let price_atomic = crate::wallet_service::parse_order_price(price)?;
+            let ttl_blocks = match params.get("ttlBlocks") {
+                None => 0,
+                Some(v) => v.as_u64().ok_or("ttlBlocks must be a whole number")?,
+            };
             let wallet = need(wallet)?.lock().await;
-            let tx_hash = wallet.place_limit_order(side, amount, price_atomic, expiration).await
+            let (tx_hash, order_id) = wallet
+                .place_limit_order(side, amount, price_atomic, ttl_blocks)
+                .await
                 .map_err(|e| format!("place_limit_order failed: {}", e))?;
             Ok(serde_json::json!({
                 "transactionHash": tx_hash,
                 "txHash": tx_hash,
+                "orderId": order_id,
             }))
+        }
+        "cancel_limit_order" | "withdraw_limit_order" => {
+            let order_id = params.get("order_id")
+                .and_then(|v| v.as_str())
+                .ok_or("missing order_id")?;
+            let wallet = need(wallet)?.lock().await;
+            let tx_hash = if method == "cancel_limit_order" {
+                wallet.cancel_limit_order(order_id).await
+            } else {
+                wallet.withdraw_limit_order(order_id).await
+            }
+            .map_err(|e| format!("{} failed: {}", method, e))?;
+            Ok(serde_json::json!({
+                "transactionHash": tx_hash,
+                "txHash": tx_hash,
+            }))
+        }
+        "get_my_limit_orders" => {
+            let wallet = need(wallet)?.lock().await;
+            let orders: Vec<serde_json::Value> = wallet
+                .my_limit_orders()
+                .await?
+                .into_iter()
+                .map(|o| serde_json::json!({
+                    "order_id": hex::encode(o.order_id),
+                    "side": if o.side == 1 { "sell" } else { "buy" },
+                    "amount": o.amount,
+                    "proceeds_xfg": o.proceeds_xfg,
+                    "proceeds_heat": o.proceeds_heat,
+                    "target_price": o.target_price,
+                    "expiration": o.expiration,
+                    "resting": o.resting,
+                }))
+                .collect();
+            Ok(serde_json::json!({ "orders": orders }))
         }
         "heat_cd" => {
             let amount = params.get("amount")

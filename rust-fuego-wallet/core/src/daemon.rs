@@ -34,6 +34,47 @@ pub struct AmmQuote {
     pub mint_output: u64,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct LimitOrder {
+    pub order_id: [u8; 32],
+    pub address_hash: [u8; 32],
+    pub side: u8,
+    pub amount: u64,
+    pub proceeds_xfg: u64,
+    pub proceeds_heat: u64,
+    pub target_price: u64,
+    pub expiration: u64,
+    /// False once cancelled, expired or withdrawn; fuegod does not say which.
+    pub resting: bool,
+}
+
+impl LimitOrder {
+    fn from_reply(val: &serde_json::Value) -> Result<Self, String> {
+        Ok(Self {
+            order_id: required_hash(val, "order_id")?,
+            address_hash: required_hash(val, "address_hash")?,
+            side: u8::try_from(required_u64(val, "side")?).map_err(|_| "bad side")?,
+            amount: required_u64(val, "amount")?,
+            proceeds_xfg: required_u64(val, "proceeds_xfg")?,
+            proceeds_heat: required_u64(val, "proceeds_heat")?,
+            target_price: required_u64(val, "target_price")?,
+            expiration: required_u64(val, "expiration")?,
+            resting: !val
+                .get("withdrawn")
+                .and_then(|v| v.as_bool())
+                .ok_or("daemon reply has no withdrawn")?,
+        })
+    }
+}
+
+fn required_hash(val: &serde_json::Value, field: &str) -> Result<[u8; 32], String> {
+    val.get(field)
+        .and_then(|v| v.as_str())
+        .and_then(|s| hex::decode(s).ok())
+        .and_then(|b| b.try_into().ok())
+        .ok_or_else(|| format!("daemon reply has no {}", field))
+}
+
 #[derive(Debug, PartialEq)]
 pub struct CdYield {
     pub estimated_interest: u64,
@@ -234,6 +275,28 @@ impl DaemonClient {
             fee: required_u64(&val, "fee")?,
             mint_output: required_u64(&val, "mint_output")?,
         })
+    }
+
+    /// /getheight — the height the next block will have.
+    pub async fn next_block_height(&self) -> Result<u64, String> {
+        let val = self.post_rest("/getheight", serde_json::json!({})).await?;
+        required_u64(&val, "height")
+    }
+
+    /// /get_limit_orders — every order the chain still holds.
+    pub async fn get_limit_orders(&self) -> Result<Vec<LimitOrder>, String> {
+        let val = self
+            .post_rest(
+                "/get_limit_orders",
+                serde_json::json!({ "active_only": false, "limit": 0, "offset": 0 }),
+            )
+            .await?;
+        val.get("orders")
+            .and_then(|o| o.as_array())
+            .ok_or("daemon reply has no orders")?
+            .iter()
+            .map(LimitOrder::from_reply)
+            .collect()
     }
 
     /// /estimate_cd_yield — interest a CD would pay today.

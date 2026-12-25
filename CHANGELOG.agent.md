@@ -6,6 +6,7 @@
 |---|------|-------|------|--------|
 | HEARTH-1 | walletd POSTs JSON to fuegod's `/amm_pool_info`, `/amm_quote` and `/estimate_cd_yield` REST paths; a missing field or non-OK status is an error. Because the pool call now works, `mint_heat` takes the oracle value less the 1% premium instead of pool spot, and CD claim and rollover claim the pool-capped interest for the real term, failing instead of claiming 0 | claude | 2026-12-25 | DONE |
 | HEARTH-2 | Swaps declare the constant-product net output (port of `AmmPool.cpp`, C++ vectors) instead of 99% of spot; `min_output` 0, output under it, a move past the block price band and an unknown direction are refused. HEAT to XFG pays the XFG fee from the output, as the suite wallet does, so it is no longer fee-less. Swaps seed the tx key with the view secret, not the view public key | claude | 2026-12-25 | DONE |
+| HEARTH-3 | `withdraw_limit_order`, `cancel_limit_order` and `get_my_limit_orders`, ported from `TransactionExtra.cpp` with C++ byte vectors. Placement uses per-order keys instead of the main address hash, expires at next height + ttl (default 1260, max 5400), needs 1 XFG, takes the price as a decimal string in tick steps, and an unknown side is refused. BUY stays refused | claude | 2026-12-25 | DONE |
 
 ## [2026-12-25] Full send address, exact swap rates
 

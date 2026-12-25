@@ -850,6 +850,30 @@ fn assemble_outputs_and_sign(
     extra_extra: &[u8],
     rng: &mut impl RngCore,
 ) -> Result<BuiltTransaction> {
+    assemble_outputs_with_extra(
+        wire_inputs,
+        signers,
+        commitment_destinations,
+        key_destinations,
+        pool_destinations,
+        view_secret,
+        |_, _| Ok(extra_extra.to_vec()),
+        rng,
+    )
+}
+
+/// Like `assemble_outputs_and_sign`, for an extra that signs over the outputs.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn assemble_outputs_with_extra<R: RngCore>(
+    wire_inputs: &[TxInput],
+    signers: &[RingSigner],
+    commitment_destinations: &[BuildCommitmentDestination],
+    key_destinations: &[BuildDestination],
+    pool_destinations: &[BuildPoolCommitmentDestination],
+    view_secret: &[u8; 32],
+    extra_for: impl FnOnce(&[TxOutput], &mut R) -> Result<Vec<u8>>,
+    rng: &mut R,
+) -> Result<BuiltTransaction> {
     let (txkey, txkey_pub) = deterministic_tx_key(view_secret, wire_inputs);
     let view_pub = &secret_key_to_public_key(view_secret);
     let tx_derivation = generate_key_derivation(view_pub, &txkey)
@@ -907,7 +931,7 @@ fn assemble_outputs_and_sign(
     }
 
     let mut extra = build_extra_with_pubkey(&txkey_pub);
-    extra.extend_from_slice(extra_extra);
+    extra.extend_from_slice(&extra_for(&outputs, rng)?);
 
     let has_commitment_outputs = !commitment_destinations.is_empty() || !pool_destinations.is_empty();
     let prefix = TransactionPrefix {
@@ -953,11 +977,11 @@ fn assemble_outputs_and_sign(
 }
 
 /// One ring signer: ring public keys, real index, key image, secret scalar.
-type RingSigner = (Vec<[u8; 32]>, usize, [u8; 32], [u8; 32]);
+pub(crate) type RingSigner = (Vec<[u8; 32]>, usize, [u8; 32], [u8; 32]);
 
 /// Key inputs and their signers. Each ring is the decoys plus the real
 /// output, sorted by global index (prepareKeyInputs).
-fn key_inputs_with_signers(
+pub(crate) fn key_inputs_with_signers(
     inputs: &[SpendableOutput],
     decoys: &[Vec<DecoyEntry>],
 ) -> Result<(Vec<TxInput>, Vec<RingSigner>)> {
