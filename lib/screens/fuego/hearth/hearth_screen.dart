@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../bloc/hearth/hearth_cubit.dart';
+import '../../../core/constants.dart';
 import '../../../models/candlestick.dart';
 import '../../../models/heat_amm.dart';
 import '../../../services/price_history_service.dart';
 import '../../../utils/hearth_theme.dart';
 import '../../../widgets/fuego_chart.dart';
+import '../../../widgets/trading/trading_series.dart';
 import 'liquidity_dialogs.dart';
 import '../../../utils/xfg_ticker.dart';
 
@@ -22,12 +24,9 @@ class _HearthScreenState extends State<HearthScreen>
   final _amountController = TextEditingController();
   final _priceController = TextEditingController();
   bool _sellXfg = true;
-  List<Candlestick>? _candles;
 
   late AnimationController _pulseController;
   late Animation<double> _pulseAnim;
-  bool _priceUp = true;
-  double _lastXfgUsd = 0;
 
   @override
   void initState() {
@@ -42,44 +41,35 @@ class _HearthScreenState extends State<HearthScreen>
     );
     context.read<HearthCubit>().loadPool();
     _amountController.addListener(_updateUsd);
-    _loadPriceData();
-  }
-
-  Future<void> _loadPriceData() async {
-    final candles = await PriceHistoryService().loadAll();
-    if (mounted) {
-      // Pair history missing: the chart starts at the launch rate instead of
-      // showing nothing.
-      setState(
-        () => _candles = candles.isNotEmpty
-            ? candles
-            : PriceHistoryService().launchSeries(),
-      );
-    }
+    PriceHistoryService().loadAll();
   }
 
   String _amountUsd = '';
+
+  /// Values the amount the trade would send: the form passes its text to the
+  /// daemon as atomic units.
   void _updateUsd() {
-    final text = _amountController.text.trim();
-    final val = double.tryParse(text);
-    if (val == null || val == 0) {
-      if (_amountUsd.isNotEmpty) setState(() => _amountUsd = '');
-      return;
-    }
-    const heatPegUsd = 1.58;
-    if (_sellXfg) {
-      final spot =
-          double.tryParse(
-            context.read<HearthCubit>().state.pool?.price ?? '',
-          ) ??
-          0;
-      setState(
-        () => _amountUsd = '\$${(val * spot * heatPegUsd).toStringAsFixed(2)}',
-      );
-    } else {
-      setState(() => _amountUsd = '\$${(val * heatPegUsd).toStringAsFixed(2)}');
-    }
+    final atomic = int.tryParse(_amountController.text.trim()) ?? 0;
+    final state = context.read<HearthCubit>().state;
+    final unitUsd = _sellXfg ? _xfgUsd(state) : state.heatUsd;
+    final amountUsd = atomic <= 0 || unitUsd == null
+        ? ''
+        : _usd(atomic / atomicPerCoin * unitUsd);
+    if (amountUsd != _amountUsd) setState(() => _amountUsd = amountUsd);
   }
+
+  static double? _xfgUsd(HearthState state) {
+    final heatPerXfg = state.pool?.heatPerXfg;
+    final heatUsd = state.heatUsd;
+    if (heatPerXfg == null || heatUsd == null) return null;
+    return heatPerXfg * heatUsd;
+  }
+
+  static String _usd(double? value) =>
+      value == null ? '—' : '\$${TradingSeries.price(value)}';
+
+  static String _wholeCoins(String atomic) =>
+      formatXfg(int.tryParse(atomic) ?? 0);
 
   @override
   void dispose() {
@@ -111,29 +101,10 @@ class _HearthScreenState extends State<HearthScreen>
                       child: SingleChildScrollView(
                         child: Column(
                           children: [
-                            if (_candles != null && _candles!.isNotEmpty)
-                              SizedBox(
-                                height: screenH * 0.30,
-                                child: FuegoChart(
-                                  candles: _candles!,
-                                  pair: 'XFG/ΗΞΔŦ',
-                                  lineColor: HearthTheme.chartLine,
-                                  bgColor: HearthTheme.bgPure,
-                                ),
-                              ),
-                            if (_candles == null || _candles!.isEmpty)
-                              Container(
-                                height: screenH * 0.30,
-                                color: HearthTheme.bgPure,
-                                child: const Center(
-                                  child: Text(
-                                    'No chart data',
-                                    style: TextStyle(
-                                      color: HearthTheme.textMuted,
-                                    ),
-                                  ),
-                                ),
-                              ),
+                            SizedBox(
+                              height: screenH * 0.30,
+                              child: _buildHistoryChart(),
+                            ),
                             if (state.pool != null)
                               _buildPoolStats(state.pool!),
                             if (state.pool != null) _buildHeatPriceBar(state),
@@ -150,24 +121,38 @@ class _HearthScreenState extends State<HearthScreen>
     );
   }
 
+  Widget _buildHistoryChart() {
+    return ValueListenableBuilder<List<Candlestick>?>(
+      valueListenable: PriceHistoryService().history,
+      builder: (context, history, _) {
+        if (history == null) {
+          return const ColoredBox(
+            color: HearthTheme.bgPure,
+            child: Center(
+              child: Text(
+                'No chart data',
+                style: TextStyle(color: HearthTheme.textMuted),
+              ),
+            ),
+          );
+        }
+        return FuegoChart(
+          candles: history.isNotEmpty
+              ? history
+              : PriceHistoryService().launchSeries(),
+          pair: 'XFG/USD',
+          lineColor: HearthTheme.chartLine,
+          bgColor: HearthTheme.bgPure,
+        );
+      },
+    );
+  }
+
   Widget _buildHeader(HearthState state) {
-    const heatPegUsd = 1.58;
-    const xfgHeatRatio = 0.1;
-    final heatUsd = heatPegUsd;
-    final spot = state.pool?.price;
-    final spotNum =
-        (spot != null &&
-            double.tryParse(spot) != null &&
-            double.parse(spot) > 0)
-        ? double.parse(spot)
-        : xfgHeatRatio;
-    final xfgUsd = spotNum * heatUsd;
+    final heatPerXfg = state.pool?.heatPerXfg;
+    final heatUsd = state.heatUsd;
+    final xfgUsd = _xfgUsd(state);
 
-    if (xfgUsd > _lastXfgUsd && _lastXfgUsd > 0) _priceUp = true;
-    if (xfgUsd < _lastXfgUsd && _lastXfgUsd > 0) _priceUp = false;
-    _lastXfgUsd = xfgUsd;
-
-    // Candle law: rising = Champagne Gold, falling = Midnight Blue.
     return Container(
       color: HearthTheme.bgDeep,
       padding: EdgeInsets.only(
@@ -189,7 +174,7 @@ class _HearthScreenState extends State<HearthScreen>
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    'XFG = \$${xfgUsd.toStringAsFixed(2)}',
+                    'XFG = ${_usd(xfgUsd)}',
                     style: HearthTheme.mono(
                       size: 13,
                       weight: FontWeight.w700,
@@ -203,20 +188,15 @@ class _HearthScreenState extends State<HearthScreen>
             ),
           ),
           const SizedBox(width: 6),
-          Flexible(
-            child: _metricChip(
-              '24h ${_priceUp ? '+' : ''}0.00%',
-              _priceUp ? HearthTheme.askPrimary : HearthTheme.bidPrimary,
-            ),
-          ),
-          const SizedBox(width: 6),
           // Center: XFG priced in ΗΞΔŦ — expanded but ellipsized
           Expanded(
             flex: 3,
             child: FittedBox(
               fit: BoxFit.scaleDown,
               child: Text(
-                '1 XFG ≈ ${spotNum.toStringAsFixed(1)} HΞ∆T',
+                heatPerXfg == null
+                    ? 'Launch rate ${heatPerXfgAtLaunch.toStringAsFixed(4)} HΞ∆T'
+                    : '1 XFG ≈ ${heatPerXfg.toStringAsFixed(4)} HΞ∆T',
                 style: HearthTheme.mono(
                   size: 13,
                   weight: FontWeight.w700,
@@ -228,7 +208,7 @@ class _HearthScreenState extends State<HearthScreen>
           const SizedBox(width: 6),
           Flexible(
             child: _metricChip(
-              _formatVol(state.pool?.epochSwapFees.toString()),
+              _formatVol(state.pool?.epochSwapFees ?? 0),
               HearthTheme.textSecondary,
             ),
           ),
@@ -239,7 +219,7 @@ class _HearthScreenState extends State<HearthScreen>
               fit: BoxFit.scaleDown,
               alignment: Alignment.centerRight,
               child: Text(
-                'HΞ∆T ≋ \$${heatUsd.toStringAsFixed(2)}',
+                'HΞ∆T ≋ ${_usd(heatUsd)}',
                 style: HearthTheme.mono(
                   size: 13,
                   weight: FontWeight.w700,
@@ -271,8 +251,8 @@ class _HearthScreenState extends State<HearthScreen>
     );
   }
 
-  String _formatVol(String? vol) {
-    final v = double.tryParse(vol ?? '') ?? 0;
+  String _formatVol(int atomic) {
+    final v = atomic / atomicPerCoin;
     if (v >= 1000) return '${(v / 1000).toStringAsFixed(1)}K HΞ∆T';
     return '${v.toStringAsFixed(0)} HΞ∆T';
   }
@@ -313,25 +293,10 @@ class _HearthScreenState extends State<HearthScreen>
   }
 
   Widget _buildHeatPriceBar(HearthState state) {
-    const xfgHeatRatio = 0.1;
-    final spot = state.pool?.price;
-    final spotNum =
-        (spot != null &&
-            double.tryParse(spot) != null &&
-            double.parse(spot) > 0)
-        ? double.parse(spot)
-        : xfgHeatRatio;
-
-    const heatPegUsd = 1.58;
-
-    final mintRate = (spotNum > 0) ? 1 / spotNum : 10.0;
-    final leftLabel = mintRate >= 1
-        ? '␉${mintRate.toStringAsFixed(2)}'
-        : '${mintRate.toStringAsFixed(2)}𐅪';
-    final xfgUsd = spotNum * heatPegUsd;
-    final rightLabel = xfgUsd >= 1
-        ? '␉${xfgUsd.toStringAsFixed(2)}'
-        : '${xfgUsd.toStringAsFixed(2)}𐅪';
+    final heatPerXfg = state.pool?.heatPerXfg;
+    final xfgPerHeat = heatPerXfg == null
+        ? '—'
+        : (1 / heatPerXfg).toStringAsFixed(2);
 
     return Container(
       color: HearthTheme.bgDeep,
@@ -351,7 +316,7 @@ class _HearthScreenState extends State<HearthScreen>
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '$leftLabel HΞ∆T / 1 XFG',
+                  '$xfgPerHeat XFG / 1 HΞ∆T',
                   style: HearthTheme.mono(
                     size: 15,
                     weight: FontWeight.w700,
@@ -380,7 +345,7 @@ class _HearthScreenState extends State<HearthScreen>
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '$rightLabel ≋',
+                  '${_usd(_xfgUsd(state))} ≋',
                   style: HearthTheme.mono(
                     size: 15,
                     weight: FontWeight.w700,
@@ -865,7 +830,7 @@ class _HearthScreenState extends State<HearthScreen>
             ),
             decoration: InputDecoration(
               border: InputBorder.none,
-              hintText: state.pool?.price ?? '0.00',
+              hintText: state.pool?.heatPerXfg?.toStringAsFixed(4) ?? '0.00',
               hintStyle: HearthTheme.mono(size: 15, color: HearthTheme.textDim),
               contentPadding: EdgeInsets.zero,
             ),
@@ -945,12 +910,13 @@ class _HearthScreenState extends State<HearthScreen>
   }
 
   Widget _quoteDisplay(AmmQuote quote, HearthState state) {
-    final heatAmount = _sellXfg
-        ? quote.outputAmount
-        : _amountController.text.trim();
-    final heatVal = double.tryParse(heatAmount) ?? 0;
-    const heatPegUsd = 1.58;
-    final usd = heatVal * heatPegUsd;
+    final heatAtomic =
+        int.tryParse(
+          _sellXfg ? quote.outputAmount : _amountController.text.trim(),
+        ) ??
+        0;
+    final heatUsd = state.heatUsd;
+    final usd = heatUsd == null ? null : heatAtomic / atomicPerCoin * heatUsd;
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -965,7 +931,7 @@ class _HearthScreenState extends State<HearthScreen>
               Text('You receive', style: HearthTheme.label(size: 10)),
               Flexible(
                 child: Text(
-                  quote.outputAmount,
+                  _wholeCoins(quote.outputAmount),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   textAlign: TextAlign.right,
@@ -983,14 +949,14 @@ class _HearthScreenState extends State<HearthScreen>
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                '≈ \$${usd.toStringAsFixed(2)}',
+                '≈ ${_usd(usd)}',
                 style: HearthTheme.mono(
                   size: 11,
                   color: HearthTheme.textSecondary,
                 ),
               ),
               Text(
-                'Fee: ${quote.fee}',
+                'Fee: ${_wholeCoins(quote.fee)}',
                 style: HearthTheme.mono(size: 10, color: HearthTheme.textMuted),
               ),
             ],

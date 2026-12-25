@@ -70,7 +70,7 @@ FuegoDaemonClient _daemon({
   int status = 200,
   Map<String, dynamic> body = const {
     'xfg_heat_ratio': '0.40000000',
-    'heat_peg_usd': '1.5800',
+    'hearthstone': '1.5800',
     'xfg_spot_usd': '0.6320',
     'reserve_xfg': 50000000,
     'reserve_heat': 20000000,

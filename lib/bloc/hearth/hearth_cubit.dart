@@ -8,6 +8,9 @@ enum OrderType { market, limit }
 class HearthState {
   final bool isLoading;
   final PoolInfo? pool;
+
+  /// USD per HEAT as the daemon reports it. Null leaves dollar figures blank.
+  final double? heatUsd;
   final AmmQuote? quote;
   final OrderBookState? orderBookState;
   final OrderType orderType;
@@ -16,6 +19,7 @@ class HearthState {
   const HearthState({
     this.isLoading = false,
     this.pool,
+    this.heatUsd,
     this.quote,
     this.orderBookState,
     this.orderType = OrderType.market,
@@ -25,6 +29,7 @@ class HearthState {
   HearthState copyWith({
     bool? isLoading,
     PoolInfo? pool,
+    double? heatUsd,
     AmmQuote? quote,
     OrderBookState? orderBookState,
     OrderType? orderType,
@@ -32,6 +37,7 @@ class HearthState {
   }) => HearthState(
     isLoading: isLoading ?? this.isLoading,
     pool: pool ?? this.pool,
+    heatUsd: heatUsd ?? this.heatUsd,
     quote: quote,
     orderBookState: orderBookState ?? this.orderBookState,
     orderType: orderType ?? this.orderType,
@@ -47,17 +53,28 @@ class HearthCubit extends Cubit<HearthState> {
   Future<void> loadPool() async {
     emit(state.copyWith(isLoading: true));
     try {
+      final heatUsdReply = _heatUsd();
       final pool = await _daemon.getPoolInfo();
       final orderbookState = await _daemon.getOrderbookState();
+      final heatUsd = await heatUsdReply;
       emit(
         state.copyWith(
           isLoading: false,
           pool: pool,
+          heatUsd: heatUsd,
           orderBookState: orderbookState,
         ),
       );
     } catch (e) {
       emit(state.copyWith(isLoading: false, error: e.toString()));
+    }
+  }
+
+  Future<double?> _heatUsd() async {
+    try {
+      return await _daemon.getHeatUsd();
+    } on Object {
+      return null;
     }
   }
 

@@ -6,6 +6,9 @@
 ///      CoreRpcServerCommandsDefinitions.h lines 1047-1087 (OrderBookState),
 ///      CoreRpcServerCommandsDefinitions.h lines 2500+ (AmmQuote).
 
+import '../core/constants.dart';
+import 'portfolio.dart' show groupThousands;
+
 /// Response to `/get_heat_metrics`
 /// C++: COMMAND_RPC_GET_HEAT_METRICS (CoreRpcServerCommandsDefinitions.h:2448-2497)
 class HeatMetrics {
@@ -257,14 +260,14 @@ class PoolInfo {
     );
   }
 
-  /// Spot price (HEAT per XFG, atomic units) as a display string.
-  String get price => spotPrice.toString();
+  /// HEAT per XFG in whole coins. Null until the pool has a price.
+  double? get heatPerXfg => spotPrice > 0 ? spotPrice / atomicPerCoin : null;
 
-  /// XFG reserve (atomic units) as a display string.
-  String get xfgBalance => reserveXfg.toString();
+  /// XFG reserve in whole coins as a display string.
+  String get xfgBalance => wholeCoins(reserveXfg);
 
-  /// HEAT reserve (atomic units) as a display string.
-  String get heatBalance => reserveHeat.toString();
+  /// HEAT reserve in whole coins as a display string.
+  String get heatBalance => wholeCoins(reserveHeat);
 
   /// Total LP shares as a display string.
   String get heatTotalSupply => totalLpShares.toString();
@@ -272,6 +275,10 @@ class PoolInfo {
   /// Total liquidity value in HEAT units.
   String get totalLiquidity => totalLpShares.toString();
 }
+
+/// Atomic units as whole coins, two decimals.
+String wholeCoins(int atomic) =>
+    groupThousands((atomic / atomicPerCoin).toStringAsFixed(2));
 
 int _u64(Object? value) {
   if (value is num) return value.toInt();

@@ -61,6 +61,24 @@ void main() {
       expect(move.label, '—');
     });
 
+    test('a window that spans the launch is measured from the launch', () {
+      final window = [_bar(1, 0.009, 0.009), _bar(9, 0.1975, 0.1975)];
+      const launch = 9 * 86400;
+      expect(TradingSeries.spansLaunch(window, launch), isTrue);
+      final move = TradingSeries.moveOf(
+        TradingSeries.sinceLaunch(window, launch),
+      );
+      expect(move.percent, 0);
+    });
+
+    test('a window on one side of the launch is measured whole', () {
+      final window = [_bar(1, 1, 1), _bar(9, 1, 2)];
+      for (final launch in [null, 1 * 86400, 10 * 86400]) {
+        expect(TradingSeries.spansLaunch(window, launch), isFalse);
+        expect(TradingSeries.sinceLaunch(window, launch), window);
+      }
+    });
+
     test('price keeps small historical prints', () {
       expect(TradingSeries.price(0.000709), '0.000709');
       expect(TradingSeries.price(0.632), '0.6320');

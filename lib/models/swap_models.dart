@@ -288,31 +288,35 @@ class SwapStatusSdk {
   );
 }
 
-/// Historical trade record.
+/// A completed swap from fuegod `/getswaptrades` (suite `swap_trade_rpc_entry`).
 class SwapTradeSdk {
-  final String tradeId;
   final SwapPairSdk pair;
-  final bool sellXfg;
-  final int amount;
-  final int price;
+
+  /// XFG atomic units.
+  final int xfgAmount;
+
+  /// The daemon's `rate`: XFG per whole counterparty coin, 0 when unknown.
+  final double xfgPerCounterparty;
+
+  /// Unix seconds.
   final int timestamp;
 
   const SwapTradeSdk({
-    required this.tradeId,
     required this.pair,
-    required this.sellXfg,
-    required this.amount,
-    required this.price,
+    required this.xfgAmount,
+    required this.xfgPerCounterparty,
     required this.timestamp,
   });
 
+  /// Counterparty coin per XFG, the way round the offer list quotes.
+  double? get counterpartyPerXfg =>
+      xfgPerCounterparty > 0 ? 1 / xfgPerCounterparty : null;
+
   factory SwapTradeSdk.fromJson(Map<String, dynamic> j) => SwapTradeSdk(
-    tradeId: j['tradeId'] as String? ?? j['trade_id'] as String? ?? '',
-    pair: SwapPairSdk.fromId(j['pair'] as int? ?? 0),
-    sellXfg: j['sellXfg'] as bool? ?? j['sell_xfg'] as bool? ?? true,
-    amount: j['amount'] as int? ?? 0,
-    price: j['price'] as int? ?? 0,
-    timestamp: j['timestamp'] as int? ?? 0,
+    pair: SwapPairSdk.fromId(SwapOfferSdk._intValue(j['pair'])),
+    xfgAmount: SwapOfferSdk._intValue(j['xfgAmount']),
+    xfgPerCounterparty: double.tryParse(j['rate']?.toString() ?? '') ?? 0,
+    timestamp: SwapOfferSdk._intValue(j['timestamp']),
   );
 }
 

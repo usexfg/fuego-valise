@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -26,6 +27,8 @@ class TradingChart extends StatefulWidget {
     this.plotHeight = 168,
     this.initiallyOpen = true,
     this.color,
+    this.launchPrice,
+    this.launchTime,
   });
 
   final List<Candlestick> candles;
@@ -39,6 +42,12 @@ class TradingChart extends StatefulWidget {
   /// Brand color of the selected pair. The line and its faded gradient follow
   /// it; the quote row keeps terminal green/red for direction.
   final Color? color;
+
+  /// ΗΞΔŦ launch price, drawn as a labelled dashed line.
+  final double? launchPrice;
+
+  /// Unix time of the launch candle in [candles], when there is one.
+  final int? launchTime;
 
   @override
   State<TradingChart> createState() => _TradingChartState();
@@ -94,7 +103,9 @@ class _TradingChartState extends State<TradingChart> {
   @override
   Widget build(BuildContext context) {
     final window = _window;
-    final move = TradingSeries.moveOf(window);
+    final move = TradingSeries.moveOf(
+      TradingSeries.sinceLaunch(window, widget.launchTime),
+    );
     final readout = _pressed != null && _pressed! < _visible.length
         ? _visible[_pressed!]
         : null;
@@ -199,6 +210,7 @@ class _TradingChartState extends State<TradingChart> {
                                             _visible.first.time,
                                           ),
                                           endLabel: _stamp(_visible.last.time),
+                                          launchPrice: widget.launchPrice,
                                         ),
                                       ),
                                       if (_held)
@@ -268,7 +280,10 @@ class _TradingChartState extends State<TradingChart> {
         style: TradingStyle.caption(),
       );
     }
-    final change = readout == null ? move.label : _stamp(readout.time);
+    final moveLabel = TradingSeries.spansLaunch(window, widget.launchTime)
+        ? '${move.label} since launch'
+        : move.label;
+    final change = readout == null ? moveLabel : _stamp(readout.time);
     return Text.rich(
       TextSpan(
         children: [
@@ -454,6 +469,7 @@ class _LinePainter extends CustomPainter {
     required this.held,
     required this.startLabel,
     required this.endLabel,
+    this.launchPrice,
   });
 
   final List<Candlestick> points;
@@ -462,6 +478,7 @@ class _LinePainter extends CustomPainter {
   final bool held;
   final String startLabel;
   final String endLabel;
+  final double? launchPrice;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -494,6 +511,11 @@ class _LinePainter extends CustomPainter {
     for (final c in points) {
       if (c.low < lo) lo = c.low;
       if (c.high > hi) hi = c.high;
+    }
+    final launch = launchPrice;
+    if (launch != null) {
+      lo = math.min(lo, launch);
+      hi = math.max(hi, launch);
     }
     if ((hi - lo).abs() < 1e-12) hi = lo + 1;
     final pad = (hi - lo) * 0.08;
@@ -544,6 +566,8 @@ class _LinePainter extends CustomPainter {
           ..strokeCap = StrokeCap.round,
       );
 
+    if (launch != null) _launchLine(canvas, plot, yOf(launch), launch);
+
     final lastY = yOf(points.last.close);
     canvas.drawCircle(
       Offset(xOf(points.length - 1), lastY),
@@ -579,6 +603,33 @@ class _LinePainter extends CustomPainter {
     _label(canvas, TradingSeries.price(lo + pad), plot.bottom - 10, size.width);
     _xLabel(canvas, startLabel, plot.left, plot.bottom + 4, false);
     _xLabel(canvas, endLabel, plot.right, plot.bottom + 4, true);
+  }
+
+  void _launchLine(Canvas canvas, Rect plot, double y, double price) {
+    const dash = 5.0;
+    const gap = 4.0;
+    final stroke = Paint()
+      ..color = TradingStyle.muted
+      ..strokeWidth = 1;
+    for (var x = plot.left; x < plot.right; x += dash + gap) {
+      canvas.drawLine(
+        Offset(x, y),
+        Offset(math.min(x + dash, plot.right), y),
+        stroke,
+      );
+    }
+    final label = TextPainter(
+      text: TextSpan(
+        text: 'HEAT launch \$${TradingSeries.price(price)}',
+        style: TradingStyle.caption(size: 9),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: plot.width);
+    final roomAbove = y - plot.top >= label.height + 2;
+    label.paint(
+      canvas,
+      Offset(plot.left + 8, roomAbove ? y - label.height - 2 : y + 2),
+    );
   }
 
   void _label(Canvas canvas, String text, double y, double width) {
@@ -632,5 +683,6 @@ class _LinePainter extends CustomPainter {
       old.crosshair != crosshair ||
       old.held != held ||
       old.startLabel != startLabel ||
-      old.endLabel != endLabel;
+      old.endLabel != endLabel ||
+      old.launchPrice != launchPrice;
 }

@@ -6,6 +6,19 @@ const int defaultRpcPort = 18180;
 /// Atomic units per XFG coin (10^7).
 const int atomicPerCoin = 10000000;
 
+/// USD per ΗΞΔŦ at launch (suite `FCI_HEARTHSTONE_INITIAL_CENTS`).
+const double heatLaunchUsd = 1.58;
+
+/// XFG per ΗΞΔŦ at launch (suite `HEAT_LAUNCH_RATIO_NUM`).
+const int xfgPerHeatAtLaunch = 8;
+
+const double heatPerXfgAtLaunch = 1 / xfgPerHeatAtLaunch;
+
+const double xfgLaunchUsd = heatLaunchUsd / xfgPerHeatAtLaunch;
+
+/// Mainnet block that starts ΗΞΔŦ trading (suite `UPGRADE_HEIGHT_V11`).
+const int heatLaunchHeight = 1111111;
+
 /// Decimal places for XFG display.
 const int decimalPlaces = 7;
 

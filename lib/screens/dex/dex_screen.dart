@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../bloc/dex/dex_cubit.dart';
+import '../../core/constants.dart';
 import '../../models/candlestick.dart';
 import '../../models/swap_models.dart';
 import '../../models/chain_info.dart';
@@ -30,24 +31,18 @@ class _DexScreenState extends State<DexScreen>
   final _rateController = TextEditingController();
   final _takerKeyController = TextEditingController();
   final _xmrAddressController = TextEditingController();
-  List<Candlestick>? _candles;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 4, vsync: this);
-    _loadPriceData();
+    PriceHistoryService().loadAll();
     _takerKeyController.addListener(_onTakerKeyChanged);
   }
 
   void _onTakerKeyChanged() {
     // Rebuild ERC20 balance tiles when key changes; throttle via setState
     if (mounted) setState(() {});
-  }
-
-  Future<void> _loadPriceData() async {
-    final candles = await PriceHistoryService().loadAll();
-    if (mounted) setState(() => _candles = candles);
   }
 
   @override
@@ -72,14 +67,19 @@ class _DexScreenState extends State<DexScreen>
             // XFG USD history — not the selected pair. The book below is the pair.
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: TradingChart(
-                candles: _candles ?? const [],
-                loading: _candles == null,
-                plotHeight: screenH < 700 ? 148 : 168,
-                // The plot follows the selected pair's brand color.
-                color:
-                    ChainInfo.colors[state.selectedPair.ticker] ??
-                    AppTheme.primaryColor,
+              child: ValueListenableBuilder<List<Candlestick>?>(
+                valueListenable: PriceHistoryService().history,
+                builder: (context, history, _) => TradingChart(
+                  candles: history ?? const [],
+                  loading: history == null,
+                  launchPrice: xfgLaunchUsd,
+                  launchTime: PriceHistoryService().launchTime,
+                  plotHeight: screenH < 700 ? 148 : 168,
+                  // The plot follows the selected pair's brand color.
+                  color:
+                      ChainInfo.colors[state.selectedPair.ticker] ??
+                      AppTheme.primaryColor,
+                ),
               ),
             ),
             const SizedBox(height: 10),
@@ -1277,7 +1277,7 @@ class _DexScreenState extends State<DexScreen>
               ),
               const SizedBox(width: 4),
               const Text(
-                'Block',
+                'Date',
                 style: TextStyle(color: AppTheme.textMuted, fontSize: 9),
               ),
             ],
@@ -1303,27 +1303,42 @@ class _DexScreenState extends State<DexScreen>
         Expanded(
           flex: 2,
           child: xfgAmount(
-            '${(t.amount / 1e7).toStringAsFixed(2)}',
+            '${(t.xfgAmount / atomicPerCoin).toStringAsFixed(2)}',
             style: const TextStyle(color: AppTheme.textPrimary, fontSize: 11),
           ),
         ),
         Expanded(
           flex: 2,
           child: Text(
-            t.price > 0 ? (t.amount / t.price).toStringAsFixed(4) : '--',
+            _tradeRate(t),
             style: const TextStyle(color: AppTheme.primaryColor, fontSize: 11),
           ),
         ),
         Expanded(
           flex: 2,
           child: Text(
-            '#${t.timestamp}',
+            _tradeDate(t),
             style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
           ),
         ),
       ],
     ),
   );
+
+  static String _tradeRate(SwapTradeSdk trade) {
+    final rate = trade.counterpartyPerXfg;
+    if (rate == null) return '--';
+    return '${rate.toStringAsFixed(rate >= 1 ? 4 : 8)} ${trade.pair.ticker}';
+  }
+
+  static String _tradeDate(SwapTradeSdk trade) {
+    const endOfYear9999 = 253402300799;
+    if (trade.timestamp <= 0 || trade.timestamp > endOfYear9999) return '--';
+    return DateTime.fromMillisecondsSinceEpoch(
+      trade.timestamp * 1000,
+      isUtc: true,
+    ).toIso8601String().substring(0, 10);
+  }
 
   Future<void> _submitOffer(DexState state) async {
     final amountStr = _amountController.text.trim();

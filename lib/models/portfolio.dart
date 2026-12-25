@@ -5,9 +5,9 @@ import 'chain_registry.g.dart';
 /// Live XFG / ΗΞΔŦ price snapshot from fuegod `GET /get_fuego_price`.
 ///
 /// The daemon derives these in `RpcServer::on_get_fuego_price`:
-/// `xfg_heat_ratio = spot_price / COIN`, `heat_peg_usd = HEAT_PEG_USD` and
-/// `xfg_spot_usd = ratio * heat_peg_usd`. They arrive as strings, so the peg is
-/// parsed once here and never recomputed in the UI.
+/// `xfg_heat_ratio = spot_price / COIN`, `hearthstone` is the USD value of one
+/// ΗΞΔŦ and `xfg_spot_usd = ratio * hearthstone`. They arrive as strings, so
+/// they are parsed once here and never recomputed in the UI.
 class FuegoPrice {
   const FuegoPrice({
     required this.xfgHeatRatio,
@@ -22,7 +22,7 @@ class FuegoPrice {
   /// HEAT per 1 XFG.
   final double xfgHeatRatio;
 
-  /// ΗΞΔŦ peg in USD — the redemption constant.
+  /// USD per ΗΞΔŦ, the daemon's `hearthstone`.
   final double heatPegUsd;
 
   /// Live XFG spot in USD as priced by the Hearth pool.
@@ -33,13 +33,13 @@ class FuegoPrice {
   final int spotPrice;
   final int height;
 
-  /// False when the daemon reported a zero ratio — the pool has no depth yet,
-  /// so any USD figure would be invented rather than observed.
-  bool get isPriced => xfgSpotUsd > 0;
+  /// False when the daemon reported a zero ratio — the pool has no depth yet —
+  /// or no ΗΞΔŦ value, so any USD figure would be invented rather than observed.
+  bool get isPriced => xfgSpotUsd > 0 && heatPegUsd > 0;
 
   factory FuegoPrice.fromJson(Map<String, dynamic> json) => FuegoPrice(
     xfgHeatRatio: _double(json['xfg_heat_ratio']),
-    heatPegUsd: _double(json['heat_peg_usd']),
+    heatPegUsd: _double(json['hearthstone']),
     xfgSpotUsd: _double(json['xfg_spot_usd']),
     reserveXfg: _int(json['reserve_xfg']),
     reserveHeat: _int(json['reserve_heat']),

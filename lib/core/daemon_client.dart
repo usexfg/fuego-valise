@@ -387,6 +387,23 @@ class FuegoDaemonClient {
     return FuegoPrice.fromJson(await _get('/get_fuego_price'));
   }
 
+  /// Unix time of the block at [height]. Throws while it is unmined.
+  Future<int> getBlockTimestamp(int height) async {
+    final r = await _post('/json_rpc', {
+      'jsonrpc': '2.0',
+      'id': 'fuego_core',
+      'method': 'getblockheaderbyheight',
+      'params': {'height': height},
+    });
+    final result = r['result'];
+    final header = result is Map ? result['block_header'] : null;
+    final timestamp = header is Map ? header['timestamp'] : null;
+    if (timestamp is! int || timestamp <= 0) {
+      throw FuegoRpcException('No timestamp for block $height');
+    }
+    return timestamp;
+  }
+
   /// Scan blockchain for outputs belonging to our keys.
   ///
   /// **Security:** always targets the local backend (`127.0.0.1:walletPort`).

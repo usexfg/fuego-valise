@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import '../models/network_config.dart';
 import '../models/heat_amm.dart';
+import '../models/portfolio.dart' show FuegoPrice;
 
 class FuegoDaemonClient {
   final Dio _dio;
@@ -60,6 +61,12 @@ class FuegoDaemonClient {
   Future<PoolInfo> getPoolInfo() async {
     final result = await _daemonGet('/amm_pool_info');
     return PoolInfo.fromJson(result);
+  }
+
+  /// USD per HEAT from the daemon, or null when it reports none.
+  Future<double?> getHeatUsd() async {
+    final price = FuegoPrice.fromJson(await _daemonGet('/get_fuego_price'));
+    return price.heatPegUsd > 0 ? price.heatPegUsd : null;
   }
 
   /// Execute a swap on the Hearth AMM

@@ -181,6 +181,32 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('a percent never crosses the launch candle', (tester) async {
+    tester.view.physicalSize = const Size(700, 600);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    final launchTime = _bars.last.time + 86400;
+    final launched = [
+      ..._bars,
+      Candlestick(time: launchTime, open: 20, high: 20, low: 20, close: 20),
+    ];
+    await tester.pumpWidget(
+      _app(
+        TradingChart(
+          candles: launched,
+          launchPrice: 20,
+          launchTime: launchTime,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('+0.0% since launch'), findsNothing);
+    expect(find.textContaining('0.0% since launch'), findsOneWidget);
+    expect(find.textContaining('▲'), findsNothing);
+  });
+
   testWidgets('a drag on the plot does not scroll the page', (tester) async {
     tester.view.physicalSize = const Size(390, 600);
     tester.view.devicePixelRatio = 1.0;

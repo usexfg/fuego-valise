@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../bloc/portfolio/portfolio_cubit.dart';
+import '../../core/constants.dart';
 import '../../models/candlestick.dart';
 import '../../models/chain_info.dart';
 import '../../models/portfolio.dart';
+import '../../services/price_history_service.dart';
 import 'trading_chart.dart';
 import 'trading_series.dart';
 import 'trading_style.dart';
@@ -100,6 +102,8 @@ class _PortfolioSheetState extends State<PortfolioSheet> {
                     TradingChart(
                       candles: widget.candles,
                       loading: widget.historyLoading,
+                      launchPrice: xfgLaunchUsd,
+                      launchTime: PriceHistoryService().launchTime,
                       color: ChainInfo.colors['XFG'],
                     ),
                     // Grab strip: the plot owns its touches, so the sheet

@@ -11,7 +11,7 @@ void main() {
         'reserve_heat': 20000000,
         'spot_price': 4000000,
         'xfg_heat_ratio': '0.40000000',
-        'heat_peg_usd': '1.5800',
+        'hearthstone': '1.5800',
         'xfg_spot_usd': '0.6320',
         'height': 12345,
       });
@@ -26,11 +26,25 @@ void main() {
     test('tolerates numeric json and a dead pool', () {
       final price = FuegoPrice.fromJson(const {
         'xfg_heat_ratio': 0,
-        'heat_peg_usd': 1.58,
+        'hearthstone': 1.58,
         'xfg_spot_usd': 0,
       });
       expect(price.xfgSpotUsd, 0);
       expect(price.isPriced, isFalse);
+    });
+
+    test('a snapshot without a ΗΞΔŦ value is unpriced, never \$0', () {
+      final price = FuegoPrice.fromJson(const {
+        'xfg_heat_ratio': '0.12500000',
+        'xfg_spot_usd': '0.1975',
+      });
+      expect(price.isPriced, isFalse);
+      final value = PortfolioValuation.of(
+        xfgAmount: 100,
+        heatAmount: 50,
+        price: price,
+      );
+      expect(value.isPriced, isFalse);
     });
 
     test('missing fields do not throw', () {

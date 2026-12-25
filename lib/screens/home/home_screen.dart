@@ -53,9 +53,6 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _showBalance = true;
 
   PortfolioCubit? _portfolio;
-  final ValueNotifier<List<Candlestick>?> _historyNotifier = ValueNotifier(
-    null,
-  );
 
   /// True once the post-frame price retry actually ran.
   bool _priceSettled = false;
@@ -69,12 +66,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
     // Price is one cheap call. Chain balances wait until the sheet opens.
     unawaited(_portfolio!.loadPrice());
-    unawaited(_loadHistory());
-  }
-
-  Future<void> _loadHistory() async {
-    final candles = await PriceHistoryService().loadAll();
-    if (mounted) _historyNotifier.value = candles;
+    unawaited(PriceHistoryService().loadAll());
   }
 
   @override
@@ -105,6 +97,11 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _openPortfolio() {
+    unawaited(
+      PriceHistoryService().markLaunch(
+        context.read<FuegoDaemonClient>().getBlockTimestamp,
+      ),
+    );
     unawaited(_portfolio?.loadChains());
     final cubit = _portfolio!;
     showGeneralDialog<void>(
@@ -139,7 +136,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   return Align(
                     alignment: Alignment.centerRight,
                     child: ValueListenableBuilder<List<Candlestick>?>(
-                      valueListenable: _historyNotifier,
+                      valueListenable: PriceHistoryService().history,
                       builder: (dialogContext, history, _) => SizedBox(
                         width: sheetWidth,
                         height: double.infinity,

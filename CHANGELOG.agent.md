@@ -1,5 +1,30 @@
 # CHANGELOG.agent.md
 
+## [2026-12-25] Hearth prices, HEAT value, swap history and the launch point
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| PRICE-1 | Hearth screen: `spot_price` and reserves are divided by COIN before display; the 10:1 fallback, the hard-coded $1.58 and the fixed `24h 0.00%` chip are gone; dollars come from the daemon's `hearthstone`, and stay blank without it. The rate bar's direction is corrected to XFG per HEAT | agent | 2026-12-25 | DONE |
+| PRICE-2 | `FuegoPrice` reads `hearthstone` (the daemon no longer sends `heat_peg_usd`); a snapshot without it is unpriced, never $0 | agent | 2026-12-25 | DONE |
+| PRICE-3 | `SwapTradeSdk` reads the fields `/getswaptrades` sends (`xfgAmount`, `rate`, `timestamp`) and shows coin per XFG. The Block column is now Date: the daemon always reports block 0 | agent | 2026-12-25 | DONE |
+| PRICE-4 | XFG/USD launch point is $0.1975 (8 XFG per HEAT at $1.58): a dashed line always, and a candle dated at mainnet block 1,111,111 once a node can date it, retried on every node connection and whenever the portfolio opens. Percentages never cross it | agent | 2026-12-25 | DONE |
+
+Not changed here:
+- The Hearth trade and liquidity forms send typed amounts as atomic units though they are labelled XFG and HEAT. Limit price is a decimal and is unaffected.
+- The Hearth order book tab requests `/getorderbook?pair=0`, which is the SOL swap book, not Hearth limit orders.
+- The Hearth chart shows XFG/USD history and is now labelled so. A HEAT chart needs a price-history call in fuego-suite.
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | 0 errors / 0 warnings |
+| `dart format --set-exit-if-changed` (changed files) | clean |
+| `flutter test` | 211/211 passed |
+| Mutation check | 10 of 10 deliberate breaks of the new logic failed the tests |
+| Guardian review | 3 findings fixed: launch candle tried only once before the node was up; HEAT value request delayed the pool screen; out-of-range swap times could throw |
+
+Not proven: nothing was run against a live fuegod; field names were read from the suite source.
+
 ## [2026-12-06] Valise 12 — maiden-start FFI symbol root cause (stale dylib)
 
 | # | Task | Owner | Date | Status |

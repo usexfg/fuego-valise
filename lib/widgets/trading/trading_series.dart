@@ -74,6 +74,23 @@ class TradingSeries {
     return all.where((c) => c.time >= cutoff).toList(growable: false);
   }
 
+  /// The part of [window] a percent may be measured over. Prices before the
+  /// ΗΞΔŦ launch and after it are different markets, so a window that spans
+  /// [launchTime] is cut to the launch onward.
+  static List<Candlestick> sinceLaunch(
+    List<Candlestick> window,
+    int? launchTime,
+  ) {
+    if (!spansLaunch(window, launchTime)) return window;
+    return window.where((c) => c.time >= launchTime!).toList(growable: false);
+  }
+
+  static bool spansLaunch(List<Candlestick> window, int? launchTime) =>
+      launchTime != null &&
+      window.isNotEmpty &&
+      window.first.time < launchTime &&
+      window.last.time >= launchTime;
+
   /// Bucket a long series so a phone-width chart stays readable. The first
   /// and last candles are kept, so the window's open and close survive.
   static List<Candlestick> plot(

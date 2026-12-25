@@ -28,6 +28,7 @@ import 'services/fuego_daemon_client.dart' as hearth;
 import 'services/fuego_rpc_service.dart';
 import 'services/fuego_vault_service.dart';
 import 'services/node_connection.dart';
+import 'services/price_history_service.dart';
 import 'services/security_service.dart';
 import 'services/swap_config_service.dart';
 import 'utils/theme.dart';
@@ -113,6 +114,7 @@ Future<void> _startBackend() async {
     // remote chain port and must not replace it.
     if (ep.proxyRunning) daemon.walletPort = ep.walletPort;
     hearthClient.updateNode(ep.chainHost, port: ep.chainPort);
+    unawaited(PriceHistoryService().markLaunch(daemon.getBlockTimestamp));
   });
 
   ConnectionEndpoints endpoints;
