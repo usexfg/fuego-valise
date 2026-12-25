@@ -197,6 +197,16 @@ fn digits_of(mut amount: u64) -> usize {
     d
 }
 
+/// suite refuses a commitment input or output below version 2.
+fn transaction_version(inputs: &[TxInput], has_commitment_outputs: bool) -> u8 {
+    let spends_commitments = inputs.iter().any(|input| matches!(input, TxInput::CommitmentSpend(_)));
+    if has_commitment_outputs || spends_commitments {
+        crate::serialization::TX_VERSION_2
+    } else {
+        crate::serialization::TX_VERSION_1
+    }
+}
+
 /// Port of decompose_amount_into_digits:
 /// 62387455827 -> chunks [7000000, 80000000, 300000000, 2000000000,
 /// 60000000000] with dust 455827 (<= dust_threshold).
@@ -576,13 +586,8 @@ pub fn build_mixed_output_transaction(
     let mut extra = build_extra_with_pubkey(&txkey_pub);
     extra.extend_from_slice(extra_extra);
 
-    let has_commitment_outputs = !commitment_destinations.is_empty();
     let prefix = TransactionPrefix {
-        version: if has_commitment_outputs {
-            crate::serialization::TX_VERSION_2
-        } else {
-            crate::serialization::TX_VERSION_1
-        },
+        version: transaction_version(&wire_inputs, !commitment_destinations.is_empty()),
         unlock_time: 0,
         inputs: wire_inputs,
         outputs,
@@ -778,13 +783,8 @@ pub fn build_commitment_spend_transaction(
     let mut extra = build_extra_with_pubkey(&txkey_pub);
     extra.extend_from_slice(extra_extra);
 
-    let has_commitment_outputs = !commitment_destinations.is_empty();
     let prefix = TransactionPrefix {
-        version: if has_commitment_outputs {
-            crate::serialization::TX_VERSION_2
-        } else {
-            crate::serialization::TX_VERSION_1
-        },
+        version: transaction_version(&wire_inputs, !commitment_destinations.is_empty()),
         unlock_time: 0,
         inputs: wire_inputs,
         outputs,
@@ -933,13 +933,8 @@ pub(crate) fn assemble_outputs_with_extra<R: RngCore>(
     let mut extra = build_extra_with_pubkey(&txkey_pub);
     extra.extend_from_slice(&extra_for(&outputs, rng)?);
 
-    let has_commitment_outputs = !commitment_destinations.is_empty() || !pool_destinations.is_empty();
     let prefix = TransactionPrefix {
-        version: if has_commitment_outputs {
-            crate::serialization::TX_VERSION_2
-        } else {
-            crate::serialization::TX_VERSION_1
-        },
+        version: transaction_version(wire_inputs, !commitment_destinations.is_empty() || !pool_destinations.is_empty()),
         unlock_time: 0,
         inputs: wire_inputs.to_vec(),
         outputs,

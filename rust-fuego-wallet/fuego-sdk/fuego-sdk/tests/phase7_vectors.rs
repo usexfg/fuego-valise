@@ -499,7 +499,7 @@ fn print_cross_language_artifacts() {
         // Verified by the C++ production parser: roundtrip byte-identical.
         assert_eq!(
             hex::encode(cs.tx_hash),
-            "c378b4976fcc2c2cc1f9e0e0c7dbdb2a3ee04bc77589497fe188568481dc826d"
+            "bba56de34321a711fed5c46d49a389c481b14ad90a47c7eb9eb98fffba494f21"
         );
         let _ = view_sec;
     }

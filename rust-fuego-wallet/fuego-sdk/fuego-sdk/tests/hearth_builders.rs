@@ -104,3 +104,23 @@ fn lp_remove_declares_the_payout_and_takes_the_fee_from_it() {
     assert_eq!(auth[9..17], (80 * COIN).to_le_bytes());
     assert_eq!(auth[17..25], (10 * COIN).to_le_bytes());
 }
+
+#[test]
+fn a_heat_spend_without_heat_change_is_still_version_two() {
+    let (spend, view, view_secret) = wallet();
+    let built = build_swap_heat_to_xfg_transaction(
+        &[deposit(3 * COIN, 1, 7)],
+        &[ring()],
+        1,
+        3 * COIN,
+        20 * COIN,
+        19 * COIN,
+        (&spend, &view),
+        0,
+        &view_secret,
+        MINIMUM_FEE,
+        &mut StdRng::seed_from_u64(1),
+    )
+    .unwrap();
+    assert_eq!(built.tx.prefix.version, fuego_sdk::serialization::TX_VERSION_2);
+}
