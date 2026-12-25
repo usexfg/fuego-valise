@@ -219,11 +219,12 @@ impl DaemonClient {
         amount: u64,
         outs_count: u64,
         max_height: u32,
+        ring_term: u32,
     ) -> Result<Vec<fuego_sdk::serialization::RandomCommitmentOutEntry>, String> {
         use fuego_sdk::serialization::{
             get_random_commitment_outs_request, parse_get_random_commitment_outs_response,
         };
-        let body = get_random_commitment_outs_request(amount, outs_count, max_height);
+        let body = get_random_commitment_outs_request(amount, outs_count, max_height, ring_term);
         let resp = self.post_bin("/getrandom_commitment_outs.bin", body).await?;
         parse_get_random_commitment_outs_response(&resp).map_err(|e| e.to_string())
     }

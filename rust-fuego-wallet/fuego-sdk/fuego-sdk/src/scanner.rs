@@ -45,6 +45,10 @@ impl From<&UtxoEntry> for SpendableOutput {
     }
 }
 
+/// A commitment's per-amount index before the daemon has reported it. Zero is a
+/// real index: the first output of every amount.
+pub const UNKNOWN_GLOBAL_INDEX: u32 = u32::MAX;
+
 /// A commitment output owned by this wallet (HEAT, HEAT CDs, XFG CDs).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommitmentEntry {
@@ -58,6 +62,12 @@ pub struct CommitmentEntry {
     /// Lock term in blocks. HEAT_TERM = HEAT (spendable); finite term = CD.
     pub term: u32,
     pub block_height: u64,
+}
+
+impl CommitmentEntry {
+    pub fn has_global_index(&self) -> bool {
+        self.global_index != UNKNOWN_GLOBAL_INDEX
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -656,7 +666,7 @@ impl UtxoScanner {
                         commit_key: commit.commit_key,
                         key_scalar,
                         key_image,
-                        global_index: 0,
+                        global_index: UNKNOWN_GLOBAL_INDEX,
                         tx_hash: *tx_hash,
                         output_position: i as u32,
                         term: commit.term,
@@ -1178,5 +1188,23 @@ mod subaddress_tests {
         assert_eq!(s.balance_by_owner().get(&OutputOwner::LegacySubaddress(1)), Some(&42));
         assert_eq!(s.legacy_utxos().len(), 1);
         assert_spendable(&s);
+    }
+
+    #[test]
+    fn the_first_output_of_an_amount_has_index_zero() {
+        let mut entry = CommitmentEntry {
+            amount: 1,
+            commit_key: [0; 32],
+            key_scalar: [0; 32],
+            key_image: [0; 32],
+            global_index: UNKNOWN_GLOBAL_INDEX,
+            tx_hash: [0; 32],
+            output_position: 0,
+            term: HEAT_TERM,
+            block_height: 1,
+        };
+        assert!(!entry.has_global_index());
+        entry.global_index = 0;
+        assert!(entry.has_global_index());
     }
 }

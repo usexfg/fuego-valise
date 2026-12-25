@@ -46,14 +46,19 @@ async fn serve(mut stream: TcpStream, responder: Arc<Responder>, seen: Arc<Mutex
     let reply = responder(&request.target, &request.body);
     seen.lock().unwrap().push(request);
     let (status, body) = match reply {
-        Some(value) => ("200 OK", value.to_string()),
-        None => ("404 Not Found", String::new()),
+        Some(value) => match value.get("kv_hex").and_then(|v| v.as_str()) {
+            Some(binary) => ("200 OK", hex::decode(binary).unwrap()),
+            None => ("200 OK", value.to_string().into_bytes()),
+        },
+        None => ("404 Not Found", Vec::new()),
     };
     let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all(response.as_bytes()).await;
+    let mut response = response.into_bytes();
+    response.extend_from_slice(&body);
+    let _ = stream.write_all(&response).await;
 }
 
 async fn read_request(stream: &mut TcpStream) -> Option<Recorded> {

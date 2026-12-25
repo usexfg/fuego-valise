@@ -12,6 +12,9 @@
 | HEARTH-5 | The Hearth client posts quotes, swaps, limit order calls and liquidity calls to walletd on 127.0.0.1 with its bearer token; none goes to the chain host. walletd forwards `/amm_quote` and `/get_limit_orders` as POSTs. | claude | 2026-12-25 | DONE |
 | HEARTH-6 | Hearth screen and liquidity dialogs: exact 7-decimal parsing; a quote holds its side and input, dies on any edit or after 30 s and is what Confirm sends, with the minimum at 1% below it shown; every action has a confirm step, a locked button while sending and a visible result; the book comes from `/get_limit_orders`; My Orders has Withdraw and Cancel; limit Buy is hidden; forms are closed before activation (mainnet 1,111,111, testnet 30) or without a height. | claude | 2026-12-25 | DONE |
 | HEARTH-6a | Every walletd Hearth path (mint, swap, LP, limit orders) built rings of 5. suite requires ring 8 or more from block major 10 on mainnet and accepts any size on testnet, so mainnet mempools would have rejected all of them. They now use suite's own minimum mixin, 8. | claude | 2026-12-25 | DONE |
+| HEARTH-6b | A commitment with per-amount index 0, the first output of each amount, was read as "index not fetched" and could never be spent. Found on testnet: the first LP removal reported 0 shares. | claude | 2026-12-25 | DONE |
+| HEARTH-6c | The decoy request now sends ring_term, as suite's wallet does. Without it fuegod returns decoys of any asset class and consensus rejects a mixed ring. | claude | 2026-12-25 | DONE |
+| HEARTH-6d | A mainnet LP add is refused unless 8 other LP outputs of exactly the same share amount exist: the removal ring needs them, so the deposit could not be withdrawn otherwise. | claude | 2026-12-25 | DONE |
 
 ## [2026-12-25] Full send address, exact swap rates
 

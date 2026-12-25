@@ -504,7 +504,7 @@ impl SyncEngine {
                         .snapshot_state()
                         .commitments
                         .iter()
-                        .filter(|c| c.global_index == 0)
+                        .filter(|c| !c.has_global_index())
                         .map(|c| c.tx_hash),
                 )
                 .collect()
@@ -848,9 +848,19 @@ impl WalletService {
         deposit: &fuego_sdk::scanner::CommitmentEntry,
         mixin: usize,
     ) -> std::result::Result<Vec<(u32, [u8; 32])>, String> {
+        self.commitment_ring_decoys(deposit, mixin, mixin).await
+    }
+
+    /// Up to `wanted` decoys for one deposit, and at least `required`.
+    async fn commitment_ring_decoys(
+        &self,
+        deposit: &fuego_sdk::scanner::CommitmentEntry,
+        wanted: usize,
+        required: usize,
+    ) -> std::result::Result<Vec<(u32, [u8; 32])>, String> {
         let entries = self
             .daemon
-            .get_random_commitment_outs(deposit.amount, (mixin + 1) as u64, 0)
+            .get_random_commitment_outs(deposit.amount, (wanted + 1) as u64, 0, deposit.term)
             .await?;
         let mut decoys: Vec<(u32, [u8; 32])> = entries
             .into_iter()
@@ -858,13 +868,13 @@ impl WalletService {
             .map(|e| (e.global_amount_index, e.commit_key))
             .collect();
         decoys.sort_by_key(|(idx, _)| *idx);
-        decoys.truncate(mixin);
-        if decoys.len() < mixin {
+        decoys.truncate(wanted);
+        if decoys.len() < required {
             return Err(format!(
                 "MIXIN_COUNT_TOO_BIG: only {} commitment decoys available for amount {} (requested {})",
                 decoys.len(),
                 deposit.amount,
-                mixin
+                required
             ));
         }
         Ok(decoys)
@@ -1177,7 +1187,7 @@ impl WalletService {
             .unwrap()
             .heat_outputs()
             .into_iter()
-            .filter(|d| d.global_index != 0)
+            .filter(|d| d.has_global_index())
             .collect();
         let needed = input_amount;
         let mut selected = Vec::new();
@@ -1259,6 +1269,7 @@ impl WalletService {
         if shares == 0 {
             return Err("computed LP shares are zero — amounts below pool ratio tick".into());
         }
+        self.ensure_lp_withdrawable(shares).await?;
 
         let fee = MINIMUM_FEE;
         let mixin = HEARTH_MIXIN;
@@ -1281,7 +1292,7 @@ impl WalletService {
             .unwrap()
             .heat_outputs()
             .into_iter()
-            .filter(|d| d.global_index != 0)
+            .filter(|d| d.has_global_index())
             .collect();
         let mut selected_heat = Vec::new();
         let mut found_heat = 0u64;
@@ -1368,6 +1379,32 @@ impl WalletService {
         self.broadcast_built(built, key_images).await
     }
 
+    /// suite's mempool minimum (Currency::minMixin): none on testnet.
+    fn minimum_lp_decoys(&self) -> usize {
+        if self.testnet { 0 } else { HEARTH_MIXIN }
+    }
+
+    /// Removing LP spends a commitment of exactly `shares`, so its ring needs
+    /// other outputs of that exact amount. Without them the deposit is stuck.
+    async fn ensure_lp_withdrawable(&self, shares: u64) -> std::result::Result<(), String> {
+        let required = self.minimum_lp_decoys();
+        if required == 0 {
+            return Ok(());
+        }
+        let others = self
+            .daemon
+            .get_random_commitment_outs(shares, required as u64, 0, fuego_sdk::serialization::DEPOSIT_TERM_LP)
+            .await?
+            .len();
+        if others < required {
+            return Err(format!(
+                "not adding liquidity: it could not be withdrawn. The network needs {required} \
+                 other outputs of exactly {shares} shares for the removal's ring; there are {others}"
+            ));
+        }
+        Ok(())
+    }
+
     /// What the pool pays for `lp_shares` now (ammGetWithdrawalAmounts). The
     /// transaction declares these amounts, so consensus pays exactly them.
     async fn lp_remove_payout(
@@ -1418,7 +1455,7 @@ impl WalletService {
             .deposits()
             .into_iter()
             .filter(|d| {
-                d.term == fuego_sdk::serialization::DEPOSIT_TERM_LP && d.global_index != 0
+                d.term == fuego_sdk::serialization::DEPOSIT_TERM_LP && d.has_global_index()
             })
             .collect();
         let mut selected = Vec::new();
@@ -1447,7 +1484,9 @@ impl WalletService {
 
         let mut decoys = Vec::with_capacity(selected.len());
         for deposit in &selected {
-            decoys.push(self.commitment_decoys(deposit, mixin).await?);
+            decoys.push(
+                self.commitment_ring_decoys(deposit, mixin, self.minimum_lp_decoys()).await?,
+            );
         }
         let spends: Vec<CommitmentDeposit> = selected
             .iter()
@@ -1508,7 +1547,7 @@ impl WalletService {
             .unwrap()
             .heat_outputs()
             .into_iter()
-            .filter(|d| d.global_index != 0)
+            .filter(|d| d.has_global_index())
             .collect();
         // The fee is the difference between inputs and outputs, so the
         // selection must cover amount + banking_fee + fee.
@@ -1642,7 +1681,7 @@ impl WalletService {
             .unwrap()
             .deposits()
             .into_iter()
-            .filter(|d| d.block_height + d.term as u64 <= height && d.global_index != 0)
+            .filter(|d| d.block_height + d.term as u64 <= height && d.has_global_index())
             .collect();
         if deposits.is_empty() {
             return Err("no mature deposits to claim".into());
@@ -1744,7 +1783,7 @@ impl WalletService {
             .unwrap()
             .deposits()
             .into_iter()
-            .filter(|d| d.tx_hash == want && d.global_index != 0)
+            .filter(|d| d.tx_hash == want && d.has_global_index())
             .collect();
         let deposit = deposits
             .first()
@@ -1835,7 +1874,7 @@ impl WalletService {
             .unwrap()
             .heat_outputs()
             .into_iter()
-            .filter(|d| d.global_index != 0)
+            .filter(|d| d.has_global_index())
             .collect();
         let needed = amount.checked_add(MINIMUM_FEE).ok_or("amount overflow")?;
         let mut selected = Vec::new();
@@ -2116,7 +2155,7 @@ impl WalletService {
             .unwrap()
             .deposits()
             .into_iter()
-            .filter(|d| d.global_index != 0)
+            .filter(|d| d.has_global_index())
             .collect();
 
         let mut out = Vec::with_capacity(deposits.len());
@@ -2511,7 +2550,38 @@ mod hearth_tests {
         );
         assert_eq!(
             body_of("/getrandom_commitment_outs.bin"),
-            Some(fuego_sdk::serialization::get_random_commitment_outs_request(5 * COIN, 9, 0))
+            Some(fuego_sdk::serialization::get_random_commitment_outs_request(5 * COIN, 9, 0, HEAT_TERM))
         );
+    }
+
+    /// A KV reply carrying `count` commitment outputs.
+    fn commitment_outs_reply(count: u8) -> serde_json::Value {
+        let mut kv = vec![0x01, 0x11, 0x01, 0x01, 0x01, 0x01, 0x02, 0x01, 0x01, 2 << 2];
+        for (name, value) in [("status", b"OK".to_vec()), ("outs", vec![count; 36 * count as usize])] {
+            kv.push(name.len() as u8);
+            kv.extend_from_slice(name.as_bytes());
+            kv.push(10);
+            kv.extend_from_slice(&((value.len() as u16) << 2 | 1).to_le_bytes());
+            kv.extend_from_slice(&value);
+        }
+        json!({ "kv_hex": hex::encode(kv) })
+    }
+
+    async fn lp_add_guard(testnet: bool, others: u8) -> std::result::Result<(), String> {
+        let fuegod = MockFuegod::start(move |target, _| {
+            (target == "/getrandom_commitment_outs.bin").then(|| commitment_outs_reply(others))
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let wallet =
+            WalletService::new([7u8; 32], &fuegod.url, dir.path().to_path_buf(), testnet).unwrap();
+        wallet.ensure_lp_withdrawable(1_234).await
+    }
+
+    #[tokio::test]
+    async fn mainnet_refuses_liquidity_that_could_not_be_withdrawn() {
+        assert!(lp_add_guard(false, 7).await.unwrap_err().contains("could not be withdrawn"));
+        assert_eq!(lp_add_guard(false, 8).await, Ok(()));
+        assert_eq!(lp_add_guard(true, 0).await, Ok(()));
     }
 }
