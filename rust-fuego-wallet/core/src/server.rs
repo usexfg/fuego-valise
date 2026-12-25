@@ -619,8 +619,9 @@ async fn handle_wallet_method(
                 .and_then(|d| d.as_str())
                 .unwrap_or("");
             let direction = match direction_raw {
+                "xfg_to_heat" | "0" => 0u8,
                 "heat_to_xfg" | "1" => 1u8,
-                _ => 0u8,
+                other => return Err(format!("unknown swap direction: {other}")),
             };
             let input_amount = params.get("input_amount")
                 .and_then(|v| v.as_str())

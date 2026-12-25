@@ -1144,7 +1144,8 @@ pub fn build_swap_xfg_to_heat_transaction(
 }
 
 /// Build and sign an AMM swap HEAT→XFG (direction 1): HEAT commitment
-/// inputs in, XFG key output + HEAT change commitment out, 0xF6 auth.
+/// inputs in, XFG key output + HEAT change commitment out, 0xF6 auth. The
+/// XFG fee comes out of `xfg_received`: HEAT must balance exactly.
 #[allow(clippy::too_many_arguments)]
 pub fn build_swap_heat_to_xfg_transaction(
     deposits: &[CommitmentDeposit],
@@ -1161,7 +1162,11 @@ pub fn build_swap_heat_to_xfg_transaction(
 ) -> Result<BuiltTransaction> {
     let (spend_pub, view_pub_dest) = xfg_dest;
     let mut key_dests = Vec::new();
-    let (chunks, dust) = decompose_change(xfg_received, DEFAULT_DUST_THRESHOLD);
+    let payout = xfg_received.checked_sub(fee).ok_or(SdkError::InsufficientFunds {
+        need: fee,
+        have: xfg_received,
+    })?;
+    let (chunks, dust) = decompose_change(payout, DEFAULT_DUST_THRESHOLD);
     for chunk in chunks {
         key_dests.push(BuildDestination {
             amount: chunk,

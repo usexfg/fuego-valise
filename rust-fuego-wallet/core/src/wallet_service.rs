@@ -1,3 +1,4 @@
+use crate::amm::{amm_swap_net_output, swap_exceeds_price_band};
 use crate::daemon::DaemonClient;
 
 use fuego_sdk::*;
@@ -1039,44 +1040,57 @@ impl WalletService {
         self.broadcast_built(built, key_images).await
     }
 
-    /// Hearth AMM swap (XFG↔HEAT) against the pool at spot rate, 1% fee.
-    /// direction: 0 = XFG→HEAT, 1 = HEAT→XFG. Validation/settlement follow
-    /// the v11 delta model (Blockchain.cpp TX_EXTRA_AMM_SWAP_AUTH).
-    pub async fn amm_swap(
+    /// The output a swap would declare now, or why consensus or the caller's
+    /// minimum refuses it. direction: 0 = XFG→HEAT, 1 = HEAT→XFG.
+    async fn priced_swap(
         &self,
         direction: u8,
         input_amount: u64,
         min_output: u64,
-    ) -> std::result::Result<String, String> {
+    ) -> std::result::Result<u64, String> {
         if input_amount == 0 {
             return Err("input_amount must be > 0".into());
         }
         if direction > 1 {
             return Err("direction must be 0 (XFG->HEAT) or 1 (HEAT->XFG)".into());
         }
-        let (_rx, _rh, spot_price) = self.daemon.amm_pool_info().await?;
-        if spot_price == 0 {
-            return Err("no pool price available".into());
+        if min_output == 0 {
+            return Err("min_output must be > 0".into());
         }
+        let (reserve_xfg, reserve_heat, _spot) = self.daemon.amm_pool_info().await?;
+        let sells_xfg = direction == 0;
+        let (reserve_in, reserve_out) = if sells_xfg {
+            (reserve_xfg, reserve_heat)
+        } else {
+            (reserve_heat, reserve_xfg)
+        };
+        let output = amm_swap_net_output(input_amount, reserve_in, reserve_out);
+        if output == 0 {
+            return Err("the pool cannot price this swap".into());
+        }
+        if output < min_output {
+            return Err(format!("output {} is below min_output {}", output, min_output));
+        }
+        if swap_exceeds_price_band(sells_xfg, input_amount, output, reserve_xfg, reserve_heat) {
+            return Err("swap would move the pool price past the per-block limit".into());
+        }
+        Ok(output)
+    }
 
+    /// Hearth AMM swap (XFG↔HEAT) on the constant-product curve, 1% fee.
+    /// Validation/settlement follow the v11 delta model (Blockchain.cpp
+    /// TX_EXTRA_AMM_SWAP_AUTH).
+    pub async fn amm_swap(
+        &self,
+        direction: u8,
+        input_amount: u64,
+        min_output: u64,
+    ) -> std::result::Result<String, String> {
+        let output = self.priced_swap(direction, input_amount, min_output).await?;
         let fee = MINIMUM_FEE;
         let mixin = DEFAULT_MIXIN;
 
         if direction == 0 {
-            // XFG→HEAT: expected = gross * (1 - 1%) where
-            // gross = input * spot / COIN.
-            let gross = (input_amount as u128 * spot_price as u128 / COIN as u128) as u64;
-            let expected_heat = (gross as u128 * 9900 / 10000) as u64;
-            if expected_heat == 0 {
-                return Err("swap output below 1 HEAT atomic".into());
-            }
-            if min_output > expected_heat {
-                return Err(format!(
-                    "min_output {} exceeds expected output {}",
-                    min_output, expected_heat
-                ));
-            }
-
             let keys = self.wallet.lock().unwrap().wallet_keys();
             let selected = {
                 let wallet = self.wallet.lock().unwrap();
@@ -1121,10 +1135,10 @@ impl WalletService {
                 &decoys,
                 mixin,
                 input_amount,
-                expected_heat,
+                output,
                 min_output,
                 (&keys.spend_public, &keys.view_public),
-                &keys.view_public,
+                &keys.view_secret,
                 fee,
                 &mut rand::thread_rng(),
             )
@@ -1134,17 +1148,8 @@ impl WalletService {
             return self.broadcast_built(built, key_images).await;
         }
 
-        // HEAT→XFG: expected = gross * 99% where gross = input * COIN / spot.
-        let gross = (input_amount as u128 * COIN as u128 / spot_price as u128) as u64;
-        let expected_xfg = (gross as u128 * 9900 / 10000) as u64;
-        if expected_xfg == 0 {
-            return Err("swap output below 1 XFG atomic".into());
-        }
-        if min_output > expected_xfg {
-            return Err(format!(
-                "min_output {} exceeds expected output {}",
-                min_output, expected_xfg
-            ));
+        if output <= fee {
+            return Err("swap output does not cover the XFG fee".into());
         }
 
         let keys = self.wallet.lock().unwrap().wallet_keys();
@@ -1156,7 +1161,7 @@ impl WalletService {
             .into_iter()
             .filter(|d| d.global_index != 0)
             .collect();
-        let needed = input_amount.checked_add(MINIMUM_FEE).ok_or("amount overflow")?;
+        let needed = input_amount;
         let mut selected = Vec::new();
         let mut found = 0u64;
         for entry in heat {
@@ -1192,11 +1197,11 @@ impl WalletService {
             &decoys,
             mixin,
             input_amount,
-            expected_xfg,
+            output,
             min_output,
             (&keys.spend_public, &keys.view_public),
             heat_change,
-            &keys.view_public,
+            &keys.view_secret,
             fee,
             &mut rand::thread_rng(),
         )
@@ -2447,5 +2452,27 @@ mod hearth_tests {
         let wallet = service(&fuegod.url, &dir);
 
         assert_eq!(wallet.mintable_heat(1_000 * COIN).await.unwrap(), 7_920 * COIN);
+    }
+
+    /// 8000 XFG / 1000 HEAT: selling 10 XFG nets 12_359_550 on the curve.
+    fn pool_replies(target: &str, _: &serde_json::Value) -> Option<serde_json::Value> {
+        (target == "/amm_pool_info").then(|| json!({
+            "status": "OK", "reserve_xfg": 8_000 * COIN, "reserve_heat": 1_000 * COIN,
+            "total_lp_shares": 1, "spot_price": 9_999_999
+        }))
+    }
+
+    #[tokio::test]
+    async fn swaps_declare_the_curve_output_and_refuse_what_consensus_would() {
+        let fuegod = MockFuegod::start(pool_replies).await;
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = service(&fuegod.url, &dir);
+        let input = 10 * COIN;
+        let net = amm_swap_net_output(input, 8_000 * COIN, 1_000 * COIN);
+
+        assert_eq!(wallet.priced_swap(0, input, net).await.unwrap(), net);
+        assert!(wallet.priced_swap(0, input, net + 1).await.unwrap_err().contains("below min_output"));
+        assert!(wallet.priced_swap(0, input, 0).await.unwrap_err().contains("min_output must be"));
+        assert!(wallet.priced_swap(0, 3_500 * COIN, 1).await.unwrap_err().contains("per-block limit"));
     }
 }

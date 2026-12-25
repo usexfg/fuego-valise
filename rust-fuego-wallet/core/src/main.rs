@@ -1,5 +1,6 @@
 #![allow(dead_code)]
 
+mod amm;
 mod base58;
 mod crypto;
 mod daemon;
