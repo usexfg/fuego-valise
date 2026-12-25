@@ -549,7 +549,7 @@ impl SyncEngine {
                         hex::encode(utxo.tx_hash)
                     );
                     let wallet = self.wallet.lock().unwrap();
-                    wallet.reserve_pending(&[utxo.key_image]);
+                    wallet.mark_spent(&[utxo.key_image]);
                 }
                 Ok(false) => {}
                 Err(_) => return, // endpoint missing: stop, rely on scans
@@ -741,7 +741,7 @@ impl WalletService {
             .wallet
             .lock()
             .unwrap()
-            .utxos()
+            .spendable_utxos()
             .into_iter()
             .filter(|u| u.global_index != 0)
             .collect();
@@ -811,9 +811,7 @@ impl WalletService {
                 log::info!("Transaction {} submitted", tx_hash_hex);
             }
             "Failed" => {
-                let mut pending = self.sync_engine().pending();
-                pending.retain(|p| p.tx_hash != built.tx_hash);
-                self.sync_engine().store_pending(&pending);
+                self.abandon_pending(built.tx_hash, &key_images);
                 return Err(format!("daemon rejected transaction: {}", status));
             }
             other => {
@@ -825,6 +823,20 @@ impl WalletService {
             }
         }
         Ok(tx_hash_hex)
+    }
+
+    /// Drops a rejected transaction and frees the inputs no other pending
+    /// transaction holds.
+    fn abandon_pending(&self, tx_hash: [u8; 32], key_images: &[[u8; 32]]) {
+        let mut pending = self.sync_engine().pending();
+        pending.retain(|p| p.tx_hash != tx_hash);
+        self.sync_engine().store_pending(&pending);
+        let unheld: Vec<[u8; 32]> = key_images
+            .iter()
+            .filter(|image| !pending.iter().any(|p| p.key_images.contains(image)))
+            .copied()
+            .collect();
+        self.wallet.lock().unwrap().release_pending(&unheld);
     }
 
     /// Fetch decoy commitment outputs for one deposit.
@@ -2399,5 +2411,63 @@ mod hearth_tests {
         assert_eq!(wallet.lp_remove_payout(100, 1, 1).await.unwrap(), (80 * COIN, 10 * COIN));
         assert!(wallet.lp_remove_payout(100, 80 * COIN + 1, 0).await.unwrap_err().contains("below minimum"));
         assert!(wallet.lp_remove_payout(1_001, 0, 0).await.unwrap_err().contains("share supply"));
+    }
+
+    fn heat_output(key_image: [u8; 32]) -> fuego_sdk::scanner::CommitmentEntry {
+        fuego_sdk::scanner::CommitmentEntry {
+            amount: 5 * COIN,
+            commit_key: [1; 32],
+            key_scalar: [2; 32],
+            key_image,
+            global_index: 3,
+            tx_hash: [4; 32],
+            output_position: 0,
+            term: HEAT_TERM,
+            block_height: 1,
+        }
+    }
+
+    fn built_transaction() -> fuego_sdk::transaction_builder::BuiltTransaction {
+        fuego_sdk::transaction_builder::BuiltTransaction {
+            tx: fuego_sdk::serialization::Transaction {
+                prefix: fuego_sdk::serialization::TransactionPrefix {
+                    version: 1,
+                    unlock_time: 0,
+                    inputs: Vec::new(),
+                    outputs: Vec::new(),
+                    extra: Vec::new(),
+                },
+                signatures: Vec::new(),
+            },
+            tx_hash: [9; 32],
+            prefix_hash: [9; 32],
+            serialized: vec![1],
+        }
+    }
+
+    async fn spendable_heat_after_broadcast(daemon_status: &'static str) -> usize {
+        let fuegod = MockFuegod::start(move |target, _| {
+            (target == "/sendrawtransaction").then(|| json!({ "status": daemon_status }))
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = service(&fuegod.url, &dir);
+        {
+            let guard = wallet.wallet.lock().unwrap();
+            let mut snapshot = guard.snapshot_state();
+            snapshot.commitments.push(heat_output([8; 32]));
+            guard.restore_state(&snapshot);
+        }
+        let _ = wallet.broadcast_built(built_transaction(), vec![[8; 32]]).await;
+        let spendable = wallet.wallet.lock().unwrap().heat_outputs().len();
+        spendable
+    }
+
+    #[tokio::test]
+    async fn a_rejected_transaction_frees_its_inputs_and_nothing_else_does() {
+        assert_eq!(spendable_heat_after_broadcast("Failed").await, 1);
+        assert_eq!(spendable_heat_after_broadcast("OK").await, 0);
+        assert_eq!(spendable_heat_after_broadcast("Not relayed").await, 0);
+        assert_eq!(spendable_heat_after_broadcast("Rate limit exceeded").await, 0);
     }
 }

@@ -232,6 +232,9 @@ struct ScannerState {
     utxos: Vec<UtxoEntry>,
     commitments: Vec<CommitmentEntry>,
     spent_images: HashSet<[u8; 32]>,
+    /// Inputs of broadcast, unconfirmed transactions. Not part of snapshots:
+    /// the owner of the pending list re-reserves them after a load.
+    reserved_images: HashSet<[u8; 32]>,
     history: Vec<HistoryEntry>,
     balance: Balance,
     owners: HashMap<[u8; 32], OutputOwner>,
@@ -256,6 +259,7 @@ impl UtxoScanner {
                 utxos: Vec::new(),
                 commitments: Vec::new(),
                 spent_images: HashSet::new(),
+                reserved_images: HashSet::new(),
                 history: Vec::new(),
                 balance: Balance::default(),
                 owners: HashMap::new(),
@@ -363,7 +367,7 @@ impl UtxoScanner {
         let state = self.state.read().unwrap();
         let mut out = HashMap::new();
         for u in &state.utxos {
-            if state.spent_images.contains(&u.key_image) {
+            if state.is_unavailable(&u.key_image) {
                 continue;
             }
             let owner = state.owners.get(&u.key_image).copied().unwrap_or(OutputOwner::Primary);
@@ -380,7 +384,7 @@ impl UtxoScanner {
             .iter()
             .filter(|u| {
                 matches!(state.owners.get(&u.key_image), Some(OutputOwner::LegacySubaddress(_)))
-                    && !state.spent_images.contains(&u.key_image)
+                    && !state.is_unavailable(&u.key_image)
             })
             .cloned()
             .collect()
@@ -413,7 +417,7 @@ impl UtxoScanner {
         state
             .commitments
             .iter()
-            .filter(|c| c.term == HEAT_TERM && !state.spent_images.contains(&c.key_image))
+            .filter(|c| c.term == HEAT_TERM && !state.is_unavailable(&c.key_image))
             .cloned()
             .collect()
     }
@@ -424,7 +428,7 @@ impl UtxoScanner {
         state
             .commitments
             .iter()
-            .filter(|c| c.term != HEAT_TERM && !state.spent_images.contains(&c.key_image))
+            .filter(|c| c.term != HEAT_TERM && !state.is_unavailable(&c.key_image))
             .cloned()
             .collect()
     }
@@ -435,7 +439,18 @@ impl UtxoScanner {
     }
 
     pub fn is_spent(&self, key_image: &[u8; 32]) -> bool {
-        self.state.read().unwrap().spent_images.contains(key_image)
+        self.state.read().unwrap().is_unavailable(key_image)
+    }
+
+    /// Owned key outputs that are neither spent nor reserved.
+    pub fn spendable_utxos(&self) -> Vec<UtxoEntry> {
+        let state = self.state.read().unwrap();
+        state
+            .utxos
+            .iter()
+            .filter(|u| !state.is_unavailable(&u.key_image))
+            .cloned()
+            .collect()
     }
 
     /// Scan one transaction prefix for outputs we own and inputs spending
@@ -702,13 +717,9 @@ impl UtxoScanner {
         }
     }
 
-    /// Mark a key image as spent by a transaction that is still in the
-    /// mempool (persist-before-broadcast reservation).
-    pub fn reserve_key_images(&self, images: &[[u8; 32]]) {
-        let mut state = self.state.write().unwrap();
-        for image in images {
-            state.spent_images.insert(*image);
-        }
+    /// Records key images the chain has already consumed.
+    pub fn mark_spent(&self, images: &[[u8; 32]]) {
+        self.state.write().unwrap().spent_images.extend(images.iter().copied());
     }
 
     pub fn snapshot(&self) -> ScannerStateSnapshot {
@@ -765,7 +776,7 @@ impl UtxoScanner {
         let spendable: Vec<SpendableOutput> = state
             .utxos
             .iter()
-            .filter(|u| u.global_index != 0)
+            .filter(|u| u.global_index != 0 && !state.is_unavailable(&u.key_image))
             .map(|u| u.into())
             .collect();
         let (selected, found) =
@@ -887,7 +898,21 @@ impl UtxoScanner {
     /// Mark a pending (broadcast) transaction's inputs as reserved so they
     /// are not double-selected before confirmation.
     pub fn reserve_pending(&self, key_images: &[[u8; 32]]) {
-        self.reserve_key_images(key_images);
+        self.state.write().unwrap().reserved_images.extend(key_images.iter().copied());
+    }
+
+    /// Frees the inputs of a transaction the daemon definitely rejected.
+    pub fn release_pending(&self, key_images: &[[u8; 32]]) {
+        let mut state = self.state.write().unwrap();
+        for image in key_images {
+            state.reserved_images.remove(image);
+        }
+    }
+}
+
+impl ScannerState {
+    fn is_unavailable(&self, key_image: &[u8; 32]) -> bool {
+        self.spent_images.contains(key_image) || self.reserved_images.contains(key_image)
     }
 }
 
@@ -1020,6 +1045,27 @@ mod subaddress_tests {
         assert_eq!(by.get(&OutputOwner::Subaddress(3)), Some(&250));
         assert_eq!(s.balance().confirmed, 350);
         assert_spendable(&s);
+    }
+
+    #[test]
+    fn a_reserved_output_is_not_selected_until_released() {
+        let s = scanner();
+        let keys = s.wallet_keys();
+        s.scan_tx_prefix(&[1; 32], &pay(&keys.spend_public, &keys.view_public, 7, 50_000_000), 10).unwrap();
+        s.attach_global_indices(&[1; 32], &[5]);
+        let image = s.utxos()[0].key_image;
+        let selectable = || s.select_for_send(50_000_000, &mut rand::thread_rng()).is_ok();
+
+        s.reserve_pending(&[image]);
+        assert!(!selectable());
+        assert!(s.spendable_utxos().is_empty());
+
+        s.release_pending(&[image]);
+        assert!(selectable());
+
+        s.mark_spent(&[image]);
+        s.release_pending(&[image]);
+        assert!(!selectable());
     }
 
     #[test]

@@ -144,6 +144,18 @@ impl Wallet {
         self.scanner.reserve_pending(key_images);
     }
 
+    pub fn release_pending(&self, key_images: &[[u8; 32]]) {
+        self.scanner.release_pending(key_images);
+    }
+
+    pub fn mark_spent(&self, key_images: &[[u8; 32]]) {
+        self.scanner.mark_spent(key_images);
+    }
+
+    pub fn spendable_utxos(&self) -> Vec<UtxoEntry> {
+        self.scanner.spendable_utxos()
+    }
+
     pub fn snapshot_state(&self) -> ScannerStateSnapshot {
         self.scanner.snapshot()
     }
