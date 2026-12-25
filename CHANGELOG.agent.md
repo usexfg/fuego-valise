@@ -9,6 +9,7 @@
 | HEARTH-3 | `withdraw_limit_order`, `cancel_limit_order` and `get_my_limit_orders`, ported from `TransactionExtra.cpp` with C++ byte vectors. Placement uses per-order keys instead of the main address hash, expires at next height + ttl (default 1260, max 5400), needs 1 XFG, takes the price as a decimal string in tick steps, and an unknown side is refused. BUY stays refused | claude | 2026-12-25 | DONE |
 | HEARTH-3a | Every LP removal was rejected by consensus: the outputs took the formula amounts while the auth declared the caller minimums, and no XFG fee was left. The auth now declares the current payout and the XFG outputs are that payout less the fee. Mint, LP add and LP remove seed the transaction key with the view secret, not the public view key. | claude | 2026-12-25 | DONE |
 | HEARTH-4 | Reproduced: after fuegod answered `Failed`, the reserved inputs stayed in the persisted spent set, so HEAT and deposit outputs never became spendable again. Reservations are now a separate, unpersisted set rebuilt from the pending list, released only on `Failed`. XFG coin selection and legacy sweep now skip reserved and spent outputs. | claude | 2026-12-25 | DONE |
+| HEARTH-5 | The Hearth client posts quotes, swaps, limit order calls and liquidity calls to walletd on 127.0.0.1 with its bearer token; none goes to the chain host. walletd forwards `/amm_quote` and `/get_limit_orders` as POSTs. | claude | 2026-12-25 | DONE |
 
 ## [2026-12-25] Full send address, exact swap rates
 

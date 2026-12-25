@@ -3,14 +3,21 @@ import 'package:dio/dio.dart';
 import '../models/network_config.dart';
 import '../models/heat_amm.dart';
 import '../models/portfolio.dart' show FuegoPrice;
+import 'walletd_auth.dart';
 
 class FuegoDaemonClient {
   final Dio _dio;
   String _baseUrl;
   NetworkConfig _networkConfig;
 
-  FuegoDaemonClient({String host = 'localhost', NetworkConfig? networkConfig})
-    : _networkConfig = networkConfig ?? NetworkConfig.mainnet,
+  /// Local fuego_walletd port; everything that spends or prices a trade goes there.
+  int walletPort;
+
+  FuegoDaemonClient({
+    String host = 'localhost',
+    NetworkConfig? networkConfig,
+    this.walletPort = 18189,
+  }) : _networkConfig = networkConfig ?? NetworkConfig.mainnet,
       _baseUrl =
           'http://$host:${networkConfig?.daemonRpcPort ?? NetworkConfig.mainnet.daemonRpcPort}',
       _dio = Dio(
@@ -37,7 +44,7 @@ class FuegoDaemonClient {
 
   /// Mint ΗΞΔŦ by burning XFG. Amount in atomic units.
   Future<Map<String, dynamic>> mintHeat(int xfgAmount) async {
-    return _jsonRpc('mint_heat', {'amount': xfgAmount});
+    return _walletRpc('mint_heat', {'amount': xfgAmount});
   }
 
   // ── Hearth AMM ──
@@ -47,13 +54,10 @@ class FuegoDaemonClient {
     required bool sellXfg,
     required String amount,
   }) async {
-    final result = await _daemonGet(
-      '/amm_quote',
-      queryParameters: {
-        'input_amount': int.tryParse(amount) ?? 0,
-        'direction': sellXfg ? 0 : 1,
-      },
-    );
+    final result = await _walletPost('/amm_quote', {
+      'input_amount': int.tryParse(amount) ?? 0,
+      'direction': sellXfg ? 0 : 1,
+    });
     return AmmQuote.fromJson(result);
   }
 
@@ -75,7 +79,7 @@ class FuegoDaemonClient {
     required String inputAmount,
     required String minOutput,
   }) async {
-    return _jsonRpc('swap', {
+    return _walletRpc('swap', {
       'direction': sellXfg ? 'xfg_to_heat' : 'heat_to_xfg',
       'input_amount': inputAmount,
       'min_output': minOutput,
@@ -87,7 +91,7 @@ class FuegoDaemonClient {
     required String xfgAmount,
     required String heatAmount,
   }) async {
-    return _jsonRpc('add_liq', {
+    return _walletRpc('add_liq', {
       'xfg_amount': xfgAmount,
       'heat_amount': heatAmount,
     });
@@ -99,7 +103,7 @@ class FuegoDaemonClient {
     required String minXfg,
     required String minHeat,
   }) async {
-    return _jsonRpc('remove_liq', {
+    return _walletRpc('remove_liq', {
       'shares': shares,
       'min_xfg': minXfg,
       'min_heat': minHeat,
@@ -112,12 +116,25 @@ class FuegoDaemonClient {
     required String amount,
     required String price,
   }) async {
-    return _jsonRpc('place_limit_order', {
+    return _walletRpc('place_limit_order', {
       'side': sellXfg ? 'sell' : 'buy',
       'asset': 'XFG',
       'amount': amount,
       'price': price,
     });
+  }
+
+  Future<Map<String, dynamic>> cancelLimitOrder(String orderId) =>
+      _walletRpc('cancel_limit_order', {'order_id': orderId});
+
+  Future<Map<String, dynamic>> withdrawLimitOrder(String orderId) =>
+      _walletRpc('withdraw_limit_order', {'order_id': orderId});
+
+  Future<List<Map<String, dynamic>>> getMyLimitOrders() async {
+    final result = await _walletRpc('get_my_limit_orders', {});
+    final orders = result['orders'];
+    if (orders is! List) throw DaemonException('order list missing');
+    return orders.cast<Map<String, dynamic>>();
   }
 
   /// Get orderbook depth from fuegod
@@ -134,27 +151,46 @@ class FuegoDaemonClient {
 
   // ── Private helpers ──
 
-  Future<Map<String, dynamic>> _jsonRpc(
+  Future<Map<String, dynamic>> _walletRpc(
     String method,
     Map<String, dynamic> params,
   ) async {
+    final data = await _walletPost('/json_rpc', {
+      'jsonrpc': '2.0',
+      'id': DateTime.now().millisecondsSinceEpoch,
+      'method': method,
+      'params': params,
+    });
+    final error = data['error'];
+    if (error != null) {
+      throw DaemonException(
+        error is Map ? '${error['message']}' : error.toString(),
+      );
+    }
+    final result = data['result'];
+    if (result is! Map<String, dynamic>) {
+      throw DaemonException('walletd returned no result for $method');
+    }
+    return result;
+  }
+
+  /// POSTs to the local walletd, the only place the bearer token may go.
+  Future<Map<String, dynamic>> _walletPost(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
     try {
       final response = await _dio.post(
-        '$_baseUrl/json_rpc',
-        data: json.encode({
-          'jsonrpc': '2.0',
-          'id': DateTime.now().millisecondsSinceEpoch,
-          'method': method,
-          'params': params,
-        }),
+        'http://127.0.0.1:$walletPort$path',
+        data: json.encode(body),
+        options: Options(
+          headers: WalletdAuth.headers(),
+          followRedirects: false,
+        ),
       );
-      final data = response.data as Map<String, dynamic>;
-      if (data.containsKey('error')) {
-        throw DaemonException(data['error']['message'] as String);
-      }
-      return data['result'] as Map<String, dynamic>? ?? {};
+      return response.data as Map<String, dynamic>;
     } on DioException catch (e) {
-      throw DaemonException('Daemon request failed: ${e.message}');
+      throw DaemonException('Wallet request $path failed: ${e.message}');
     }
   }
 

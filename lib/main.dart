@@ -83,6 +83,7 @@ late final FuegoDaemonClient daemon = FuegoDaemonClient(
 late final hearth.FuegoDaemonClient hearthClient = hearth.FuegoDaemonClient(
   host: nodeConnection.remoteHost,
   networkConfig: _activeConfig,
+  walletPort: _backendPort,
 );
 
 void _logDebug(String message) {
@@ -112,7 +113,10 @@ Future<void> _startBackend() async {
     daemon.updateNode(ep.chainHost, newPort: ep.chainPort);
     // Wallet calls always go to the local proxy; without one, ep.walletPort is the
     // remote chain port and must not replace it.
-    if (ep.proxyRunning) daemon.walletPort = ep.walletPort;
+    if (ep.proxyRunning) {
+      daemon.walletPort = ep.walletPort;
+      hearthClient.walletPort = ep.walletPort;
+    }
     hearthClient.updateNode(ep.chainHost, port: ep.chainPort);
     unawaited(PriceHistoryService().markLaunch(daemon.getBlockTimestamp));
   });

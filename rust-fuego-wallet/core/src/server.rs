@@ -1381,7 +1381,8 @@ pub async fn run_server(
         .route("/scan_balance", post(scan_balance_handler))
         // HEARTH AMM REST proxy
         .route("/amm_pool_info", get(fuegod_get))
-        .route("/amm_quote", get(fuegod_get))
+        .route("/amm_quote", post(fuegod_post))
+        .route("/get_limit_orders", post(fuegod_post))
         .route("/heat_metrics", get(fuegod_get))
         .route("/get_fuego_price", get(fuegod_get))
         // Orderbook REST proxy
