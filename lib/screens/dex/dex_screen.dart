@@ -771,7 +771,7 @@ class _DexScreenState extends State<DexScreen>
           Expanded(
             flex: 2,
             child: Text(
-              o.rateNum > 0 ? (o.rate).toStringAsFixed(4) : '--',
+              formatCoinPerXfg(o.rate),
               style: const TextStyle(
                 color: AppTheme.primaryColor,
                 fontSize: 11,
@@ -816,7 +816,7 @@ class _DexScreenState extends State<DexScreen>
     final confirmed = await _requireTypedConfirmation(
       title: 'Cancel offer',
       details:
-          'Remove ${(offer.amount / 1e7).toStringAsFixed(2)} XFG @ ${offer.rate.toStringAsFixed(4)}?',
+          'Remove ${formatXfg(offer.amount)} XFG @ ${formatCoinPerXfg(offer.rate)}?',
       action: 'Cancel Offer',
       destructive: true,
     );
@@ -836,9 +836,9 @@ class _DexScreenState extends State<DexScreen>
   }
 
   void _fillOffer(SwapOfferSdk offer) {
-    _amountController.text = (offer.amount / 1e7).toStringAsFixed(4);
+    _amountController.text = formatXfg(offer.amount);
     _rateController.text = offer.rateNum > 0
-        ? offer.rate.toStringAsFixed(4)
+        ? formatCoinPerXfg(offer.rate)
         : '';
     // Record the tapped offer so REQUEST SWAP targets exactly this offer.
     context.read<DexCubit>().selectOffer(offer);
@@ -882,13 +882,10 @@ class _DexScreenState extends State<DexScreen>
           child: Column(
             children: [
               _offerDetailRow('Pair', offer.pairLabel),
-              _offerDetailRow(
-                'Remaining',
-                '${(offer.amount / 1e7).toStringAsFixed(4)} XFG',
-              ),
+              _offerDetailRow('Remaining', '${formatXfg(offer.amount)} XFG'),
               _offerDetailRow(
                 'Rate',
-                '${offer.rate.toStringAsFixed(6)} ${offer.pair.ticker}/XFG',
+                '${formatCoinPerXfg(offer.rate)} ${offer.pair.ticker}/XFG',
               ),
               _offerDetailRow(
                 'XFG per ${offer.pair.ticker}',
@@ -1328,7 +1325,7 @@ class _DexScreenState extends State<DexScreen>
   static String _tradeRate(SwapTradeSdk trade) {
     final rate = trade.counterpartyPerXfg;
     if (rate == null) return '--';
-    return '${rate.toStringAsFixed(rate >= 1 ? 4 : 8)} ${trade.pair.ticker}';
+    return '${formatCoinPerXfg(rate)} ${trade.pair.ticker}';
   }
 
   static String _tradeDate(SwapTradeSdk trade) {

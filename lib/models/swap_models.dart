@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'erc20_token.dart';
 import 'swap_pair_catalog.g.dart';
 
@@ -286,6 +288,14 @@ class SwapStatusSdk {
     createdAt: j['createdAt'] as int? ?? j['created_at'] as int? ?? 0,
     updatedAt: j['updatedAt'] as int? ?? j['updated_at'] as int? ?? 0,
   );
+}
+
+/// A coin-per-XFG rate with six significant digits and at least four decimals,
+/// so a BTC rate near 0.000002 never reads or prefills as 0.0000.
+String formatCoinPerXfg(double rate) {
+  if (!rate.isFinite || rate <= 0) return '--';
+  final magnitude = (math.log(rate) / math.ln10).floor();
+  return rate.toStringAsFixed((5 - magnitude).clamp(4, 20));
 }
 
 /// A completed swap from fuegod `/getswaptrades` (suite `swap_trade_rpc_entry`).

@@ -1,5 +1,24 @@
 # CHANGELOG.agent.md
 
+## [2026-12-25] Full send address, exact swap rates
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| CHECK-1 | The send confirm step shows the whole recipient address instead of the first 15 and last 10 characters | agent | 2026-12-25 | DONE |
+| CHECK-2 | An OpenAlias must be resolved before the confirm step. Before this, an alias could resolve behind the dialog, so the address sent to was never the one confirmed | agent | 2026-12-25 | DONE |
+| CHECK-3 | Swap rates carry six significant digits, and a tapped offer fills its exact XFG amount. Four decimals showed and prefilled BTC rates as 0.0000 | agent | 2026-12-25 | DONE |
+
+Built on `fix/hearth-prices-and-launch-point`.
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | 0 errors / 0 warnings |
+| `dart format --set-exit-if-changed` (changed files) | clean |
+| `flutter test` | 216/216 passed |
+| Mutation check | 3 of 3 deliberate breaks failed the tests |
+| Guardian review | 1 finding fixed: the alias case in CHECK-2 |
+
 ## [2026-12-25] Hearth prices, HEAT value, swap history and the launch point
 
 | # | Task | Owner | Date | Status |

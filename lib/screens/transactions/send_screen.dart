@@ -115,6 +115,14 @@ class _SendScreenState extends State<SendScreen> {
 
     final wallet = context.read<WalletCubit>().state;
     final address = _addressController.text.trim();
+    if (address.contains('@')) {
+      setState(
+        () => _errorMessage =
+            'Resolving the alias. Check the address, then send again.',
+      );
+      _resolveOpenAlias();
+      return;
+    }
     final amountStr = _amountController.text.trim();
     final amount = double.tryParse(amountStr) ?? 0;
     final coin = _isHeat ? 'ΗΞΔŦ' : 'XFG';
@@ -153,11 +161,18 @@ class _SendScreenState extends State<SendScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _confirmRow(
+              const Text(
                 'Recipient',
-                address.length > 30
-                    ? '${address.substring(0, 15)}...${address.substring(address.length - 10)}'
-                    : address,
+                style: TextStyle(color: AppTheme.textMuted, fontSize: 13),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                address,
+                style: TextStyle(
+                  color: AppTheme.textPrimary,
+                  fontSize: 14,
+                  fontFamily: AppTheme.numberFontFamily,
+                ),
               ),
               const SizedBox(height: 8),
               _confirmRow('Amount', '${amount.toStringAsFixed(7)} $coin'),
