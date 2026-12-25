@@ -11,6 +11,7 @@
 | HEARTH-4 | Reproduced: after fuegod answered `Failed`, the reserved inputs stayed in the persisted spent set, so HEAT and deposit outputs never became spendable again. Reservations are now a separate, unpersisted set rebuilt from the pending list, released only on `Failed`. XFG coin selection and legacy sweep now skip reserved and spent outputs. | claude | 2026-12-25 | DONE |
 | HEARTH-5 | The Hearth client posts quotes, swaps, limit order calls and liquidity calls to walletd on 127.0.0.1 with its bearer token; none goes to the chain host. walletd forwards `/amm_quote` and `/get_limit_orders` as POSTs. | claude | 2026-12-25 | DONE |
 | HEARTH-6 | Hearth screen and liquidity dialogs: exact 7-decimal parsing; a quote holds its side and input, dies on any edit or after 30 s and is what Confirm sends, with the minimum at 1% below it shown; every action has a confirm step, a locked button while sending and a visible result; the book comes from `/get_limit_orders`; My Orders has Withdraw and Cancel; limit Buy is hidden; forms are closed before activation (mainnet 1,111,111, testnet 30) or without a height. | claude | 2026-12-25 | DONE |
+| HEARTH-6a | Every walletd Hearth path (mint, swap, LP, limit orders) built rings of 5. suite requires ring 8 or more from block major 10 on mainnet and accepts any size on testnet, so mainnet mempools would have rejected all of them. They now use suite's own minimum mixin, 8. | claude | 2026-12-25 | DONE |
 
 ## [2026-12-25] Full send address, exact swap rates
 

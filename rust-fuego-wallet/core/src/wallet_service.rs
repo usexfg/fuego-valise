@@ -19,6 +19,9 @@ use zeroize::Zeroize;
 /// Default ring size when the caller does not specify one (C++ API default
 /// mixIn is 4).
 const DEFAULT_MIXIN: usize = 4;
+/// Hearth transactions use suite's MIN_TX_MIXIN_SIZE_V10: a mainnet mempool
+/// refuses smaller rings.
+const HEARTH_MIXIN: usize = 8;
 /// Inputs per sweep transaction; keeps a sweep of many small outputs under the size limit.
 const MAX_SWEEP_INPUTS: usize = 50;
 /// CryptoNoteConfig.h SWAP_FEE_RATE_BPS / SWAP_FEE_RATE_DIVISOR (AFK taker fee).
@@ -1005,7 +1008,7 @@ impl WalletService {
         let found: u64 = selected.iter().map(|u| u.amount).sum();
         let change = found.checked_sub(xfg_burned).and_then(|v| v.checked_sub(fee)).ok_or("amount underflow")?;
 
-        let mixin = DEFAULT_MIXIN;
+        let mixin = HEARTH_MIXIN;
         let amounts: Vec<u64> = selected.iter().map(|u| u.amount).collect();
         let groups = self.daemon.get_random_outs(&amounts, (mixin + 1) as u64).await?;
         let mut decoys: Vec<Vec<DecoyEntry>> = Vec::with_capacity(selected.len());
@@ -1103,7 +1106,7 @@ impl WalletService {
     ) -> std::result::Result<String, String> {
         let output = self.priced_swap(direction, input_amount, min_output).await?;
         let fee = MINIMUM_FEE;
-        let mixin = DEFAULT_MIXIN;
+        let mixin = HEARTH_MIXIN;
 
         if direction == 0 {
             let keys = self.wallet.lock().unwrap().wallet_keys();
@@ -1258,7 +1261,7 @@ impl WalletService {
         }
 
         let fee = MINIMUM_FEE;
-        let mixin = DEFAULT_MIXIN;
+        let mixin = HEARTH_MIXIN;
         let keys = self.wallet.lock().unwrap().wallet_keys();
 
         // XFG side: select key inputs for amount_xfg + fee.
@@ -1405,7 +1408,7 @@ impl WalletService {
             self.lp_remove_payout(lp_shares, min_xfg, min_heat).await?;
 
         let fee = MINIMUM_FEE;
-        let mixin = DEFAULT_MIXIN;
+        let mixin = HEARTH_MIXIN;
         let keys = self.wallet.lock().unwrap().wallet_keys();
 
         let lp: Vec<fuego_sdk::scanner::CommitmentEntry> = self
@@ -2469,5 +2472,46 @@ mod hearth_tests {
         assert_eq!(spendable_heat_after_broadcast("OK").await, 0);
         assert_eq!(spendable_heat_after_broadcast("Not relayed").await, 0);
         assert_eq!(spendable_heat_after_broadcast("Rate limit exceeded").await, 0);
+    }
+
+    fn key_output(amount: u64) -> fuego_sdk::scanner::UtxoEntry {
+        fuego_sdk::scanner::UtxoEntry {
+            amount,
+            output_key: [1; 32],
+            secret_key: [2; 32],
+            key_image: [3; 32],
+            global_index: 4,
+            tx_hash: [5; 32],
+            output_position: 0,
+            block_height: 1,
+        }
+    }
+
+    #[tokio::test]
+    async fn hearth_rings_meet_the_mainnet_minimum() {
+        let fuegod = MockFuegod::start(pool_replies).await;
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = service(&fuegod.url, &dir);
+        {
+            let guard = wallet.wallet.lock().unwrap();
+            let mut snapshot = guard.snapshot_state();
+            snapshot.utxos.push(key_output(20 * COIN));
+            snapshot.commitments.push(heat_output([8; 32]));
+            guard.restore_state(&snapshot);
+        }
+
+        let _ = wallet.amm_swap(0, 10 * COIN, 1).await;
+        let _ = wallet.amm_swap(1, 5 * COIN, 1).await;
+
+        let sent = fuegod.requests();
+        let body_of = |target: &str| sent.iter().find(|r| r.target == target).map(|r| r.raw.clone());
+        assert_eq!(
+            body_of("/getrandom_outs.bin"),
+            Some(fuego_sdk::serialization::get_random_outs_request(&[20 * COIN], 9))
+        );
+        assert_eq!(
+            body_of("/getrandom_commitment_outs.bin"),
+            Some(fuego_sdk::serialization::get_random_commitment_outs_request(5 * COIN, 9, 0))
+        );
     }
 }

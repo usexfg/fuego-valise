@@ -9,7 +9,7 @@ use fuego_sdk::transaction_builder::{
 };
 use rand::{rngs::ThreadRng, RngCore};
 
-use super::{WalletService, DEFAULT_MIXIN};
+use super::{WalletService, HEARTH_MIXIN};
 use crate::daemon::LimitOrder;
 
 const COIN: u64 = 10_000_000;
@@ -78,7 +78,7 @@ impl WalletService {
             .select_for_send(amount, &mut rand::thread_rng())
             .map_err(|e| format!("coin selection: {e}"))?;
         Ok(FeeInputs {
-            decoys: self.fetch_decoys(&selected, DEFAULT_MIXIN).await?,
+            decoys: self.fetch_decoys(&selected, HEARTH_MIXIN).await?,
             key_images: selected.iter().map(|u| u.key_image).collect(),
             inputs: selected.iter().map(|u| u.into()).collect(),
         })
@@ -115,7 +115,7 @@ impl WalletService {
         let built = build_place_order_transaction(
             &funding.inputs,
             &funding.decoys,
-            DEFAULT_MIXIN,
+            HEARTH_MIXIN,
             side,
             amount,
             target_price,

@@ -8,6 +8,7 @@ pub struct Recorded {
     pub method: String,
     pub target: String,
     pub body: serde_json::Value,
+    pub raw: Vec<u8>,
 }
 
 /// Matches the whole request target, query included, as fuegod does.
@@ -80,6 +81,7 @@ async fn read_request(stream: &mut TcpStream) -> Option<Recorded> {
             method: request_line.next()?.to_string(),
             target: request_line.next()?.to_string(),
             body: serde_json::from_slice(&raw[split + 4..]).unwrap_or(serde_json::Value::Null),
+            raw: raw[split + 4..].to_vec(),
         });
     }
 }
