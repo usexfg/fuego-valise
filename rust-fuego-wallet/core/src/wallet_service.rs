@@ -1032,7 +1032,7 @@ impl WalletService {
             xfg_burned,
             heat_minted,
             change,
-            &keys.view_public,
+            &keys.view_secret,
             (&keys.spend_public, &keys.view_public),
             fee,
             &mut rand::thread_rng(),
@@ -1341,7 +1341,7 @@ impl WalletService {
             shares,
             xfg_change,
             heat_change,
-            &keys.view_public,
+            &keys.view_secret,
             (&keys.spend_public, &keys.view_public),
             fee,
             &mut rand::thread_rng(),
@@ -1353,6 +1353,34 @@ impl WalletService {
         self.broadcast_built(built, key_images).await
     }
 
+    /// What the pool pays for `lp_shares` now (ammGetWithdrawalAmounts). The
+    /// transaction declares these amounts, so consensus pays exactly them.
+    async fn lp_remove_payout(
+        &self,
+        lp_shares: u64,
+        min_xfg: u64,
+        min_heat: u64,
+    ) -> std::result::Result<(u64, u64), String> {
+        if lp_shares == 0 {
+            return Err("shares must be > 0".into());
+        }
+        let (reserve_xfg, reserve_heat, total_lp_shares, _spot) =
+            self.daemon.amm_pool_full().await?;
+        if lp_shares > total_lp_shares {
+            return Err("shares exceed the pool's share supply".into());
+        }
+        let share_of =
+            |reserve: u64| (lp_shares as u128 * reserve as u128 / total_lp_shares as u128) as u64;
+        let (xfg, heat) = (share_of(reserve_xfg), share_of(reserve_heat));
+        if xfg < min_xfg || heat < min_heat {
+            return Err(format!("withdrawal below minimum: {xfg} XFG / {heat} HEAT"));
+        }
+        if xfg <= MINIMUM_FEE || heat == 0 {
+            return Err("withdrawal does not cover the XFG fee".into());
+        }
+        Ok((xfg, heat))
+    }
+
     /// Hearth LP remove: burn LP shares, withdraw proportional reserves
     /// (ammGetWithdrawalAmounts, AmmPool.cpp).
     pub async fn lp_remove(
@@ -1361,22 +1389,8 @@ impl WalletService {
         min_xfg: u64,
         min_heat: u64,
     ) -> std::result::Result<String, String> {
-        if lp_shares == 0 {
-            return Err("shares must be > 0".into());
-        }
-        let (reserve_xfg, reserve_heat, total_lp_shares, _spot) =
-            self.daemon.amm_pool_full().await?;
-        if total_lp_shares == 0 {
-            return Err("pool has no LP shares".into());
-        }
-        let amount_xfg = (lp_shares as u128 * reserve_xfg as u128 / total_lp_shares as u128) as u64;
-        let amount_heat = (lp_shares as u128 * reserve_heat as u128 / total_lp_shares as u128) as u64;
-        if amount_xfg < min_xfg || amount_heat < min_heat {
-            return Err(format!(
-                "withdrawal below minimum: {} XFG / {} HEAT",
-                amount_xfg, amount_heat
-            ));
-        }
+        let (payout_xfg, payout_heat) =
+            self.lp_remove_payout(lp_shares, min_xfg, min_heat).await?;
 
         let fee = MINIMUM_FEE;
         let mixin = DEFAULT_MIXIN;
@@ -1437,11 +1451,9 @@ impl WalletService {
             &decoys,
             mixin,
             lp_shares,
-            min_xfg,
-            min_heat,
-            amount_xfg,
-            amount_heat,
-            &keys.view_public,
+            payout_xfg,
+            payout_heat,
+            &keys.view_secret,
             (&keys.spend_public, &keys.view_public),
             fee,
             &mut rand::thread_rng(),
@@ -2372,5 +2384,20 @@ mod hearth_tests {
         assert!(wallet.priced_swap(0, input, net + 1).await.unwrap_err().contains("below min_output"));
         assert!(wallet.priced_swap(0, input, 0).await.unwrap_err().contains("min_output must be"));
         assert!(wallet.priced_swap(0, 3_500 * COIN, 1).await.unwrap_err().contains("per-block limit"));
+    }
+
+    #[tokio::test]
+    async fn lp_remove_pays_the_share_of_the_reserves_or_refuses() {
+        let fuegod = MockFuegod::start(|target, _| (target == "/amm_pool_info").then(|| json!({
+            "status": "OK", "reserve_xfg": 800 * COIN, "reserve_heat": 100 * COIN,
+            "total_lp_shares": 1_000, "spot_price": 1
+        })))
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = service(&fuegod.url, &dir);
+
+        assert_eq!(wallet.lp_remove_payout(100, 1, 1).await.unwrap(), (80 * COIN, 10 * COIN));
+        assert!(wallet.lp_remove_payout(100, 80 * COIN + 1, 0).await.unwrap_err().contains("below minimum"));
+        assert!(wallet.lp_remove_payout(1_001, 0, 0).await.unwrap_err().contains("share supply"));
     }
 }

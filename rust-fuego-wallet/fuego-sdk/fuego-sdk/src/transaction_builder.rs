@@ -1317,23 +1317,26 @@ pub fn build_lp_add_transaction(
 }
 
 /// Build and sign an LP remove: LP commitment inputs burned, outputs XFG
-/// key change + HEAT commitments, 0xF8 auth declaring shares and minimums.
+/// key outputs + HEAT commitments. The 0xF8 auth declares exactly what the
+/// pool pays out; the XFG fee comes out of `payout_xfg`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_lp_remove_transaction(
     deposits: &[CommitmentDeposit],
     decoys: &[Vec<(u32, [u8; 32])>],
     ring_size: usize,
     lp_shares_burned: u64,
-    min_xfg: u64,
-    min_heat: u64,
-    xfg_out: u64,
-    heat_out: u64,
+    payout_xfg: u64,
+    payout_heat: u64,
     view_secret: &[u8; 32],
     change_keys: (&[u8; 32], &[u8; 32]),
     fee: u64,
     rng: &mut impl RngCore,
 ) -> Result<BuiltTransaction> {
     let (spend_pub, view_pub_dest) = change_keys;
+    let xfg_out = payout_xfg.checked_sub(fee).ok_or(SdkError::InsufficientFunds {
+        need: fee,
+        have: payout_xfg,
+    })?;
     let (chunks, dust) = decompose_change(xfg_out, DEFAULT_DUST_THRESHOLD);
     let mut key_dests: Vec<BuildDestination> = Vec::with_capacity(chunks.len() + 1);
     for chunk in chunks {
@@ -1352,7 +1355,7 @@ pub fn build_lp_remove_transaction(
     }
 
     let mut commitment_dests = Vec::new();
-    for bill in decompose_heat_into_bills(heat_out) {
+    for bill in decompose_heat_into_bills(payout_heat) {
         commitment_dests.push(BuildCommitmentDestination {
             amount: bill,
             term: HEAT_TERM,
@@ -1362,7 +1365,7 @@ pub fn build_lp_remove_transaction(
     }
 
     let mut extra = Vec::new();
-    add_lp_remove_auth_extra(&mut extra, lp_shares_burned, min_xfg, min_heat);
+    add_lp_remove_auth_extra(&mut extra, lp_shares_burned, payout_xfg, payout_heat);
 
     build_commitment_spend_transaction(
         deposits,

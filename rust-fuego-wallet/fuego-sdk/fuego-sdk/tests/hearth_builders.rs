@@ -4,7 +4,7 @@
 use fuego_crypto::ring::{generate_key_image, hash_to_scalar, secret_key_to_public_key};
 use fuego_sdk::serialization::{OutputTarget, HEAT_TERM};
 use fuego_sdk::transaction_builder::{
-    build_swap_heat_to_xfg_transaction, BuiltTransaction, CommitmentDeposit, MINIMUM_FEE,
+    build_lp_remove_transaction, build_swap_heat_to_xfg_transaction, BuiltTransaction, CommitmentDeposit, MINIMUM_FEE,
 };
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -79,4 +79,28 @@ fn heat_to_xfg_pays_the_fee_from_the_xfg_received() {
 
     assert_eq!(key_total(&built), 20 * COIN - MINIMUM_FEE);
     assert_eq!(commitment_total(&built, HEAT_TERM), 2 * COIN);
+}
+
+#[test]
+fn lp_remove_declares_the_payout_and_takes_the_fee_from_it() {
+    let (spend, view, view_secret) = wallet();
+    let built = build_lp_remove_transaction(
+        &[deposit(100, 1, 7)],
+        &[ring()],
+        1,
+        100,
+        80 * COIN,
+        10 * COIN,
+        &view_secret,
+        (&spend, &view),
+        MINIMUM_FEE,
+        &mut StdRng::seed_from_u64(1),
+    )
+    .unwrap();
+
+    assert_eq!(key_total(&built), 80 * COIN - MINIMUM_FEE);
+    assert_eq!(commitment_total(&built, HEAT_TERM), 10 * COIN);
+    let auth = &built.tx.prefix.extra[33..];
+    assert_eq!(auth[9..17], (80 * COIN).to_le_bytes());
+    assert_eq!(auth[17..25], (10 * COIN).to_le_bytes());
 }
