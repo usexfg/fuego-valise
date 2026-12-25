@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../core/constants.dart';
+import '../../models/hearth_orders.dart';
 import '../../models/heat_amm.dart';
+import '../../models/network_config.dart';
 import '../../services/fuego_daemon_client.dart';
 
 enum OrderType { market, limit }
@@ -11,9 +14,17 @@ class HearthState {
 
   /// USD per HEAT as the daemon reports it. Null leaves dollar figures blank.
   final double? heatUsd;
-  final AmmQuote? quote;
+  final HearthQuote? quote;
+  final bool isQuoting;
   final OrderBookState? orderBookState;
+
+  /// Null until walletd has answered for an open wallet.
+  final List<MyLimitOrder>? myOrders;
   final OrderType orderType;
+
+  /// Next block number; null when the chain has not reported one.
+  final int? height;
+  final int activationHeight;
   final String? error;
 
   const HearthState({
@@ -21,17 +32,24 @@ class HearthState {
     this.pool,
     this.heatUsd,
     this.quote,
+    this.isQuoting = false,
     this.orderBookState,
+    this.myOrders,
     this.orderType = OrderType.market,
+    this.height,
+    this.activationHeight = heatLaunchHeight,
     this.error,
   });
+
+  bool get tradingOpen => height != null && height! >= activationHeight;
 
   HearthState copyWith({
     bool? isLoading,
     PoolInfo? pool,
     double? heatUsd,
-    AmmQuote? quote,
+    bool? isQuoting,
     OrderBookState? orderBookState,
+    List<MyLimitOrder>? myOrders,
     OrderType? orderType,
     String? error,
   }) => HearthState(
@@ -39,36 +57,100 @@ class HearthState {
     pool: pool ?? this.pool,
     heatUsd: heatUsd ?? this.heatUsd,
     quote: quote,
+    isQuoting: isQuoting ?? this.isQuoting,
     orderBookState: orderBookState ?? this.orderBookState,
+    myOrders: myOrders ?? this.myOrders,
     orderType: orderType ?? this.orderType,
+    height: height,
+    activationHeight: activationHeight,
+    error: error,
+  );
+
+  HearthState withQuote(HearthQuote? next) => HearthState(
+    isLoading: isLoading,
+    pool: pool,
+    heatUsd: heatUsd,
+    quote: next,
+    orderBookState: orderBookState,
+    myOrders: myOrders,
+    orderType: orderType,
+    height: height,
+    activationHeight: activationHeight,
+  );
+
+  /// The book, orders and height as last read: a failed read clears them.
+  HearthState withChain({
+    required int? height,
+    required int activationHeight,
+    required OrderBookState? orderBookState,
+    required List<MyLimitOrder>? myOrders,
+  }) => HearthState(
+    isLoading: isLoading,
+    pool: pool,
+    heatUsd: heatUsd,
+    quote: quote,
+    isQuoting: isQuoting,
+    orderBookState: orderBookState,
+    myOrders: myOrders,
+    orderType: orderType,
+    height: height,
+    activationHeight: activationHeight,
     error: error,
   );
 }
 
 class HearthCubit extends Cubit<HearthState> {
   final FuegoDaemonClient _daemon;
+  final DateTime Function() _now;
+  Timer? _quoteExpiry;
+  int _quoteRequest = 0;
 
-  HearthCubit(this._daemon) : super(const HearthState());
+  HearthCubit(this._daemon, {DateTime Function()? now})
+    : _now = now ?? DateTime.now,
+      super(const HearthState());
+
+  int get _activationHeight =>
+      _daemon.networkConfig.type == NetworkType.testnet
+      ? testnetHeatLaunchHeight
+      : heatLaunchHeight;
 
   Future<void> loadPool() async {
+    dropQuote();
     emit(state.copyWith(isLoading: true));
     try {
+      final chain = _readChain();
       final heatUsdReply = _orNull(_daemon.getHeatUsd);
-      final orderBookReply = _orNull(_daemon.getOrderbookState);
       final pool = await _daemon.getPoolInfo();
       final heatUsd = await heatUsdReply;
-      final orderBookState = await orderBookReply;
-      emit(
-        state.copyWith(
-          isLoading: false,
-          pool: pool,
-          heatUsd: heatUsd,
-          orderBookState: orderBookState,
-        ),
-      );
+      await chain;
+      emit(state.copyWith(isLoading: false, pool: pool, heatUsd: heatUsd));
     } catch (e) {
       emit(state.copyWith(isLoading: false, error: e.toString()));
     }
+  }
+
+  /// Re-reads everything a trade changes, leaving the screen in place.
+  Future<void> refresh() async {
+    final chain = _readChain();
+    final pool = await _orNull(_daemon.getPoolInfo);
+    await chain;
+    if (!isClosed) emit(state.copyWith(pool: pool));
+  }
+
+  Future<void> _readChain() async {
+    final height = _orNull(_daemon.getNetworkHeight);
+    final book = _orNull(_daemon.getOrderbookState);
+    final orders = _orNull(_daemon.getMyLimitOrders);
+    final next = (await height, await book, await orders);
+    if (isClosed) return;
+    emit(
+      state.withChain(
+        height: next.$1,
+        activationHeight: _activationHeight,
+        orderBookState: next.$2,
+        myOrders: next.$3,
+      ),
+    );
   }
 
   static Future<T?> _orNull<T>(Future<T?> Function() request) async {
@@ -80,58 +162,85 @@ class HearthCubit extends Cubit<HearthState> {
   }
 
   void setOrderType(OrderType type) {
-    emit(state.copyWith(orderType: type, quote: null));
+    dropQuote();
+    emit(state.copyWith(orderType: type));
   }
 
-  Future<void> getQuote({required bool sellXfg, required String amount}) async {
+  /// Forgets the shown quote and any reply still on its way.
+  void dropQuote() {
+    _quoteRequest++;
+    _quoteExpiry?.cancel();
+    if (state.quote != null || state.isQuoting) emit(state.withQuote(null));
+  }
+
+  Future<void> getQuote({required bool sellXfg, required int amount}) async {
+    dropQuote();
+    final request = _quoteRequest;
+    emit(state.copyWith(isQuoting: true));
     try {
       final quote = await _daemon.getAmmQuote(sellXfg: sellXfg, amount: amount);
-      emit(state.copyWith(quote: quote));
+      if (isClosed || request != _quoteRequest) return;
+      emit(state.withQuote(quote));
+      _quoteExpiry = Timer(HearthQuote.lifetime, dropQuote);
     } catch (e) {
-      emit(state.copyWith(error: e.toString()));
+      if (isClosed || request != _quoteRequest) return;
+      emit(state.copyWith(isQuoting: false, error: e.toString()));
     }
   }
 
-  Future<Map<String, dynamic>> executeSwap({
-    required bool sellXfg,
-    required String inputAmount,
-    required String minOutput,
-  }) {
-    return _daemon.swap(
-      sellXfg: sellXfg,
-      inputAmount: inputAmount,
-      minOutput: minOutput,
+  /// Sends exactly the trade [quote] priced, while it is still fresh.
+  Future<String> executeSwap(HearthQuote quote) {
+    if (_now().difference(quote.fetchedAt) >= HearthQuote.lifetime) {
+      throw DaemonException('Quote expired. Fetch a new one.');
+    }
+    return _send(
+      _daemon.swap(
+        sellXfg: quote.sellXfg,
+        inputAmount: quote.input,
+        minOutput: quote.minOutput,
+      ),
     );
   }
 
-  Future<Map<String, dynamic>> placeLimitOrder({
-    required bool sellXfg,
-    required String amount,
-    required String price,
-  }) {
-    return _daemon.placeLimitOrder(
-      sellXfg: sellXfg,
-      amount: amount,
-      price: price,
-    );
+  Future<String> placeSellOrder({required int amount, required String price}) =>
+      _send(_daemon.placeSellOrder(amount: amount, price: price));
+
+  Future<String> cancelLimitOrder(String orderId) =>
+      _send(_daemon.cancelLimitOrder(orderId));
+
+  Future<String> withdrawLimitOrder(String orderId) =>
+      _send(_daemon.withdrawLimitOrder(orderId));
+
+  Future<String> addLiquidity({
+    required int xfgAmount,
+    required int heatAmount,
+  }) => _send(
+    _daemon.addLiquidity(xfgAmount: xfgAmount, heatAmount: heatAmount),
+  );
+
+  Future<String> removeLiquidity({
+    required int shares,
+    required int minXfg,
+    required int minHeat,
+  }) => _send(
+    _daemon.removeLiquidity(shares: shares, minXfg: minXfg, minHeat: minHeat),
+  );
+
+  /// The transaction id of a sent action.
+  Future<String> _send(Future<Map<String, dynamic>> action) async {
+    final result = await action;
+    final txHash = result['txHash'] ?? result['tx_hash'];
+    if (txHash is! String) {
+      throw DaemonException('walletd returned no transaction id');
+    }
+    dropQuote();
+    unawaited(refresh());
+    return txHash;
   }
 
-  Future<Map<String, dynamic>> addLiquidity({
-    required String xfgAmount,
-    required String heatAmount,
-  }) {
-    return _daemon.addLiquidity(xfgAmount: xfgAmount, heatAmount: heatAmount);
-  }
-
-  Future<Map<String, dynamic>> removeLiquidity({
-    required String shares,
-    required String minXfg,
-    required String minHeat,
-  }) {
-    return _daemon.removeLiquidity(
-      shares: shares,
-      minXfg: minXfg,
-      minHeat: minHeat,
-    );
+  @override
+  Future<void> close() {
+    _quoteExpiry?.cancel();
+    return super.close();
   }
 }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import '../models/network_config.dart';
 import '../models/heat_amm.dart';
+import '../models/hearth_orders.dart';
 import '../models/portfolio.dart' show FuegoPrice;
 import 'walletd_auth.dart';
 
@@ -50,15 +51,23 @@ class FuegoDaemonClient {
   // ── Hearth AMM ──
 
   /// Get a swap quote from the Hearth AMM
-  Future<AmmQuote> getAmmQuote({
+  Future<HearthQuote> getAmmQuote({
     required bool sellXfg,
-    required String amount,
+    required int amount,
   }) async {
-    final result = await _walletPost('/amm_quote', {
-      'input_amount': int.tryParse(amount) ?? 0,
+    final reply = await _walletPost('/amm_quote', {
+      'input_amount': amount,
       'direction': sellXfg ? 0 : 1,
     });
-    return AmmQuote.fromJson(result);
+    if (reply['status'] != 'OK') {
+      throw DaemonException('quote refused: ${reply['status'] ?? reply['error']}');
+    }
+    return HearthQuote.fromReply(
+      reply,
+      sellXfg: sellXfg,
+      input: amount,
+      fetchedAt: DateTime.now(),
+    );
   }
 
   /// Get pool information: reserves, spot price, total LP shares
@@ -76,53 +85,43 @@ class FuegoDaemonClient {
   /// Execute a swap on the Hearth AMM
   Future<Map<String, dynamic>> swap({
     required bool sellXfg,
-    required String inputAmount,
-    required String minOutput,
-  }) async {
-    return _walletRpc('swap', {
-      'direction': sellXfg ? 'xfg_to_heat' : 'heat_to_xfg',
-      'input_amount': inputAmount,
-      'min_output': minOutput,
-    });
-  }
+    required int inputAmount,
+    required int minOutput,
+  }) => _walletRpc('swap', {
+    'direction': sellXfg ? 'xfg_to_heat' : 'heat_to_xfg',
+    'input_amount': inputAmount,
+    'min_output': minOutput,
+  });
 
   /// Add liquidity to the Hearth AMM pool
   Future<Map<String, dynamic>> addLiquidity({
-    required String xfgAmount,
-    required String heatAmount,
-  }) async {
-    return _walletRpc('add_liq', {
-      'xfg_amount': xfgAmount,
-      'heat_amount': heatAmount,
-    });
-  }
+    required int xfgAmount,
+    required int heatAmount,
+  }) => _walletRpc('add_liq', {
+    'xfg_amount': xfgAmount,
+    'heat_amount': heatAmount,
+  });
 
   /// Remove liquidity from the Hearth AMM pool
   Future<Map<String, dynamic>> removeLiquidity({
-    required String shares,
-    required String minXfg,
-    required String minHeat,
-  }) async {
-    return _walletRpc('remove_liq', {
-      'shares': shares,
-      'min_xfg': minXfg,
-      'min_heat': minHeat,
-    });
-  }
+    required int shares,
+    required int minXfg,
+    required int minHeat,
+  }) => _walletRpc('remove_liq', {
+    'shares': shares,
+    'min_xfg': minXfg,
+    'min_heat': minHeat,
+  });
 
-  /// Place a limit order on the Hearth orderbook
-  Future<Map<String, dynamic>> placeLimitOrder({
-    required bool sellXfg,
-    required String amount,
+  /// Escrow XFG in a sell order; [price] is the typed decimal HEAT per XFG.
+  Future<Map<String, dynamic>> placeSellOrder({
+    required int amount,
     required String price,
-  }) async {
-    return _walletRpc('place_limit_order', {
-      'side': sellXfg ? 'sell' : 'buy',
-      'asset': 'XFG',
-      'amount': amount,
-      'price': price,
-    });
-  }
+  }) => _walletRpc('place_limit_order', {
+    'side': 'sell',
+    'amount': amount,
+    'price': price,
+  });
 
   Future<Map<String, dynamic>> cancelLimitOrder(String orderId) =>
       _walletRpc('cancel_limit_order', {'order_id': orderId});
@@ -130,20 +129,34 @@ class FuegoDaemonClient {
   Future<Map<String, dynamic>> withdrawLimitOrder(String orderId) =>
       _walletRpc('withdraw_limit_order', {'order_id': orderId});
 
-  Future<List<Map<String, dynamic>>> getMyLimitOrders() async {
+  Future<List<MyLimitOrder>> getMyLimitOrders() async {
     final result = await _walletRpc('get_my_limit_orders', {});
     final orders = result['orders'];
     if (orders is! List) throw DaemonException('order list missing');
-    return orders.cast<Map<String, dynamic>>();
+    return [
+      for (final order in orders.cast<Map<String, dynamic>>())
+        MyLimitOrder.fromJson(order),
+    ];
   }
 
-  /// Get orderbook depth from fuegod
-  Future<OrderBookState> getOrderbookState({int depth = 20}) async {
-    final result = await _daemonGet(
-      '/getorderbook',
-      queryParameters: {'pair': 0, 'depth': depth},
-    );
-    return OrderBookState.fromJson(result);
+  /// Price levels of the resting Hearth limit orders.
+  Future<OrderBookState> getOrderbookState() async {
+    final reply = await _walletPost('/get_limit_orders', {
+      'active_only': true,
+      'limit': 0,
+      'offset': 0,
+    });
+    if (reply['status'] != 'OK') {
+      throw DaemonException('order book refused: ${reply['status']}');
+    }
+    return orderBookFromReply(reply);
+  }
+
+  /// Number of the next block, which is what activation rules are checked on.
+  Future<int> getNetworkHeight() async {
+    final height = (await _daemonGet('/getinfo'))['height'];
+    if (height is! int) throw DaemonException('height missing');
+    return height;
   }
 
   // ── Mining ──

@@ -19,6 +19,9 @@ const double xfgLaunchUsd = heatLaunchUsd / xfgPerHeatAtLaunch;
 /// Mainnet block that starts ΗΞΔŦ trading (suite `UPGRADE_HEIGHT_V11`).
 const int heatLaunchHeight = 1111111;
 
+/// Testnet block that starts it (suite `TESTNET_UPGRADE_HEIGHT_V11`).
+const int testnetHeatLaunchHeight = 30;
+
 /// Decimal places for XFG display.
 const int decimalPlaces = 7;
 
@@ -27,6 +30,9 @@ const int avgBlockTime = 480;
 
 /// Default transaction fee in atomic units.
 const int txFee = 8000;
+
+/// Limit order price step (suite `ORDER_PRICE_TICK`): 0.00001.
+const int orderPriceTick = atomicPerCoin ~/ 100000;
 
 /// Format atomic units to XFG string.
 String formatXfg(int atomic) {

@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../bloc/hearth/hearth_cubit.dart';
+import '../../../core/constants.dart';
+import '../../../models/heat_amm.dart';
+import '../../../utils/hearth_amount.dart';
 import '../../../utils/hearth_theme.dart';
+import 'hearth_action_dialog.dart';
 
 class AddLiquidityDialog extends StatefulWidget {
   const AddLiquidityDialog({super.key});
@@ -13,7 +17,7 @@ class AddLiquidityDialog extends StatefulWidget {
 class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
   final _xfgController = TextEditingController();
   final _heatController = TextEditingController();
-  bool _submitting = false;
+  String? _problem;
 
   @override
   void dispose() {
@@ -43,22 +47,23 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
             _dialogInput(_heatController, 'HΞ∆T Amount'),
             const SizedBox(height: 8),
             Text(
-              'Provide equal-value amounts of both tokens',
+              'Both amounts must match the pool ratio within 1%.',
               style: HearthTheme.label(size: 10, color: HearthTheme.textMuted),
             ),
+            if (_problem != null) _problemText(_problem!),
           ],
         ),
       ),
       actions: [
         TextButton(
-          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(context).pop(),
           child: Text(
             'Cancel',
             style: HearthTheme.mono(size: 12, color: HearthTheme.textSecondary),
           ),
         ),
         ElevatedButton(
-          onPressed: _submitting ? null : _submit,
+          onPressed: _submit,
           style: ElevatedButton.styleFrom(
             backgroundColor: HearthTheme.bidPrimary,
             foregroundColor: HearthTheme.textWhite,
@@ -66,16 +71,7 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
               borderRadius: BorderRadius.circular(6),
             ),
           ),
-          child: _submitting
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: HearthTheme.textWhite,
-                  ),
-                )
-              : const Text('Add'),
+          child: const Text('Add'),
         ),
       ],
     );
@@ -107,19 +103,25 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
   }
 
   Future<void> _submit() async {
-    final xfg = _xfgController.text.trim();
-    final heat = _heatController.text.trim();
-    if (xfg.isEmpty || heat.isEmpty) return;
-    setState(() => _submitting = true);
-    try {
-      await context.read<HearthCubit>().addLiquidity(
-        xfgAmount: xfg,
-        heatAmount: heat,
-      );
-      if (mounted) Navigator.of(context).pop();
-    } finally {
-      if (mounted) setState(() => _submitting = false);
+    final xfg = tryParseHearthAmount(_xfgController.text);
+    final heat = tryParseHearthAmount(_heatController.text);
+    if (xfg == null || heat == null) {
+      setState(() => _problem = _amountRule);
+      return;
     }
+    final cubit = context.read<HearthCubit>();
+    final navigator = Navigator.of(context);
+    await confirmHearthAction(
+      context,
+      title: 'Add Liquidity',
+      details: [
+        ('XFG in', formatHearthAmount(xfg)),
+        ('HΞ∆T in', formatHearthAmount(heat)),
+        ('Network fee', '${formatHearthAmount(txFee)} XFG'),
+      ],
+      send: () => cubit.addLiquidity(xfgAmount: xfg, heatAmount: heat),
+    );
+    navigator.pop();
   }
 }
 
@@ -131,10 +133,11 @@ class RemoveLiquidityDialog extends StatefulWidget {
 }
 
 class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
-  final _sharesController = TextEditingController();
+  late final _sharesController = TextEditingController()
+    ..addListener(() => setState(() {}));
   final _minXfgController = TextEditingController();
   final _minHeatController = TextEditingController();
-  bool _submitting = false;
+  String? _problem;
 
   @override
   void dispose() {
@@ -173,19 +176,21 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
             _dialogInput(_minXfgController, 'Min XFG (slippage)'),
             const SizedBox(height: 12),
             _dialogInput(_minHeatController, 'Min HΞΔŦ (slippage)'),
+            _payoutEstimate(context.watch<HearthCubit>().state.pool),
+            if (_problem != null) _problemText(_problem!),
           ],
         ),
       ),
       actions: [
         TextButton(
-          onPressed: _submitting ? null : () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(context).pop(),
           child: Text(
             'Cancel',
             style: HearthTheme.mono(size: 12, color: HearthTheme.textSecondary),
           ),
         ),
         ElevatedButton(
-          onPressed: _submitting ? null : _submit,
+          onPressed: _submit,
           style: ElevatedButton.styleFrom(
             backgroundColor: HearthTheme.askPrimary,
             foregroundColor: HearthTheme.textWhite,
@@ -193,16 +198,7 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
               borderRadius: BorderRadius.circular(6),
             ),
           ),
-          child: _submitting
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: HearthTheme.textWhite,
-                  ),
-                )
-              : const Text('Withdraw'),
+          child: const Text('Withdraw'),
         ),
       ],
     );
@@ -233,21 +229,59 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
     );
   }
 
+  Widget _payoutEstimate(PoolInfo? pool) {
+    final shares = tryParseHearthAmount(_sharesController.text);
+    if (pool == null || shares == null || shares > pool.totalLpShares) {
+      return const SizedBox.shrink();
+    }
+    final xfg = mulDiv(shares, pool.reserveXfg, pool.totalLpShares);
+    final heat = mulDiv(shares, pool.reserveHeat, pool.totalLpShares);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Text(
+        'The pool pays about ${formatHearthAmount(xfg)} XFG and '
+        '${formatHearthAmount(heat)} HΞ∆T now.',
+        style: HearthTheme.label(size: 10, color: HearthTheme.textSecondary),
+      ),
+    );
+  }
+
   Future<void> _submit() async {
-    final shares = _sharesController.text.trim();
-    final minXfg = _minXfgController.text.trim();
-    final minHeat = _minHeatController.text.trim();
-    if (shares.isEmpty) return;
-    setState(() => _submitting = true);
-    try {
-      await context.read<HearthCubit>().removeLiquidity(
+    final shares = tryParseHearthAmount(_sharesController.text);
+    final minXfg = tryParseHearthAmount(_minXfgController.text);
+    final minHeat = tryParseHearthAmount(_minHeatController.text);
+    if (shares == null || minXfg == null || minHeat == null) {
+      setState(() => _problem = _amountRule);
+      return;
+    }
+    final cubit = context.read<HearthCubit>();
+    final navigator = Navigator.of(context);
+    await confirmHearthAction(
+      context,
+      title: 'Withdraw Liquidity',
+      details: [
+        ('LP shares burned', formatHearthAmount(shares)),
+        ('At least XFG (before fee)', formatHearthAmount(minXfg)),
+        ('At least HΞ∆T', formatHearthAmount(minHeat)),
+        ('Network fee', '${formatHearthAmount(txFee)} XFG'),
+      ],
+      send: () => cubit.removeLiquidity(
         shares: shares,
         minXfg: minXfg,
         minHeat: minHeat,
-      );
-      if (mounted) Navigator.of(context).pop();
-    } finally {
-      if (mounted) setState(() => _submitting = false);
-    }
+      ),
+    );
+    navigator.pop();
   }
 }
+
+const _amountRule =
+    'Every field needs an amount above zero with at most 7 decimal places.';
+
+Widget _problemText(String text) => Padding(
+  padding: const EdgeInsets.only(top: 8),
+  child: Text(
+    text,
+    style: HearthTheme.label(size: 10, color: HearthTheme.askPrimary),
+  ),
+);

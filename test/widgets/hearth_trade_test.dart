@@ -1,0 +1,224 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fuego/bloc/hearth/hearth_cubit.dart';
+import 'package:fuego/models/hearth_orders.dart';
+import 'package:fuego/models/heat_amm.dart';
+import 'package:fuego/screens/fuego/hearth/hearth_screen.dart';
+import 'package:fuego/services/fuego_daemon_client.dart';
+import 'package:fuego/utils/hearth_amount.dart';
+
+class _Daemon extends FuegoDaemonClient {
+  int? height = 1111111;
+  DateTime quoteTime = DateTime.now();
+  Completer<void> quoteGate = Completer<void>()..complete();
+  Completer<void> swapGate = Completer<void>()..complete();
+  final swaps = <(bool, int, int)>[];
+
+  @override
+  Future<PoolInfo> getPoolInfo() async => PoolInfo.fromJson(const {
+    'reserve_xfg': 80000000000,
+    'reserve_heat': 10000000000,
+    'spot_price': 1250000,
+    'total_lp_shares': 28284271247,
+  });
+
+  @override
+  Future<double?> getHeatUsd() async => null;
+
+  @override
+  Future<int> getNetworkHeight() async =>
+      height ?? (throw DaemonException('down'));
+
+  @override
+  Future<OrderBookState> getOrderbookState() async => orderBookFromReply(const {
+    'orders': [
+      {'side': 1, 'amount': 20000000, 'target_price': 1300000},
+      {'side': 1, 'amount': 10000000, 'target_price': 1300000},
+      {'side': 0, 'amount': 1200000, 'target_price': 1200000},
+    ],
+  });
+
+  @override
+  Future<List<MyLimitOrder>> getMyLimitOrders() async => const [];
+
+  @override
+  Future<HearthQuote> getAmmQuote({
+    required bool sellXfg,
+    required int amount,
+  }) async {
+    await quoteGate.future;
+    return HearthQuote(
+      sellXfg: sellXfg,
+      input: amount,
+      output: 12359550,
+      fee: 1,
+      priceImpactBps: 1,
+      fetchedAt: quoteTime,
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> swap({
+    required bool sellXfg,
+    required int inputAmount,
+    required int minOutput,
+  }) async {
+    swaps.add((sellXfg, inputAmount, minOutput));
+    await swapGate.future;
+    return {'txHash': 'abc123'};
+  }
+}
+
+Future<HearthCubit> _show(WidgetTester tester, _Daemon daemon) async {
+  tester.view.physicalSize = const Size(900, 1800);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+  final cubit = HearthCubit(daemon);
+  addTearDown(cubit.close);
+  await tester.pumpWidget(
+    MaterialApp(
+      home: BlocProvider<HearthCubit>.value(
+        value: cubit,
+        child: const HearthScreen(),
+      ),
+    ),
+  );
+  await _settle(tester);
+  await tester.tap(find.text('Trade'));
+  await _settle(tester);
+  return cubit;
+}
+
+/// The header animates forever, so `pumpAndSettle` never returns.
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 8; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+Finder _button(String label) => find.widgetWithText(ElevatedButton, label);
+
+bool _enabled(WidgetTester tester, String label) =>
+    tester.widget<ElevatedButton>(_button(label)).onPressed != null;
+
+Future<void> _quote(WidgetTester tester, String amount) async {
+  await tester.enterText(find.byType(TextField).first, amount);
+  await tester.tap(_button('Quote XFG → HΞ∆T'));
+  await _settle(tester);
+}
+
+void main() {
+  test('amounts are parsed exactly or refused', () {
+    expect(parseHearthAmount('10'), 100000000);
+    expect(parseHearthAmount('0.0000001'), 1);
+    expect(parseHearthAmount('922337203685.4775807'), 0x7fffffffffffffff);
+    for (final text in [
+      '0', '0.00000001', '1.', '.5', '1e3', '1,5', ' 1', '-1', '01', //
+      '922337203685.4775808',
+    ]) {
+      expect(tryParseHearthAmount(text), isNull, reason: text);
+    }
+  });
+
+  test('the order book aggregates levels and sizes bids in XFG', () async {
+    final book = await _Daemon().getOrderbookState();
+    expect(book.asks.single.amount, '30000000');
+    expect(book.asks.single.orderCount, 2);
+    expect(book.bids.single.amount, '10000000');
+  });
+
+  testWidgets('forms are closed before activation and without a height', (
+    tester,
+  ) async {
+    for (final height in [1111110, null]) {
+      await tester.pumpWidget(const SizedBox());
+      await _show(tester, _Daemon()..height = height);
+      expect(_enabled(tester, 'Quote XFG → HΞ∆T'), isFalse);
+    }
+  });
+
+  testWidgets('a limit order offers selling only', (tester) async {
+    await _show(tester, _Daemon());
+    await tester.tap(find.text('Buy XFG'));
+    await tester.tap(find.text('Limit'));
+    await _settle(tester);
+    expect(find.text('Buy XFG'), findsNothing);
+    expect(_button('Place Sell Order'), findsOneWidget);
+  });
+
+  testWidgets('a quote dies on any edit and after 30 seconds', (tester) async {
+    final cubit = await _show(tester, _Daemon());
+    await _quote(tester, '10');
+    expect(cubit.state.quote!.input, 100000000);
+
+    await tester.enterText(find.byType(TextField).first, '11');
+    await tester.pump();
+    expect(cubit.state.quote, isNull);
+
+    await _quote(tester, '10');
+    await tester.tap(find.text('Buy XFG'));
+    await tester.pump();
+    expect(cubit.state.quote, isNull);
+
+    await tester.tap(find.text('Sell XFG'));
+    await _quote(tester, '10');
+    await tester.pump(const Duration(seconds: 30));
+    expect(cubit.state.quote, isNull);
+  });
+
+  testWidgets('a reply for an edited amount is discarded', (tester) async {
+    final daemon = _Daemon()..quoteGate = Completer<void>();
+    final cubit = await _show(tester, daemon);
+    await _quote(tester, '10');
+    await tester.enterText(find.byType(TextField).first, '11');
+    daemon.quoteGate.complete();
+    await _settle(tester);
+    expect(cubit.state.quote, isNull);
+  });
+
+  testWidgets('confirm sends the quote once and shows the result', (
+    tester,
+  ) async {
+    final daemon = _Daemon()..swapGate = Completer<void>();
+    await _show(tester, daemon);
+    await _quote(tester, '10');
+    await tester.tap(_button('Confirm Swap'));
+    await _settle(tester);
+    expect(daemon.swaps, isEmpty);
+
+    await tester.tap(_button('Confirm'));
+    await tester.pump();
+    final sending = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(ElevatedButton),
+    );
+    expect(tester.widget<ElevatedButton>(sending).onPressed, isNull);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.byType(AlertDialog), findsOneWidget);
+
+    daemon.swapGate.complete();
+    await _settle(tester);
+    expect(daemon.swaps, [(true, 100000000, 12235954)]);
+    expect(find.text('abc123'), findsOneWidget);
+  });
+
+  test('an expired quote is not sent', () {
+    final daemon = _Daemon();
+    final cubit = HearthCubit(daemon);
+    final stale = HearthQuote(
+      sellXfg: true,
+      input: 1,
+      output: 100,
+      fee: 0,
+      priceImpactBps: 0,
+      fetchedAt: DateTime.now().subtract(const Duration(seconds: 30)),
+    );
+    expect(() => cubit.executeSwap(stale), throwsA(isA<DaemonException>()));
+    expect(daemon.swaps, isEmpty);
+  });
+}

@@ -23,6 +23,9 @@ class _Server {
         jsonEncode({
           'status': 'OK',
           'expected_output': 1,
+          'fee': 0,
+          'price_impact_bps': 0,
+          'orders': <Object>[],
           'result': {'orders': <Object>[]},
         }),
       );
@@ -53,11 +56,12 @@ void main() {
       walletPort: walletd.port,
     )..updateNode('127.0.0.1', port: chain.port);
 
-    await client.getAmmQuote(sellXfg: true, amount: '70000000');
-    await client.swap(sellXfg: true, inputAmount: '70000000', minOutput: '9');
-    await client.placeLimitOrder(sellXfg: true, amount: '7', price: '0.125');
-    await client.addLiquidity(xfgAmount: '1', heatAmount: '2');
-    await client.removeLiquidity(shares: '1', minXfg: '2', minHeat: '3');
+    await client.getAmmQuote(sellXfg: true, amount: 70000000);
+    await client.getOrderbookState();
+    await client.swap(sellXfg: true, inputAmount: 70000000, minOutput: 9);
+    await client.placeSellOrder(amount: 7, price: '0.125');
+    await client.addLiquidity(xfgAmount: 1, heatAmount: 2);
+    await client.removeLiquidity(shares: 1, minXfg: 2, minHeat: 3);
     await client.cancelLimitOrder('ab');
     await client.withdrawLimitOrder('ab');
     await client.getMyLimitOrders();
@@ -66,6 +70,7 @@ void main() {
     expect(chain.requests, isEmpty);
     expect(walletd.requests.map((r) => r.path), [
       '/amm_quote',
+      '/get_limit_orders',
       ...List.filled(8, '/json_rpc'),
     ]);
     for (final request in walletd.requests) {

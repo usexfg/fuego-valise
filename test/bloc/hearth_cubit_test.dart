@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuego/bloc/hearth/hearth_cubit.dart';
 import 'package:fuego/models/heat_amm.dart';
+import 'package:fuego/models/hearth_orders.dart';
 import 'package:fuego/services/fuego_daemon_client.dart';
 
 class _PoolOnlyDaemon extends FuegoDaemonClient {
@@ -12,8 +13,15 @@ class _PoolOnlyDaemon extends FuegoDaemonClient {
   Future<double?> getHeatUsd() async => throw DaemonException('no price');
 
   @override
-  Future<OrderBookState> getOrderbookState({int depth = 20}) async =>
+  Future<OrderBookState> getOrderbookState() async =>
       throw DaemonException('404');
+
+  @override
+  Future<int> getNetworkHeight() async => throw DaemonException('down');
+
+  @override
+  Future<List<MyLimitOrder>> getMyLimitOrders() async =>
+      throw DaemonException('locked');
 }
 
 class _PricedDaemon extends _PoolOnlyDaemon {
