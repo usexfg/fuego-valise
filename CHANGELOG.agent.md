@@ -8,10 +8,11 @@
 | PRICE-2 | `FuegoPrice` reads `hearthstone` (the daemon no longer sends `heat_peg_usd`); a snapshot without it is unpriced, never $0 | agent | 2026-12-25 | DONE |
 | PRICE-3 | `SwapTradeSdk` reads the fields `/getswaptrades` sends (`xfgAmount`, `rate`, `timestamp`) and shows coin per XFG. The Block column is now Date: the daemon always reports block 0 | agent | 2026-12-25 | DONE |
 | PRICE-4 | XFG/USD launch point is $0.1975 (8 XFG per HEAT at $1.58): a dashed line always, and a candle dated at mainnet block 1,111,111 once a node can date it, retried on every node connection and whenever the portfolio opens. Percentages never cross it | agent | 2026-12-25 | DONE |
+| PRICE-5 | The Hearth pool loads even when the order book or HEAT value request fails, and reloads on every node connection. Before this, `/getorderbook?pair=0&depth=20` got a 404 (fuegod matches the whole URL, query included), which hid the pool and every Hearth price | agent | 2026-12-25 | DONE |
 
 Not changed here:
-- The Hearth trade and liquidity forms send typed amounts as atomic units though they are labelled XFG and HEAT. Limit price is a decimal and is unaffected.
-- The Hearth order book tab requests `/getorderbook?pair=0`, which is the SOL swap book, not Hearth limit orders.
+- Hearth trading does not work at all: trades, limit orders and liquidity go to fuegod, which has no such methods, instead of walletd, and quotes fail like the order book does. Once routed, typed amounts would go out as atomic units though labelled XFG and HEAT.
+- The Hearth order book tab asks for pair 0, which is the SOL swap book, not Hearth limit orders.
 - The Hearth chart shows XFG/USD history and is now labelled so. A HEAT chart needs a price-history call in fuego-suite.
 
 ### Sign-off
@@ -19,7 +20,7 @@ Not changed here:
 |-------|--------|
 | `flutter analyze` | 0 errors / 0 warnings |
 | `dart format --set-exit-if-changed` (changed files) | clean |
-| `flutter test` | 211/211 passed |
+| `flutter test` | 213/213 passed |
 | Mutation check | 10 of 10 deliberate breaks of the new logic failed the tests |
 | Guardian review | 3 findings fixed: launch candle tried only once before the node was up; HEAT value request delayed the pool screen; out-of-range swap times could throw |
 

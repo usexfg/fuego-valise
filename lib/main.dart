@@ -337,7 +337,15 @@ class _FuegoAppState extends State<FuegoApp> with WidgetsBindingObserver {
               create: (_) =>
                   CdCubit(rpcService, backendReady: widget.backendReady),
             ),
-            BlocProvider<HearthCubit>(create: (_) => HearthCubit(hearthClient)),
+            BlocProvider<HearthCubit>(
+              create: (_) {
+                final hearthCubit = HearthCubit(hearthClient);
+                nodeConnection.addListener(
+                  (_) => unawaited(hearthCubit.loadPool()),
+                );
+                return hearthCubit;
+              },
+            ),
             BlocProvider<DexCubit>(
               create: (_) {
                 final dex = DexCubit();

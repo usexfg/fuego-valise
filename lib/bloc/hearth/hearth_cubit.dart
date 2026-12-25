@@ -53,16 +53,17 @@ class HearthCubit extends Cubit<HearthState> {
   Future<void> loadPool() async {
     emit(state.copyWith(isLoading: true));
     try {
-      final heatUsdReply = _heatUsd();
+      final heatUsdReply = _orNull(_daemon.getHeatUsd);
+      final orderBookReply = _orNull(_daemon.getOrderbookState);
       final pool = await _daemon.getPoolInfo();
-      final orderbookState = await _daemon.getOrderbookState();
       final heatUsd = await heatUsdReply;
+      final orderBookState = await orderBookReply;
       emit(
         state.copyWith(
           isLoading: false,
           pool: pool,
           heatUsd: heatUsd,
-          orderBookState: orderbookState,
+          orderBookState: orderBookState,
         ),
       );
     } catch (e) {
@@ -70,9 +71,9 @@ class HearthCubit extends Cubit<HearthState> {
     }
   }
 
-  Future<double?> _heatUsd() async {
+  static Future<T?> _orNull<T>(Future<T?> Function() request) async {
     try {
-      return await _daemon.getHeatUsd();
+      return await request();
     } on Object {
       return null;
     }
