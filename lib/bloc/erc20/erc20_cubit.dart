@@ -1,7 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:equatable/equatable.dart';
-import 'package:web3dart/web3dart.dart';
 import '../../models/erc20_token.dart';
 import '../../services/custom_token_store.dart';
 import '../../services/erc20_service.dart';
@@ -247,25 +246,25 @@ class Erc20Cubit extends Cubit<Erc20State> {
     }
   }
 
-  /// The active account's signer, when the registry is available and the
-  /// account is the holder this cubit is reading.
-  Future<EvmSigner?> _signerForActiveAccount() async {
+  /// The active account's signer. Refuses when there is no account, or when
+  /// the address on screen belongs to another one: the balances and allowance
+  /// the user just read would not be the ones the transaction touches.
+  Future<EvmSigner> _activeSigner() async {
     final accounts = _accounts;
-    if (accounts == null) return null;
-    await accounts.init();
-    final account = accounts.activeAccount;
-    if (account == null) return null;
-    final holder = state.address;
-    if (holder != null &&
-        holder.isNotEmpty &&
-        holder.toLowerCase() != account.address.toLowerCase()) {
-      return null;
+    await accounts?.init();
+    final account = accounts?.activeAccount;
+    if (accounts == null || account == null) {
+      throw StateError('Add an EVM wallet in Settings first');
+    }
+    if (state.address?.toLowerCase() != account.address.toLowerCase()) {
+      throw StateError(
+        'The address shown is not your active EVM wallet. Tap Use my wallet.',
+      );
     }
     return accounts.signerFor(account.id);
   }
 
   Future<String> approveIfNeeded({
-    required String privateKey,
     required Erc20Token token,
     required String spender,
     required String amountDisplay,
@@ -274,6 +273,7 @@ class Erc20Cubit extends Cubit<Erc20State> {
     if (owner == null || owner.isEmpty) {
       throw StateError('No holder address set');
     }
+    final signer = await _activeSigner();
     int dec = token.decimals;
     try {
       dec = await _erc20.decimals(
@@ -289,19 +289,9 @@ class Erc20Cubit extends Cubit<Erc20State> {
       spender: spender,
     );
     if (current >= needed) return 'already-approved';
-    final signer = await _signerForActiveAccount();
-    if (signer != null) {
-      return _erc20.approveWithSigner(
-        signer: signer,
-        chainKey: token.chainKey,
-        tokenAddress: token.address,
-        spender: spender,
-        amountBaseUnits: needed,
-      );
-    }
-    return _erc20.approve(
+    return _erc20.approveWithSigner(
+      signer: signer,
       chainKey: token.chainKey,
-      privateKey: privateKey,
       tokenAddress: token.address,
       spender: spender,
       amountBaseUnits: needed,
@@ -309,11 +299,7 @@ class Erc20Cubit extends Cubit<Erc20State> {
   }
 
   /// Withdraw an allowance entirely (`approve(spender, 0)`).
-  ///
-  /// Uses the active account's signer like [approveIfNeeded], and falls back to
-  /// a pasted key only when no account is loaded.
   Future<String> revokeApproval({
-    required String privateKey,
     required Erc20Token token,
     required String spender,
   }) async {
@@ -323,23 +309,12 @@ class Erc20Cubit extends Cubit<Erc20State> {
     }
     emit(state.copyWith(isLoading: true, clearError: true));
     try {
-      final signer = await _signerForActiveAccount();
-      final String tx;
-      if (signer != null) {
-        tx = await _erc20.revokeApprovalWithSigner(
-          signer: signer,
-          chainKey: token.chainKey,
-          tokenAddress: token.address,
-          spender: spender,
-        );
-      } else {
-        tx = await _erc20.revokeApproval(
-          chainKey: token.chainKey,
-          privateKey: privateKey,
-          tokenAddress: token.address,
-          spender: spender,
-        );
-      }
+      final tx = await _erc20.revokeApprovalWithSigner(
+        signer: await _activeSigner(),
+        chainKey: token.chainKey,
+        tokenAddress: token.address,
+        spender: spender,
+      );
       // The cached allowance is now stale in the other direction: a zero is
       // known for certain, so write it instead of leaving a value that would
       // make the next approve read as "already approved".
@@ -357,58 +332,33 @@ class Erc20Cubit extends Cubit<Erc20State> {
   }
 
   Future<String> transfer({
-    required String privateKey,
     required Erc20Token token,
     required String toAddress,
     required String amountDisplay,
   }) async {
     emit(state.copyWith(isLoading: true, clearError: true));
     try {
-      final signer = await _signerForActiveAccount();
-      final String tx;
-      if (signer != null) {
-        int dec = token.decimals;
-        try {
-          dec = await _erc20.decimals(
-            chainKey: token.chainKey,
-            tokenAddress: token.address,
-          );
-        } catch (_) {}
-        tx = await _erc20.transferWithSigner(
-          signer: signer,
+      final signer = await _activeSigner();
+      int dec = token.decimals;
+      try {
+        dec = await _erc20.decimals(
           chainKey: token.chainKey,
           tokenAddress: token.address,
-          toAddress: toAddress,
-          amountBaseUnits: Erc20Amount.toBaseUnits(amountDisplay, dec),
         );
-      } else {
-        tx = await _erc20.transferToken(
-          token: token,
-          privateKey: privateKey,
-          toAddress: toAddress,
-          amountDisplay: amountDisplay,
-        );
-      }
+      } catch (_) {}
+      final tx = await _erc20.transferWithSigner(
+        signer: signer,
+        chainKey: token.chainKey,
+        tokenAddress: token.address,
+        toAddress: toAddress,
+        amountBaseUnits: Erc20Amount.toBaseUnits(amountDisplay, dec),
+      );
       await refreshChain(token.chainKey);
       emit(state.copyWith(isLoading: false));
       return tx;
     } catch (e) {
       emit(state.copyWith(isLoading: false, error: 'Transfer failed: $e'));
       rethrow;
-    }
-  }
-
-  // Derive EVM address from private key via web3dart for convenience.
-  String addressFromPrivateKey(String privateKey) {
-    try {
-      final clean = privateKey.startsWith('0x')
-          ? privateKey.substring(2)
-          : privateKey;
-      final creds = EthPrivateKey.fromHex(clean);
-      // EthPrivateKey exposes address lazily; extract via credentials.address
-      return creds.address.hexEip55;
-    } catch (_) {
-      return '';
     }
   }
 

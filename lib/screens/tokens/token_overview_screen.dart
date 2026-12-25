@@ -18,7 +18,6 @@ class TokenOverviewScreen extends StatefulWidget {
 
 class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
   final _addrCtrl = TextEditingController();
-  final _pkCtrl = TextEditingController();
   final _toCtrl = TextEditingController();
   final _amountCtrl = TextEditingController();
   EvmChainKey _chain = EvmChainKey.eth;
@@ -26,7 +25,6 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
   @override
   void dispose() {
     _addrCtrl.dispose();
-    _pkCtrl.dispose();
     _toCtrl.dispose();
     _amountCtrl.dispose();
     super.dispose();
@@ -112,44 +110,11 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
           onSubmitted: (v) => context.read<Erc20Cubit>().setAddress(v),
         ),
         const SizedBox(height: 6),
-        Row(
-          children: [
-            Text(
-              'Or derive from private key',
-              style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
-            ),
-            const Spacer(),
-            TextButton(
-              onPressed: () {
-                final pk = _pkCtrl.text.trim();
-                if (pk.isEmpty) return;
-                final addr = context.read<Erc20Cubit>().addressFromPrivateKey(
-                  pk,
-                );
-                if (addr.isNotEmpty) {
-                  _addrCtrl.text = addr;
-                  context.read<Erc20Cubit>().setAddress(addr);
-                } else {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Invalid private key')),
-                  );
-                }
-              },
-              child: const Text('Derive', style: TextStyle(fontSize: 11)),
-            ),
-          ],
-        ),
-        TextField(
-          controller: _pkCtrl,
-          obscureText: true,
-          decoration: const InputDecoration(
-            labelText: 'Private key (local only, never sent)',
-            hintText: '0x... 64 hex',
-          ),
-          style: const TextStyle(
-            color: AppTheme.textPrimary,
-            fontSize: 12,
-            fontFamily: 'IBMPlexMono',
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton(
+            onPressed: () => _useActiveWallet(context),
+            child: const Text('Use my wallet', style: TextStyle(fontSize: 11)),
           ),
         ),
       ],
@@ -248,89 +213,98 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
                 : Colors.transparent,
           ),
         ),
-        child: ListTile(
-          onLongPress: isCustom
-              ? () => _confirmRemoveToken(context, token)
-              : null,
-          onTap: () => context.read<Erc20Cubit>().selectToken(token),
-          leading: CircleAvatar(
-            backgroundColor: AppTheme.primaryColor.withValues(alpha: 0.15),
-            child: Text(
-              token.symbol[0],
-              style: const TextStyle(
-                color: AppTheme.primaryColor,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          title: Row(
-            children: [
-              Flexible(
-                child: Text(
-                  token.symbol,
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                  style: const TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontWeight: FontWeight.w600,
-                    fontSize: 14,
-                  ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: ListTile(
+            onLongPress: isCustom
+                ? () => _confirmRemoveToken(context, token)
+                : null,
+            onTap: () => context.read<Erc20Cubit>().selectToken(token),
+            leading: CircleAvatar(
+              backgroundColor: AppTheme.primaryColor.withValues(alpha: 0.15),
+              child: Text(
+                token.symbol[0],
+                style: const TextStyle(
+                  color: AppTheme.primaryColor,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-              const SizedBox(width: 6),
-              Text(
-                token.chainKey.toUpperCase(),
-                style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
-              ),
-              if (isCustom) ...[
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 1,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppTheme.primaryColor.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: const Text(
-                    'CUSTOM',
-                    style: TextStyle(
-                      color: AppTheme.primaryColor,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
+            ),
+            title: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    token.symbol,
+                    overflow: TextOverflow.ellipsis,
+                    maxLines: 1,
+                    style: const TextStyle(
+                      color: AppTheme.textPrimary,
+                      fontWeight: FontWeight.w600,
+                      fontSize: 14,
                     ),
                   ),
                 ),
-              ],
-            ],
-          ),
-          subtitle: SelectableText(
-            token.address,
-            style: const TextStyle(
-              color: AppTheme.textMuted,
-              fontSize: 10,
-              fontFamily: 'IBMPlexMono',
-            ),
-          ),
-          trailing: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                b.display.toStringAsFixed(4),
-                style: TextStyle(
-                  color: AppTheme.textPrimary,
-                  fontSize: 14,
-                  fontFamily: AppTheme.numberFontFamily,
-                  fontWeight: FontWeight.w600,
+                const SizedBox(width: 6),
+                Text(
+                  token.chainKey.toUpperCase(),
+                  style: const TextStyle(
+                    color: AppTheme.textMuted,
+                    fontSize: 11,
+                  ),
                 ),
+                if (isCustom) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: AppTheme.primaryColor.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: const Text(
+                      'CUSTOM',
+                      style: TextStyle(
+                        color: AppTheme.primaryColor,
+                        fontSize: 9,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            subtitle: SelectableText(
+              token.address,
+              style: const TextStyle(
+                color: AppTheme.textMuted,
+                fontSize: 10,
+                fontFamily: 'IBMPlexMono',
               ),
-              Text(
-                '${token.symbol} • ${b.decimals} dec',
-                style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
-              ),
-            ],
+            ),
+            trailing: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  b.display.toStringAsFixed(4),
+                  style: TextStyle(
+                    color: AppTheme.textPrimary,
+                    fontSize: 14,
+                    fontFamily: AppTheme.numberFontFamily,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  '${token.symbol} • ${b.decimals} dec',
+                  style: const TextStyle(
+                    color: AppTheme.textMuted,
+                    fontSize: 10,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -731,7 +705,7 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
             ),
           ),
           const Text(
-            'Send signs with the active EVM account, or the pasted key when none is loaded. Approve grants an HTLC allowance — revoke it when the swap is done.',
+            'Signs with your active EVM wallet. Approve lets the address above spend up to the amount you type. Revoke it when the swap is done.',
             style: TextStyle(color: AppTheme.textMuted, fontSize: 10),
           ),
         ],
@@ -739,25 +713,109 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
     );
   }
 
-  Future<void> _doTransfer(BuildContext context, Erc20Token token) async {
-    final to = _toCtrl.text.trim();
-    final amount = _amountCtrl.text.trim();
-    final pk = _pkCtrl.text.trim();
-    final hasAccount = context.read<EvmAccountService>().activeAccount != null;
-    if (to.isEmpty || amount.isEmpty || (pk.isEmpty && !hasAccount)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Fill in the recipient and amount, then add an EVM wallet or paste a key',
-          ),
-        ),
-      );
+  void _notify(String message) => ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(SnackBar(content: Text(message)));
+
+  Future<void> _useActiveWallet(BuildContext context) async {
+    final accounts = context.read<EvmAccountService>();
+    final cubit = context.read<Erc20Cubit>();
+    await accounts.init();
+    if (!mounted) return;
+    final account = accounts.activeAccount;
+    if (account == null) {
+      _notify('Add an EVM wallet in Settings first');
       return;
     }
+    _addrCtrl.text = account.address;
+    cubit.setAddress(account.address);
+  }
+
+  /// The counterparty typed in the address field, or null after saying why it
+  /// cannot be used. A token contract is never a recipient or a spender.
+  String? _counterparty(Erc20Token token) {
+    final address = checksumEvmAddress(_toCtrl.text.trim());
+    if (address == null) {
+      _notify('Enter a valid 0x address');
+      return null;
+    }
+    if (address.toLowerCase() == token.address.toLowerCase()) {
+      _notify('That is the ${token.symbol} contract itself');
+      return null;
+    }
+    return address;
+  }
+
+  /// The typed amount, or null after asking for one.
+  String? _positiveAmount() {
+    final amount = _amountCtrl.text.trim();
+    final isPositive =
+        RegExp(r'^\d+(\.\d+)?$').hasMatch(amount) &&
+        amount.contains(RegExp('[1-9]'));
+    if (isPositive) return amount;
+    _notify('Enter an amount greater than zero');
+    return null;
+  }
+
+  Future<bool> _confirmSigning(String action, Map<String, String> facts) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: AppTheme.surfaceColor,
+        title: Text(
+          action,
+          style: const TextStyle(color: AppTheme.textPrimary, fontSize: 16),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final MapEntry(:key, :value) in facts.entries) ...[
+              Text(
+                key,
+                style: const TextStyle(color: AppTheme.textMuted, fontSize: 11),
+              ),
+              Text(
+                value,
+                style: const TextStyle(
+                  color: AppTheme.textPrimary,
+                  fontSize: 13,
+                  fontFamily: 'IBMPlexMono',
+                ),
+              ),
+              const SizedBox(height: 8),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Sign'),
+          ),
+        ],
+      ),
+    );
+    return mounted && (confirmed ?? false);
+  }
+
+  Future<void> _doTransfer(BuildContext context, Erc20Token token) async {
+    final cubit = context.read<Erc20Cubit>();
+    final to = _counterparty(token);
+    if (to == null) return;
+    final amount = _positiveAmount();
+    if (amount == null) return;
+    final confirmed = await _confirmSigning('Send ${token.symbol}?', {
+      'Amount': '$amount ${token.symbol}',
+      'To': to,
+      'Network': token.chainKey.toUpperCase(),
+    });
+    if (!confirmed) return;
     try {
-      final cubit = context.read<Erc20Cubit>();
       final tx = await cubit.transfer(
-        privateKey: pk,
         token: token,
         toAddress: to,
         amountDisplay: amount,
@@ -901,26 +959,17 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
   }
 
   Future<void> _doRevoke(BuildContext context, Erc20Token token) async {
-    final pk = _pkCtrl.text.trim();
-    final hasAccount = context.read<EvmAccountService>().activeAccount != null;
-    if (pk.isEmpty && !hasAccount) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Add an EVM wallet or paste a private key to revoke'),
-        ),
-      );
-      return;
-    }
-    final spender = _toCtrl.text.trim().isEmpty
-        ? token.address
-        : _toCtrl.text.trim();
+    final cubit = context.read<Erc20Cubit>();
+    final spender = _counterparty(token);
+    if (spender == null) return;
+    final confirmed = await _confirmSigning('Revoke allowance?', {
+      'Token': token.symbol,
+      'Spender': spender,
+      'Network': token.chainKey.toUpperCase(),
+    });
+    if (!confirmed) return;
     try {
-      final cubit = context.read<Erc20Cubit>();
-      final tx = await cubit.revokeApproval(
-        privateKey: pk,
-        token: token,
-        spender: spender,
-      );
+      final tx = await cubit.revokeApproval(token: token, spender: spender);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -940,27 +989,19 @@ class _TokenOverviewScreenState extends State<TokenOverviewScreen> {
   }
 
   Future<void> _doApprove(BuildContext context, Erc20Token token) async {
-    final pk = _pkCtrl.text.trim();
-    final amount = _amountCtrl.text.trim().isEmpty
-        ? '1000000'
-        : _amountCtrl.text.trim();
-    final hasAccount = context.read<EvmAccountService>().activeAccount != null;
-    if (pk.isEmpty && !hasAccount) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Add an EVM wallet or paste a private key to approve'),
-        ),
-      );
-      return;
-    }
-    // HTLC address placeholder — user can paste real contract. For demo, approve to self and show allowance check.
-    final spender = _toCtrl.text.trim().isEmpty
-        ? token.address
-        : _toCtrl.text.trim();
+    final cubit = context.read<Erc20Cubit>();
+    final spender = _counterparty(token);
+    if (spender == null) return;
+    final amount = _positiveAmount();
+    if (amount == null) return;
+    final confirmed = await _confirmSigning('Approve spending?', {
+      'Can spend up to': '$amount ${token.symbol}',
+      'Spender': spender,
+      'Network': token.chainKey.toUpperCase(),
+    });
+    if (!confirmed) return;
     try {
-      final cubit = context.read<Erc20Cubit>();
       final tx = await cubit.approveIfNeeded(
-        privateKey: pk,
         token: token,
         spender: spender,
         amountDisplay: amount,

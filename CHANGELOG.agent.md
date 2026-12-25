@@ -1,5 +1,27 @@
 # CHANGELOG.agent.md
 
+## [2026-12-25] Token screen signs only with the stored EVM wallet
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| TOKEN-1 | The private-key field is gone. Send, approve and revoke sign through the active account only, and refuse when there is none or when another address is on screen | agent | 2026-12-25 | DONE |
+| TOKEN-2 | A blank amount no longer approves 1,000,000 tokens, and a blank address no longer approves the token contract. Both are refused, as are zero, malformed amounts and the token contract itself | agent | 2026-12-25 | DONE |
+| TOKEN-3 | Send, approve and revoke first show the whole address, the amount and the network | agent | 2026-12-25 | DONE |
+| TOKEN-4 | Token rows sit on a Material, so taps show and debug builds stop throwing | agent | 2026-12-25 | DONE |
+
+Built on `feat/evm-rpc-failover-audit` (pull request 21), whose signer it needs.
+
+### Sign-off
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | 0 errors / 0 warnings |
+| `dart format --set-exit-if-changed` (changed files) | clean |
+| `flutter test` | 279/279 passed |
+| Mutation check | 5 of 5 deliberate breaks of the new checks failed the tests |
+| Guardian review | no open findings |
+
+Not proven: no transaction was sent to a live network.
+
 ## [2026-11-28] CI all-OS: macOS bash 3.2 empty array, Windows vcpkg flag
 
 | # | Task | Owner | Date | Status |
