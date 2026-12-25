@@ -2,18 +2,20 @@ import 'package:flutter/material.dart';
 import '../../../utils/hearth_theme.dart';
 
 /// Shows what is about to be sent, sends it once on Confirm, and shows the
-/// outcome. It cannot be dismissed while the send is in flight.
-Future<void> confirmHearthAction(
+/// outcome. It cannot be dismissed while the send is in flight. True once sent.
+Future<bool> confirmHearthAction(
   BuildContext context, {
   required String title,
   required List<(String, String)> details,
   required Future<String> Function() send,
-}) => showDialog<void>(
-  context: context,
-  barrierDismissible: false,
-  builder: (_) =>
-      _HearthActionDialog(title: title, details: details, send: send),
-);
+}) async =>
+    await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) =>
+          _HearthActionDialog(title: title, details: details, send: send),
+    ) ??
+    false;
 
 class _HearthActionDialog extends StatefulWidget {
   final String title;
@@ -53,7 +55,7 @@ class _HearthActionDialogState extends State<_HearthActionDialog> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: !_sending,
+      canPop: !_sending && !_finished,
       child: AlertDialog(
         backgroundColor: HearthTheme.bgCard,
         title: Text(
@@ -103,7 +105,7 @@ class _HearthActionDialogState extends State<_HearthActionDialog> {
     if (_finished) {
       return [
         TextButton(
-          onPressed: () => Navigator.of(context).pop(),
+          onPressed: () => Navigator.of(context).pop(_txHash != null),
           child: const Text('Close'),
         ),
       ];

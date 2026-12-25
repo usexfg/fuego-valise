@@ -111,7 +111,7 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
     }
     final cubit = context.read<HearthCubit>();
     final navigator = Navigator.of(context);
-    await confirmHearthAction(
+    final sent = await confirmHearthAction(
       context,
       title: 'Add Liquidity',
       details: [
@@ -121,7 +121,7 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
       ],
       send: () => cubit.addLiquidity(xfgAmount: xfg, heatAmount: heat),
     );
-    navigator.pop();
+    if (sent) navigator.pop();
   }
 }
 
@@ -256,7 +256,7 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
     }
     final cubit = context.read<HearthCubit>();
     final navigator = Navigator.of(context);
-    await confirmHearthAction(
+    final sent = await confirmHearthAction(
       context,
       title: 'Withdraw Liquidity',
       details: [
@@ -271,7 +271,7 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
         minHeat: minHeat,
       ),
     );
-    navigator.pop();
+    if (sent) navigator.pop();
   }
 }
 

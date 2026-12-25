@@ -207,6 +207,28 @@ void main() {
     expect(find.text('abc123'), findsOneWidget);
   });
 
+  testWidgets('going back from the confirm step keeps what was typed', (
+    tester,
+  ) async {
+    await _show(tester, _Daemon());
+    await tester.tap(find.text('Liquidity'));
+    await _settle(tester);
+    await tester.tap(find.text('Add Liquidity'));
+    await _settle(tester);
+    final fields = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.first, '8');
+    await tester.enterText(fields.last, '1');
+    await tester.tap(_button('Add'));
+    await _settle(tester);
+    await tester.tap(find.text('Back'));
+    await _settle(tester);
+    expect(fields, findsNWidgets(2));
+    expect(find.text('8'), findsOneWidget);
+  });
+
   test('an expired quote is not sent', () {
     final daemon = _Daemon();
     final cubit = HearthCubit(daemon);
