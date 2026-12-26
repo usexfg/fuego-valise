@@ -16,6 +16,7 @@
 | HEARTH-6c | The decoy request now sends ring_term, as suite's wallet does. Without it fuegod returns decoys of any asset class and consensus rejects a mixed ring. | claude | 2026-12-25 | DONE |
 | HEARTH-6d | A mainnet LP add is refused unless 8 other LP outputs of exactly the same share amount exist: the removal ring needs them, so the deposit could not be withdrawn otherwise. | claude | 2026-12-25 | DONE |
 | HEARTH-6e | A commitment spend with no commitment output, such as a HEAT to XFG swap with no HEAT change, was built as version 1 and refused by every mempool. Found on testnet. The version now follows inputs as well as outputs; the one pinned vector that encoded version 1 is updated. | claude | 2026-12-25 | DONE |
+| HEARTH-6f | From 720 blocks after V11 suite refuses any transaction with XFG key inputs and no janus base tag, and walletd wrote none: mint, XFG swap, liquidity add, order place, cancel, withdraw and HEAT send or CD transactions would all have been refused on mainnet. Found on testnet past height 751. The assemblers now append suite's filler tag; the pinned vectors are re-verified with suite's C++ parser. | claude | 2026-12-26 | DONE |
 
 ## [2026-12-25] Full send address, exact swap rates
 

@@ -439,7 +439,7 @@ fn print_cross_language_artifacts() {
         // roundtrip byte-identical, hash matches. Pinned for CI.
         assert_eq!(
             hex::encode(built.tx_hash),
-            "7006fa3931990d39a51b988f7dec35b70e1e1a631405e351469cfe11e2d076fb"
+            "3be9b1ef747a1e2f73a61bdbe8d2c5a91cd798a35ca24adb08699808c7b8ca50"
         );
 
         // Commitment-spend artifact.
@@ -871,7 +871,7 @@ fn heat_send_pays_fee_in_xfg() {
         // it byte for byte and gives this hash.
         assert_eq!(
             hex::encode(built.tx_hash),
-            "f374318536f4fcc391afba6af872817e2bf3308beb17d2993481a319401d094b"
+            "20564cba86bdec57e399bac735e5674d23cc2655baee5b8a20ef24806cd1c3ca"
         );
     }
 

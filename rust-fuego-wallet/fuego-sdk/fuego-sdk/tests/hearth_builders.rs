@@ -4,7 +4,9 @@
 use fuego_crypto::ring::{generate_key_image, hash_to_scalar, secret_key_to_public_key};
 use fuego_sdk::serialization::{OutputTarget, HEAT_TERM};
 use fuego_sdk::transaction_builder::{
-    build_lp_remove_transaction, build_swap_heat_to_xfg_transaction, BuiltTransaction, CommitmentDeposit, MINIMUM_FEE,
+    build_lp_add_transaction, build_lp_remove_transaction, build_swap_heat_to_xfg_transaction,
+    build_swap_xfg_to_heat_transaction, BuiltTransaction, CommitmentDeposit, DecoyEntry,
+    SpendableOutput, MINIMUM_FEE,
 };
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -123,4 +125,72 @@ fn a_heat_spend_without_heat_change_is_still_version_two() {
     )
     .unwrap();
     assert_eq!(built.tx.prefix.version, fuego_sdk::serialization::TX_VERSION_2);
+}
+
+fn xfg_output(amount: u64) -> SpendableOutput {
+    let secret_key = hash_to_scalar(b"xfg");
+    let output_key = secret_key_to_public_key(&secret_key);
+    SpendableOutput {
+        amount,
+        output_key,
+        secret_key,
+        key_image: generate_key_image(&output_key, &secret_key),
+        global_index: 7,
+        tx_hash: [0; 32],
+        output_position: 0,
+    }
+}
+
+fn xfg_ring() -> Vec<DecoyEntry> {
+    vec![DecoyEntry {
+        global_index: 1,
+        out_key: secret_key_to_public_key(&hash_to_scalar(b"decoy")),
+    }]
+}
+
+fn carries_one_janus_base(built: &BuiltTransaction) -> bool {
+    let extra = &built.tx.prefix.extra;
+    extra.len() > 34 && extra[extra.len() - 34..extra.len() - 32] == [0x09, 1]
+}
+
+/// Mint and the XFG to HEAT swap share one assembler; liquidity and limit
+/// orders share the other.
+#[test]
+fn every_xfg_spend_on_hearth_carries_a_janus_base() {
+    let (spend, view, view_secret) = wallet();
+    let mut rng = StdRng::seed_from_u64(1);
+
+    let swap = build_swap_xfg_to_heat_transaction(
+        &[xfg_output(20 * COIN)],
+        &[xfg_ring()],
+        1,
+        10 * COIN,
+        COIN,
+        COIN,
+        (&spend, &view),
+        &view_secret,
+        MINIMUM_FEE,
+        &mut rng,
+    )
+    .unwrap();
+    assert!(carries_one_janus_base(&swap));
+
+    let add = build_lp_add_transaction(
+        &[xfg_output(20 * COIN)],
+        &[xfg_ring()],
+        &[deposit(COIN, 2, 3)],
+        &[ring()],
+        1,
+        10 * COIN,
+        COIN,
+        1_000,
+        10 * COIN - MINIMUM_FEE,
+        0,
+        &view_secret,
+        (&spend, &view),
+        MINIMUM_FEE,
+        &mut rng,
+    )
+    .unwrap();
+    assert!(carries_one_janus_base(&add));
 }

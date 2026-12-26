@@ -133,9 +133,13 @@ fn totals(tx: &BuiltTransaction) -> (u64, u64) {
     })
 }
 
-/// The extra after the 33-byte tx public key field.
+/// The order field: between the tx public key and the janus base that ends
+/// every extra spending XFG.
 fn order_field(tx: &BuiltTransaction) -> &[u8] {
-    &tx.tx.prefix.extra[33..]
+    let extra = &tx.tx.prefix.extra;
+    let (field, janus_base) = extra[33..].split_at(extra.len() - 33 - 34);
+    assert_eq!(janus_base[..2], [0x09, 1]);
+    field
 }
 
 #[test]

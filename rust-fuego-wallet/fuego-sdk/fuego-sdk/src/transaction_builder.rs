@@ -272,6 +272,22 @@ fn deterministic_tx_key(view_secret: &[u8; 32], inputs: &[TxInput]) -> ([u8; 32]
     (r, r_pub)
 }
 
+const TX_EXTRA_JANUS_BASE: u8 = 0x09;
+
+/// Port of suite's janusFillerForTxSecret.
+fn janus_filler(tx_secret: &[u8; 32]) -> [u8; 32] {
+    let mut preimage = b"FuegoJanusFiller".to_vec();
+    preimage.extend_from_slice(tx_secret);
+    secret_key_to_public_key(&hash_to_scalar(&preimage))
+}
+
+/// From 720 blocks after V11 a mempool refuses XFG key inputs without this tag.
+fn append_janus_filler(extra: &mut Vec<u8>, tx_secret: &[u8; 32]) {
+    extra.push(TX_EXTRA_JANUS_BASE);
+    extra.push(1);
+    extra.extend_from_slice(&janus_filler(tx_secret));
+}
+
 /// Assemble a signed transaction.
 ///
 /// * `inputs`: selected spendable outputs (must be sorted by amount
@@ -585,6 +601,7 @@ pub fn build_mixed_output_transaction(
 
     let mut extra = build_extra_with_pubkey(&txkey_pub);
     extra.extend_from_slice(extra_extra);
+    append_janus_filler(&mut extra, &txkey);
 
     let prefix = TransactionPrefix {
         version: transaction_version(&wire_inputs, !commitment_destinations.is_empty()),
@@ -932,6 +949,7 @@ pub(crate) fn assemble_outputs_with_extra<R: RngCore>(
 
     let mut extra = build_extra_with_pubkey(&txkey_pub);
     extra.extend_from_slice(&extra_for(&outputs, rng)?);
+    append_janus_filler(&mut extra, &txkey);
 
     let prefix = TransactionPrefix {
         version: transaction_version(wire_inputs, !commitment_destinations.is_empty() || !pool_destinations.is_empty()),
@@ -1487,4 +1505,19 @@ pub fn build_place_order_transaction(
         &extra,
         rng,
     )
+}
+
+#[cfg(test)]
+mod janus_tests {
+    use super::*;
+
+    #[test]
+    fn the_filler_matches_suite() {
+        let mut tx_secret = [0u8; 32];
+        tx_secret[0] = 7;
+        assert_eq!(
+            hex::encode(janus_filler(&tx_secret)),
+            "842703cbc060b5b1cca9efab2d27d9fe45d628d2e2492d031a59d6880205c763"
+        );
+    }
 }
