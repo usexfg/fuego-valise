@@ -1,7 +1,7 @@
 //! Hearth limit orders. Each order is owned by its own one-time keys
 //! (`fuego_sdk::limit_order`), so the chain never links it to the wallet.
 
-use fuego_sdk::limit_order::{derive_limit_order_keys, is_own_limit_order, OrderSpend};
+use fuego_sdk::limit_order::{derive_limit_order_keys, is_own_limit_order, OrderDeposit, OrderSpend};
 use fuego_sdk::scanner::WalletKeys;
 use fuego_sdk::transaction_builder::{
     build_place_order_transaction, BuiltTransaction, DecoyEntry, SpendableOutput,
@@ -130,6 +130,13 @@ impl WalletService {
         )
         .map_err(|e| format!("build: {e}"))?;
 
+        self.sync_engine().record_order_deposit(&OrderDeposit {
+            order_id,
+            address_hash: order_keys.address_hash,
+            side,
+            amount,
+            target_price,
+        })?;
         let tx_hash = self.broadcast_built(built, funding.key_images).await?;
         Ok((tx_hash, hex::encode(order_id)))
     }
@@ -190,6 +197,20 @@ impl WalletService {
         self.spend_order(&order, |spend, rng| spend.cancel(rng)).await
     }
 
+    /// Refuses a node's figures that would leave escrow behind for the miner.
+    fn ensure_escrow_is_whole(&self, order: &LimitOrder) -> Result<(), String> {
+        let deposit = self.sync_engine().order_deposit(&order.order_id).ok_or(
+            "this wallet has not seen the order's deposit yet; let it finish syncing",
+        )?;
+        let proceeds = if deposit.side == SELL_XFG { order.proceeds_heat } else { order.proceeds_xfg };
+        if order.side != deposit.side || !deposit.accounts_for(order.amount, proceeds) {
+            return Err("the node reports less escrow than this order's proceeds account for; \
+                        not withdrawing"
+                .into());
+        }
+        Ok(())
+    }
+
     /// Takes the unfilled escrow and every fill's proceeds.
     pub async fn withdraw_limit_order(&self, order_id: &str) -> Result<String, String> {
         let order = self.my_limit_order(order_id).await?;
@@ -201,6 +222,7 @@ impl WalletService {
         if xfg == 0 && heat == 0 {
             return Err("nothing to withdraw".into());
         }
+        self.ensure_escrow_is_whole(&order)?;
         self.spend_order(&order, |spend, rng| spend.withdraw(xfg, heat, rng)).await
     }
 }
@@ -209,6 +231,7 @@ impl WalletService {
 mod tests {
     use super::*;
     use crate::mock_fuegod::MockFuegod;
+    use fuego_sdk::serialization::add_limit_deposit_extra;
     use serde_json::json;
 
     #[test]
@@ -260,6 +283,72 @@ mod tests {
         assert_eq!((mine[0].order_id, mine[0].proceeds_heat, mine[0].resting), (order_id, 7, true));
         let foreign = wallet.withdraw_limit_order(&hex::encode([3u8; 32])).await.unwrap_err();
         assert_eq!(foreign, "no such order belongs to this wallet");
+    }
+
+    #[tokio::test]
+    async fn a_withdraw_never_leaves_unaccounted_escrow_to_the_miner() {
+        let dir = tempfile::tempdir().unwrap();
+        let spend_secret = {
+            let probe = WalletService::new([7u8; 32], "http://127.0.0.1:1", dir.path().to_path_buf(), false).unwrap();
+            let secret = probe.wallet.lock().unwrap().wallet_keys().spend_secret;
+            secret
+        };
+        let order_id = [9u8; 32];
+        let address_hash = derive_limit_order_keys(&spend_secret, &order_id).address_hash;
+        let fuegod = MockFuegod::start(order_replies(order_id, address_hash)).await;
+        let wallet = WalletService::new([7u8; 32], &fuegod.url, dir.path().to_path_buf(), false).unwrap();
+        let order_hex = hex::encode(order_id);
+        let withdraw = || wallet.withdraw_limit_order(&order_hex);
+
+        assert!(withdraw().await.unwrap_err().contains("has not seen"));
+
+        // The node reports 5 XFG left of 500 and 7 atoms of HEAT for the rest.
+        let signed = OrderDeposit { order_id, address_hash, side: SELL_XFG, amount: 500 * COIN, target_price: 1_000_000 };
+        wallet.sync_engine().record_order_deposit(&signed).unwrap();
+        let forged = OrderDeposit { amount: 5 * COIN, ..signed };
+        wallet.sync_engine().record_order_deposit(&forged).unwrap();
+        assert!(withdraw().await.unwrap_err().contains("less escrow"));
+    }
+
+    /// Consensus settles by the side it stored, not the side a node reports.
+    #[tokio::test]
+    async fn a_withdraw_refuses_a_side_the_deposit_did_not_sign() {
+        let dir = tempfile::tempdir().unwrap();
+        let order_id = [9u8; 32];
+        let spend_secret = {
+            let probe = WalletService::new([7u8; 32], "http://127.0.0.1:1", dir.path().to_path_buf(), false).unwrap();
+            let secret = probe.wallet.lock().unwrap().wallet_keys().spend_secret;
+            secret
+        };
+        let address_hash = derive_limit_order_keys(&spend_secret, &order_id).address_hash;
+        let fuegod = MockFuegod::start(order_replies(order_id, address_hash)).await;
+        let wallet = WalletService::new([7u8; 32], &fuegod.url, dir.path().to_path_buf(), false).unwrap();
+        let buy = OrderDeposit { order_id, address_hash, side: 0, amount: 5 * COIN, target_price: 1_000_000 };
+        wallet.sync_engine().record_order_deposit(&buy).unwrap();
+
+        let refusal = wallet.withdraw_limit_order(&hex::encode(order_id)).await.unwrap_err();
+        assert!(refusal.contains("less escrow"), "{refusal}");
+    }
+
+    #[tokio::test]
+    async fn the_scan_records_only_this_wallets_deposits() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = WalletService::new([7u8; 32], "http://127.0.0.1:1", dir.path().to_path_buf(), false).unwrap();
+        let spend_secret = wallet.wallet.lock().unwrap().wallet_keys().spend_secret;
+        let engine = wallet.sync_engine();
+        let extra_for = |order_id: [u8; 32], address_hash: [u8; 32]| {
+            let mut extra = vec![1u8];
+            extra.extend_from_slice(&[2u8; 32]);
+            add_limit_deposit_extra(&mut extra, SELL_XFG, 3 * COIN, 1_000_000, 9_000, &order_id, &address_hash);
+            extra
+        };
+        let mine = derive_limit_order_keys(&spend_secret, &[9; 32]).address_hash;
+        engine.remember_own_order_deposit(&extra_for([9; 32], mine)).unwrap();
+        engine.remember_own_order_deposit(&extra_for([3; 32], [4; 32])).unwrap();
+
+        let recorded = engine.order_deposit(&[9; 32]).unwrap();
+        assert_eq!((recorded.side, recorded.amount, recorded.target_price), (SELL_XFG, 3 * COIN, 1_000_000));
+        assert_eq!(engine.order_deposit(&[3; 32]), None);
     }
 
     #[tokio::test]

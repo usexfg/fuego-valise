@@ -3,6 +3,7 @@ pub use limit_orders::parse_order_price;
 
 use crate::amm::{amm_swap_net_output, swap_exceeds_price_band};
 use crate::daemon::DaemonClient;
+use fuego_sdk::limit_order::{is_own_limit_order, OrderDeposit};
 
 use fuego_sdk::*;
 use fuego_sdk::serialization::{add_treasury_fund_extra, HEAT_TERM};
@@ -130,6 +131,8 @@ const KEY_SCAN_VERSION: &[u8] = b"scan_version";
 const SCAN_VERSION: u32 = 2;
 /// Id of the wallet whose state this database holds (see `wallet_id`).
 const KEY_WALLET_ID: &[u8] = b"wallet_id";
+/// Deposits behind this wallet's limit orders, by order id. Kept across rescans.
+const ORDER_DEPOSITS_TREE: &str = "order_deposits";
 
 /// Stable, non-secret id for a wallet: the first 8 bytes of
 /// Keccak("fuego-walletd-id" || spend_public || view_public), hex. Names its state directory.
@@ -355,6 +358,36 @@ impl SyncEngine {
             .and_then(|b| bincode::deserialize::<[u8; 32]>(&b).ok())
     }
 
+    fn remember_own_order_deposit(&self, extra: &[u8]) -> std::result::Result<(), String> {
+        let Some(deposit) = OrderDeposit::from_extra(extra) else {
+            return Ok(());
+        };
+        let spend_secret = self.wallet.lock().unwrap().wallet_keys().spend_secret;
+        if is_own_limit_order(&spend_secret, &deposit.order_id, &deposit.address_hash) {
+            self.record_order_deposit(&deposit)?;
+        }
+        Ok(())
+    }
+
+    /// The first record wins: what this wallet signed is never replaced by what
+    /// a node serves later.
+    fn record_order_deposit(&self, deposit: &OrderDeposit) -> std::result::Result<(), String> {
+        let failed = |e: String| format!("cannot record the order deposit: {e}");
+        let tree = self.db.open_tree(ORDER_DEPOSITS_TREE).map_err(|e| failed(e.to_string()))?;
+        let bytes = bincode::serialize(deposit).map_err(|e| failed(e.to_string()))?;
+        let _already_recorded = tree
+            .compare_and_swap(deposit.order_id, None::<&[u8]>, Some(bytes))
+            .map_err(|e| failed(e.to_string()))?;
+        tree.flush().map_err(|e| failed(e.to_string()))?;
+        Ok(())
+    }
+
+    fn order_deposit(&self, order_id: &[u8; 32]) -> Option<OrderDeposit> {
+        let tree = self.db.open_tree(ORDER_DEPOSITS_TREE).ok()?;
+        let bytes = tree.get(order_id).ok()??;
+        bincode::deserialize(&bytes).ok()
+    }
+
     fn pending(&self) -> Vec<PendingTx> {
         self.db
             .get(b"pending")
@@ -410,6 +443,7 @@ impl SyncEngine {
 
             for txi in &item.tx_prefixes {
                 let prefix = &txi.parsed;
+                self.remember_own_order_deposit(&prefix.extra)?;
                 let received = {
                     let wallet = self.wallet.lock().unwrap();
                     wallet

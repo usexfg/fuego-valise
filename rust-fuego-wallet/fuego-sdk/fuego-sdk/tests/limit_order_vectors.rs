@@ -171,3 +171,23 @@ fn cancel_moves_only_the_fee() {
         &field[97..].try_into().unwrap(),
     ));
 }
+
+#[test]
+fn proceeds_must_cover_what_is_missing_from_the_escrow() {
+    let sell = OrderDeposit { order_id: [0; 32], address_hash: [0; 32], side: 1, amount: 100 * COIN, target_price: COIN / 10 };
+    // 40 XFG filled at 0.1 pays at least 3.96 HEAT, less per-fill rounding.
+    let least = 396 * COIN / 100 - 10_800;
+    assert!(sell.accounts_for(60 * COIN, least));
+    assert!(!sell.accounts_for(60 * COIN, least - 1));
+    assert!(sell.accounts_for(100 * COIN, 0));
+    assert!(!sell.accounts_for(COIN, 4 * COIN));
+
+    let buy = OrderDeposit { side: 0, amount: 10 * COIN, ..sell };
+    // 4 HEAT spent at 0.1 buys at least 39.6 XFG.
+    let least = 396 * COIN / 10 - 10_800;
+    assert!(buy.accounts_for(6 * COIN, least));
+    assert!(!buy.accounts_for(6 * COIN, least - 1));
+
+    let unpriced = OrderDeposit { target_price: 0, side: 0, ..sell };
+    assert!(!unpriced.accounts_for(COIN, u64::MAX));
+}

@@ -17,6 +17,7 @@
 | HEARTH-6d | A mainnet LP add is refused unless 8 other LP outputs of exactly the same share amount exist: the removal ring needs them, so the deposit could not be withdrawn otherwise. | claude | 2026-12-25 | DONE |
 | HEARTH-6e | A commitment spend with no commitment output, such as a HEAT to XFG swap with no HEAT change, was built as version 1 and refused by every mempool. Found on testnet. The version now follows inputs as well as outputs; the one pinned vector that encoded version 1 is updated. | claude | 2026-12-25 | DONE |
 | HEARTH-6f | From 720 blocks after V11 suite refuses any transaction with XFG key inputs and no janus base tag, and walletd wrote none: mint, XFG swap, liquidity add, order place, cancel, withdraw and HEAT send or CD transactions would all have been refused on mainnet. Found on testnet past height 751. The assemblers now append suite's filler tag; the pinned vectors are re-verified with suite's C++ parser. | claude | 2026-12-26 | DONE |
+| HEARTH-6g | Guardian finding (high): a limit withdrawal takes the escrow from consensus state, and consensus gives any XFG the transaction leaves out to the miner, so a hostile node reporting a smaller unfilled amount could mine the difference. walletd now records each order's deposit when it signs it, or from the chain on a rescan, and refuses a withdrawal whose missing escrow the proceeds do not pay for. Left: price improvement over the limit and per-fill rounding stay unverifiable. | claude | 2026-12-26 | DONE |
 
 ## [2026-12-25] Full send address, exact swap rates
 

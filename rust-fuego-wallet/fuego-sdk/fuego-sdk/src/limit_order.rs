@@ -8,7 +8,10 @@ use rand::{CryptoRng, RngCore};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::{Result, SdkError};
-use crate::serialization::{serialize_prefix, TransactionPrefix, TxOutput, HEAT_TERM};
+use crate::serialization::{
+    read_varint, serialize_prefix, TransactionPrefix, TxOutput, HEAT_TERM, TX_EXTRA_LIMIT_DEPOSIT,
+    TX_EXTRA_TAG_PUBKEY,
+};
 use crate::transaction_builder::{
     assemble_outputs_with_extra, decompose_change, decompose_heat_into_bills,
     key_inputs_with_signers, BuildCommitmentDestination, BuildDestination, BuiltTransaction,
@@ -51,6 +54,59 @@ pub fn derive_limit_order_keys(wallet_spend_secret: &[u8; 32], order_id: &[u8; 3
         spend_secret: *spend_secret,
         view_public,
         address_hash: hash_of(&[&spend_public, &view_public]),
+    }
+}
+
+/// Two fills a block, each floored once, over the longest order life (5400 blocks).
+const FILL_ROUNDING_ATOMS: u128 = 2 * 5400;
+const COIN: u64 = 10_000_000;
+const SELL_XFG: u8 = 1;
+
+/// What a limit-deposit transaction escrowed.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct OrderDeposit {
+    pub order_id: [u8; 32],
+    pub address_hash: [u8; 32],
+    pub side: u8,
+    pub amount: u64,
+    pub target_price: u64,
+}
+
+impl OrderDeposit {
+    /// Reads the deposit that follows the transaction public key.
+    pub fn from_extra(extra: &[u8]) -> Option<Self> {
+        if extra.first() != Some(&TX_EXTRA_TAG_PUBKEY) || extra.get(33) != Some(&TX_EXTRA_LIMIT_DEPOSIT) {
+            return None;
+        }
+        let side = *extra.get(34)?;
+        let mut pos = 35;
+        let amount = read_varint(extra, &mut pos).ok()?;
+        let target_price = read_varint(extra, &mut pos).ok()?;
+        let _expiration = read_varint(extra, &mut pos).ok()?;
+        Some(Self {
+            order_id: extra.get(pos..pos + 32)?.try_into().ok()?,
+            address_hash: extra.get(pos + 32..pos + 64)?.try_into().ok()?,
+            side,
+            amount,
+            target_price,
+        })
+    }
+
+    /// Whether `proceeds` can have paid for everything missing from `remaining`.
+    /// A fill pays at least the order's price less the 1% taker fee. Consensus
+    /// gives any escrow a withdrawal leaves out to the miner, so a shortfall
+    /// that the proceeds do not cover must never be signed.
+    pub fn accounts_for(&self, remaining: u64, proceeds: u64) -> bool {
+        let filled = u128::from(self.amount.saturating_sub(remaining));
+        let price = u128::from(self.target_price);
+        let coin = u128::from(COIN);
+        let (scale, divisor) = if self.side == SELL_XFG { (price, coin) } else { (coin, price) };
+        let owed = filled
+            .checked_mul(scale)
+            .and_then(|v| v.checked_mul(99))
+            .zip(divisor.checked_mul(100).filter(|d| *d > 0))
+            .map(|(value, divisor)| value / divisor);
+        owed.is_some_and(|owed| u128::from(proceeds) + FILL_ROUNDING_ATOMS >= owed)
     }
 }
 
