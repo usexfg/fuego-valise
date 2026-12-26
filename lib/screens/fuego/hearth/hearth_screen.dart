@@ -762,31 +762,32 @@ class _HearthScreenState extends State<HearthScreen>
               ),
             ),
           ),
-          if (state.orderType == OrderType.market) Expanded(
-            child: GestureDetector(
-              onTap: () => _chooseSide(false),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                decoration: BoxDecoration(
-                  color: !_sellXfg
-                      ? HearthTheme.bidPrimary
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  'Buy XFG',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+          if (state.orderType == OrderType.market)
+            Expanded(
+              child: GestureDetector(
+                onTap: () => _chooseSide(false),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 10),
+                  decoration: BoxDecoration(
                     color: !_sellXfg
-                        ? HearthTheme.textWhite
-                        : HearthTheme.textMuted,
+                        ? HearthTheme.bidPrimary
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    'Buy XFG',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: !_sellXfg
+                          ? HearthTheme.textWhite
+                          : HearthTheme.textMuted,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );

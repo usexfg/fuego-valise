@@ -19,6 +19,39 @@
 | HEARTH-6f | From 720 blocks after V11 suite refuses any transaction with XFG key inputs and no janus base tag, and walletd wrote none: mint, XFG swap, liquidity add, order place, cancel, withdraw and HEAT send or CD transactions would all have been refused on mainnet. Found on testnet past height 751. The assemblers now append suite's filler tag; the pinned vectors are re-verified with suite's C++ parser. | claude | 2026-12-26 | DONE |
 | HEARTH-6g | Guardian finding (high): a limit withdrawal takes the escrow from consensus state, and consensus gives any XFG the transaction leaves out to the miner, so a hostile node reporting a smaller unfilled amount could mine the difference. walletd now records each order's deposit when it signs it, or from the chain on a rescan, and refuses a withdrawal whose missing escrow the proceeds do not pay for. Left: price improvement over the limit and per-fill rounding stay unverifiable. | claude | 2026-12-26 | DONE |
 
+### Testnet run (blocks above 750, fuegod from the pinned submodule)
+
+| Action | Transaction | Block | Result |
+|--------|-------------|-------|--------|
+| mint, 40 XFG | `74542c0c96492957fe38b02342adc0a81d0793ae1c32c7b6ef4789e72f0317ee` | 1065 | XFG 412.1958354 to 372.1950354 |
+| swap, 10 XFG | `965b54c52b5c1527df51ad796233005e05792c36b8a79c8d932df3f8c799672a` | 1068 | 0.7859138 HEAT quoted |
+| swap, 2 HEAT | `daca5db1ce5bfe4eb2ca96e85fea256011934bf740697ad981c3c963d726a640` | 1069 | XFG 362.1942354 to 387.0978842 |
+| sell order, 384 XFG at 0.07771 | `d2775d432db397f525a5192f11031c8954f1dc6dcdedfd3fa086ce44175c5b29` | 1194 | partly filled: 271.0782004 left, 8.6874015 HEAT |
+| cancel it | `bac3a7fbd1d9f3be09df22f42802f15ab9a25d976602ca31534c87999b6172e5` | 1196 | XFG 3.0970842 to 3.0962842 |
+| withdraw it | `49dc3d49e1b3a397fc562dbbe24347c1d5e7008cbb810efdedf28e4688fb89e0` | 1197 | XFG to 274.1736846; a second withdraw was rejected |
+| sell order, 5 XFG at 1.0 | `8e789e60ea6b84c35b7e45d730cf9b9450b4833aa1d426705bf75ceed5c613f2` | 1212 | resting |
+| cancel from an empty data directory | `c06f2d33401b677d6567e216ca59181edea3a83ccfd7af15aac1efb537af451a` | 1213 | deposit learned from the chain |
+| withdraw from the same | `0e20534f51454ed55ad1112615d51028881bfd4b5f8b24ce50eb150a94556b93` | 1214 | XFG 269.1720846 to 274.1712846 |
+| add liquidity, 5 XFG | `94fee04d39b5d6537dc1033b6523056e362fe3d4f6359fd5c5ec227b7b3c6fe8` | 1226 | XFG 274.1712846 to 269.1704846 |
+| remove it | `49a399fa6a6f5069e3177acc9e9bd42ea6f0d23d6c5a6cf8b0cf4d477415c522` | 1229 | XFG to 274.1696835 |
+
+### Sign-off
+
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | 0 errors / 0 warnings |
+| `dart format --set-exit-if-changed` (changed files) | clean |
+| `flutter test` | 226/226 passed |
+| `cargo test --workspace` | 154 passed, 1 failed (`a_configured_token_gates_every_call`, fails at the base commit too), 3 ignored |
+| Mutation check | each task's deliberate breaks failed its tests |
+| Testnet end to end | the run above |
+| Guardian review | 1 open finding, below; branch not ready to push |
+
+Open: a swap that another same-direction swap beats to a block is never mined,
+because it declares the whole curve output, and walletd keeps its inputs
+reserved with no release. Seen on testnet: `d6fbf52df755b916c08909a67e4e884924354319a97688a8efc34dde4657a79b`
+stayed unmined for 30 blocks and left 9.0006835 XFG unspendable.
+
 ## [2026-12-25] Full send address, exact swap rates
 
 | # | Task | Owner | Date | Status |

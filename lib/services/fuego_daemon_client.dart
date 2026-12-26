@@ -19,15 +19,15 @@ class FuegoDaemonClient {
     NetworkConfig? networkConfig,
     this.walletPort = 18189,
   }) : _networkConfig = networkConfig ?? NetworkConfig.mainnet,
-      _baseUrl =
-          'http://$host:${networkConfig?.daemonRpcPort ?? NetworkConfig.mainnet.daemonRpcPort}',
-      _dio = Dio(
-        BaseOptions(
-          connectTimeout: const Duration(seconds: 30),
-          receiveTimeout: const Duration(seconds: 30),
-          headers: {'Content-Type': 'application/json'},
-        ),
-      );
+       _baseUrl =
+           'http://$host:${networkConfig?.daemonRpcPort ?? NetworkConfig.mainnet.daemonRpcPort}',
+       _dio = Dio(
+         BaseOptions(
+           connectTimeout: const Duration(seconds: 30),
+           receiveTimeout: const Duration(seconds: 30),
+           headers: {'Content-Type': 'application/json'},
+         ),
+       );
 
   NetworkConfig get networkConfig => _networkConfig;
 
@@ -60,7 +60,9 @@ class FuegoDaemonClient {
       'direction': sellXfg ? 0 : 1,
     });
     if (reply['status'] != 'OK') {
-      throw DaemonException('quote refused: ${reply['status'] ?? reply['error']}');
+      throw DaemonException(
+        'quote refused: ${reply['status'] ?? reply['error']}',
+      );
     }
     return HearthQuote.fromReply(
       reply,

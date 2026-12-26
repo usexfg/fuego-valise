@@ -262,7 +262,7 @@ impl DaemonClient {
         ))
     }
 
-    /// /amm_quote — `direction` 0 sells XFG, 1 sells HEAT.
+    /// /amm_quote: `direction` 0 sells XFG, 1 sells HEAT.
     pub async fn amm_quote(&self, input_amount: u64, direction: u8) -> Result<AmmQuote, String> {
         let val = self
             .post_rest(
@@ -278,13 +278,13 @@ impl DaemonClient {
         })
     }
 
-    /// /getheight — the height the next block will have.
+    /// /getheight: the height the next block will have.
     pub async fn next_block_height(&self) -> Result<u64, String> {
         let val = self.post_rest("/getheight", serde_json::json!({})).await?;
         required_u64(&val, "height")
     }
 
-    /// /get_limit_orders — every order the chain still holds.
+    /// /get_limit_orders: every order the chain still holds.
     pub async fn get_limit_orders(&self) -> Result<Vec<LimitOrder>, String> {
         let val = self
             .post_rest(

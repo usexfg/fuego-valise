@@ -109,8 +109,7 @@ class HearthCubit extends Cubit<HearthState> {
     : _now = now ?? DateTime.now,
       super(const HearthState());
 
-  int get _activationHeight =>
-      _daemon.networkConfig.type == NetworkType.testnet
+  int get _activationHeight => _daemon.networkConfig.type == NetworkType.testnet
       ? testnetHeatLaunchHeight
       : heatLaunchHeight;
 
@@ -214,9 +213,8 @@ class HearthCubit extends Cubit<HearthState> {
   Future<String> addLiquidity({
     required int xfgAmount,
     required int heatAmount,
-  }) => _send(
-    _daemon.addLiquidity(xfgAmount: xfgAmount, heatAmount: heatAmount),
-  );
+  }) =>
+      _send(_daemon.addLiquidity(xfgAmount: xfgAmount, heatAmount: heatAmount));
 
   Future<String> removeLiquidity({
     required int shares,
