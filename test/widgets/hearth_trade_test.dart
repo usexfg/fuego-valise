@@ -16,6 +16,8 @@ class _Daemon extends FuegoDaemonClient {
   Completer<void> quoteGate = Completer<void>()..complete();
   Completer<void> swapGate = Completer<void>()..complete();
   final swaps = <(bool, int, int)>[];
+  List<UnminedTransaction> unmined = const [];
+  final released = <String>[];
 
   @override
   Future<PoolInfo> getPoolInfo() async => PoolInfo.fromJson(const {
@@ -43,6 +45,15 @@ class _Daemon extends FuegoDaemonClient {
 
   @override
   Future<List<MyLimitOrder>> getMyLimitOrders() async => const [];
+
+  @override
+  Future<List<UnminedTransaction>> getUnminedTransactions() async => unmined;
+
+  @override
+  Future<Map<String, dynamic>> releaseTransaction(String txHash) async {
+    released.add(txHash);
+    return {'txHash': txHash};
+  }
 
   @override
   Future<HearthQuote> getAmmQuote({
@@ -185,6 +196,9 @@ void main() {
     final daemon = _Daemon()..swapGate = Completer<void>();
     await _show(tester, daemon);
     await _quote(tester, '10');
+    expect(find.text('You receive at least'), findsOneWidget);
+    await tester.ensureVisible(_button('Confirm Swap'));
+    await _settle(tester);
     await tester.tap(_button('Confirm Swap'));
     await _settle(tester);
     expect(daemon.swaps, isEmpty);
@@ -227,6 +241,34 @@ void main() {
     await _settle(tester);
     expect(fields, findsNWidgets(2));
     expect(find.text('8'), findsOneWidget);
+  });
+
+  testWidgets('a waiting transaction is released only once it may be', (
+    tester,
+  ) async {
+    final daemon = _Daemon()
+      ..unmined = const [
+        UnminedTransaction(txHash: 'young', releasableInSecs: 3601),
+      ];
+    final cubit = await _show(tester, daemon);
+    await tester.tap(find.text('My Orders'));
+    await _settle(tester);
+    final release = find.widgetWithText(TextButton, 'Release');
+    expect(tester.widget<TextButton>(release).onPressed, isNull);
+    expect(find.textContaining('about 2 h'), findsOneWidget);
+
+    daemon.unmined = const [
+      UnminedTransaction(txHash: 'old', releasableInSecs: 0),
+    ];
+    await cubit.refresh();
+    await _settle(tester);
+    await tester.tap(release);
+    await _settle(tester);
+    expect(find.textContaining('does not cancel it'), findsOneWidget);
+    expect(daemon.released, isEmpty);
+    await tester.tap(_button('Confirm'));
+    await _settle(tester);
+    expect(daemon.released, ['old']);
   });
 
   test('an expired quote is not sent', () {

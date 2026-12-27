@@ -83,6 +83,25 @@ class MyLimitOrder {
   bool get canWithdraw => payoutXfg > 0 || payoutHeat > 0;
 }
 
+/// A sent transaction no block has taken. Its inputs stay locked in walletd.
+class UnminedTransaction {
+  final String txHash;
+  final int releasableInSecs;
+
+  const UnminedTransaction({
+    required this.txHash,
+    required this.releasableInSecs,
+  });
+
+  factory UnminedTransaction.fromJson(Map<String, dynamic> json) =>
+      UnminedTransaction(
+        txHash: json['tx_hash'] as String,
+        releasableInSecs: _required(json, 'releasable_in_secs'),
+      );
+
+  bool get releasable => releasableInSecs == 0;
+}
+
 /// Price levels of the resting orders in a `/get_limit_orders` reply. A buy
 /// order escrows HEAT, so its XFG size is that HEAT at its price.
 OrderBookState orderBookFromReply(Map<String, dynamic> json) {

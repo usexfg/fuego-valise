@@ -602,7 +602,8 @@ class _HearthScreenState extends State<HearthScreen>
 
   Widget _buildMyOrdersTab(HearthState state) {
     final orders = state.myOrders;
-    if (orders == null || orders.isEmpty) {
+    final unmined = state.unmined ?? const <UnminedTransaction>[];
+    if (unmined.isEmpty && (orders == null || orders.isEmpty)) {
       return Center(
         child: Text(
           orders == null ? 'Orders not loaded' : 'No orders',
@@ -612,7 +613,73 @@ class _HearthScreenState extends State<HearthScreen>
     }
     return ListView(
       padding: const EdgeInsets.all(12),
-      children: [for (final order in orders) _orderCard(order, state)],
+      children: [
+        if (unmined.isNotEmpty) ...[
+          Text('Waiting for a block', style: HearthTheme.label(size: 11)),
+          const SizedBox(height: 6),
+          for (final transaction in unmined) _unminedCard(transaction),
+        ],
+        for (final order in orders ?? const <MyLimitOrder>[])
+          _orderCard(order, state),
+      ],
+    );
+  }
+
+  Widget _unminedCard(UnminedTransaction transaction) {
+    final hours = (transaction.releasableInSecs / Duration.secondsPerHour)
+        .ceil();
+    return Container(
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: HearthTheme.bgCard,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            transaction.txHash,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: HearthTheme.mono(size: 12, color: HearthTheme.textWhite),
+          ),
+          Text(
+            transaction.releasable
+                ? 'No block took it in 12 hours. Its funds are still locked.'
+                : 'Its funds are locked. Release opens in about $hours h.',
+            style: HearthTheme.label(size: 10),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: transaction.releasable
+                  ? () => _confirmRelease(transaction)
+                  : null,
+              child: const Text('Release'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmRelease(UnminedTransaction transaction) {
+    final cubit = context.read<HearthCubit>();
+    confirmHearthAction(
+      context,
+      title: 'Release Transaction',
+      details: [
+        ('Transaction', transaction.txHash),
+        ('Effect', 'Its funds become spendable again.'),
+        (
+          'Risk',
+          'This does not cancel it. A node that kept it can still get it mined '
+              'if you have not spent those funds. If you repeat the action '
+              'with other funds, both can happen.',
+        ),
+      ],
+      send: () => cubit.releaseTransaction(transaction.txHash),
     );
   }
 
@@ -1039,15 +1106,16 @@ class _HearthScreenState extends State<HearthScreen>
   List<(String, String)> _swapDetails(HearthQuote quote) => [
     ('You sell', '${formatHearthAmount(quote.input)} ${_inputUnit(quote)}'),
     (
-      'You receive',
+      'Pool quote now',
       '${formatHearthAmount(_credited(quote, quote.output))} '
           '${_outputUnit(quote)}',
     ),
     (
-      'At least (1% slippage)',
+      'You receive at least',
       '${formatHearthAmount(_credited(quote, quote.minOutput))} '
           '${_outputUnit(quote)}',
     ),
+    ('1% slippage allowance', 'Stays with the pool. Expect the minimum.'),
     _feeDetail,
   ];
 
@@ -1096,6 +1164,7 @@ class _HearthScreenState extends State<HearthScreen>
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 Text(label, style: HearthTheme.label(size: 10)),
+                const SizedBox(width: 12),
                 Flexible(
                   child: Text(
                     value,

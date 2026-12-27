@@ -26,7 +26,7 @@ class _Server {
           'fee': 0,
           'price_impact_bps': 0,
           'orders': <Object>[],
-          'result': {'orders': <Object>[]},
+          'result': {'orders': <Object>[], 'transactions': <Object>[]},
         }),
       );
       await request.response.close();
@@ -66,12 +66,14 @@ void main() {
     await client.withdrawLimitOrder('ab');
     await client.getMyLimitOrders();
     await client.mintHeat(5);
+    await client.getUnminedTransactions();
+    await client.releaseTransaction('cd');
 
     expect(chain.requests, isEmpty);
     expect(walletd.requests.map((r) => r.path), [
       '/amm_quote',
       '/get_limit_orders',
-      ...List.filled(8, '/json_rpc'),
+      ...List.filled(10, '/json_rpc'),
     ]);
     for (final request in walletd.requests) {
       expect(request.authorization, 'Bearer ${WalletdAuth.token}');

@@ -141,6 +141,21 @@ class FuegoDaemonClient {
     ];
   }
 
+  Future<List<UnminedTransaction>> getUnminedTransactions() async {
+    final result = await _walletRpc('get_unmined_transactions', {});
+    final transactions = result['transactions'];
+    if (transactions is! List) {
+      throw DaemonException('transaction list missing');
+    }
+    return [
+      for (final transaction in transactions.cast<Map<String, dynamic>>())
+        UnminedTransaction.fromJson(transaction),
+    ];
+  }
+
+  Future<Map<String, dynamic>> releaseTransaction(String txHash) =>
+      _walletRpc('release_transaction', {'tx_hash': txHash});
+
   /// Price levels of the resting Hearth limit orders.
   Future<OrderBookState> getOrderbookState() async {
     final reply = await _walletPost('/get_limit_orders', {

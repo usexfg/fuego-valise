@@ -20,6 +20,9 @@ class HearthState {
 
   /// Null until walletd has answered for an open wallet.
   final List<MyLimitOrder>? myOrders;
+
+  /// Null until walletd has answered for an open wallet.
+  final List<UnminedTransaction>? unmined;
   final OrderType orderType;
 
   /// Next block number; null when the chain has not reported one.
@@ -35,6 +38,7 @@ class HearthState {
     this.isQuoting = false,
     this.orderBookState,
     this.myOrders,
+    this.unmined,
     this.orderType = OrderType.market,
     this.height,
     this.activationHeight = heatLaunchHeight,
@@ -60,6 +64,7 @@ class HearthState {
     isQuoting: isQuoting ?? this.isQuoting,
     orderBookState: orderBookState ?? this.orderBookState,
     myOrders: myOrders ?? this.myOrders,
+    unmined: unmined,
     orderType: orderType ?? this.orderType,
     height: height,
     activationHeight: activationHeight,
@@ -73,6 +78,7 @@ class HearthState {
     quote: next,
     orderBookState: orderBookState,
     myOrders: myOrders,
+    unmined: unmined,
     orderType: orderType,
     height: height,
     activationHeight: activationHeight,
@@ -84,6 +90,7 @@ class HearthState {
     required int activationHeight,
     required OrderBookState? orderBookState,
     required List<MyLimitOrder>? myOrders,
+    required List<UnminedTransaction>? unmined,
   }) => HearthState(
     isLoading: isLoading,
     pool: pool,
@@ -92,6 +99,7 @@ class HearthState {
     isQuoting: isQuoting,
     orderBookState: orderBookState,
     myOrders: myOrders,
+    unmined: unmined,
     orderType: orderType,
     height: height,
     activationHeight: activationHeight,
@@ -140,7 +148,8 @@ class HearthCubit extends Cubit<HearthState> {
     final height = _orNull(_daemon.getNetworkHeight);
     final book = _orNull(_daemon.getOrderbookState);
     final orders = _orNull(_daemon.getMyLimitOrders);
-    final next = (await height, await book, await orders);
+    final unmined = _orNull(_daemon.getUnminedTransactions);
+    final next = (await height, await book, await orders, await unmined);
     if (isClosed) return;
     emit(
       state.withChain(
@@ -148,6 +157,7 @@ class HearthCubit extends Cubit<HearthState> {
         activationHeight: _activationHeight,
         orderBookState: next.$2,
         myOrders: next.$3,
+        unmined: next.$4,
       ),
     );
   }
@@ -209,6 +219,9 @@ class HearthCubit extends Cubit<HearthState> {
 
   Future<String> withdrawLimitOrder(String orderId) =>
       _send(_daemon.withdrawLimitOrder(orderId));
+
+  Future<String> releaseTransaction(String txHash) =>
+      _send(_daemon.releaseTransaction(txHash));
 
   Future<String> addLiquidity({
     required int xfgAmount,

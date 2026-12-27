@@ -730,6 +730,27 @@ async fn handle_wallet_method(
                 "txHash": tx_hash,
             }))
         }
+        "get_unmined_transactions" => {
+            let wallet = need(wallet)?.lock().await;
+            let transactions: Vec<serde_json::Value> = wallet
+                .unmined_transactions()?
+                .into_iter()
+                .map(|t| serde_json::json!({
+                    "tx_hash": hex::encode(t.tx_hash),
+                    "releasable_in_secs": t.releasable_in_secs,
+                }))
+                .collect();
+            Ok(serde_json::json!({ "transactions": transactions }))
+        }
+        "release_transaction" => {
+            let tx_hash = params.get("tx_hash")
+                .and_then(|v| v.as_str())
+                .ok_or("missing tx_hash")?;
+            let wallet = need(wallet)?.lock().await;
+            wallet.release_transaction(tx_hash).await
+                .map_err(|e| format!("release_transaction failed: {}", e))?;
+            Ok(serde_json::json!({ "txHash": tx_hash }))
+        }
         "get_my_limit_orders" => {
             let wallet = need(wallet)?.lock().await;
             let orders: Vec<serde_json::Value> = wallet

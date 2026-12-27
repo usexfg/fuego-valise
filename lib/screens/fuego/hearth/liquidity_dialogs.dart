@@ -239,8 +239,10 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: Text(
-        'The pool pays about ${formatHearthAmount(xfg)} XFG and '
-        '${formatHearthAmount(heat)} HΞ∆T now.',
+        'These shares are worth ${formatHearthAmount(xfg)} XFG and '
+        '${formatHearthAmount(heat)} HΞ∆T now. You receive your minimums or '
+        '1% under that, whichever is more. A minimum at the full figure costs '
+        'nothing extra, but any swap mined first cancels the removal.',
         style: HearthTheme.label(size: 10, color: HearthTheme.textSecondary),
       ),
     );

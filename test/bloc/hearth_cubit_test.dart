@@ -22,6 +22,10 @@ class _PoolOnlyDaemon extends FuegoDaemonClient {
   @override
   Future<List<MyLimitOrder>> getMyLimitOrders() async =>
       throw DaemonException('locked');
+
+  @override
+  Future<List<UnminedTransaction>> getUnminedTransactions() async =>
+      throw DaemonException('locked');
 }
 
 class _PricedDaemon extends _PoolOnlyDaemon {

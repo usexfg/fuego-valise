@@ -1,8 +1,10 @@
 mod limit_orders;
+mod unmined;
 pub use limit_orders::parse_order_price;
 
 use crate::amm::{amm_swap_net_output, swap_exceeds_price_band};
 use crate::daemon::DaemonClient;
+use unmined::unix_now;
 use fuego_sdk::limit_order::{is_own_limit_order, OrderDeposit};
 
 use fuego_sdk::*;
@@ -39,6 +41,15 @@ const DEPOSIT_MAX_TERM: u32 = 64800;
 const HEAT_MINT_MIN_HEAT: u64 = 1_000_000;
 /// CryptoNoteConfig.h HEAT_MINT_PREMIUM_BPS (v11+).
 const HEAT_MINT_PREMIUM_BPS: u64 = 100;
+/// How far under the pool's current figure a swap or removal may declare its
+/// payout. Consensus pays exactly what is declared and refuses more than the
+/// pool gives, so declaring the full figure dies to any trade mined first.
+const PAYOUT_HEADROOM_PERCENT: u128 = 1;
+
+fn declared_payout(current: u64, floor: u64) -> u64 {
+    let with_headroom = (current as u128 * (100 - PAYOUT_HEADROOM_PERCENT) / 100) as u64;
+    floor.max(with_headroom)
+}
 
 /// Integer square root (AmmPool.cpp isqrt128).
 fn isqrt128(n: u128) -> u64 {
@@ -837,6 +848,7 @@ impl WalletService {
             created_height: self.wallet.lock().unwrap().height(),
         });
         self.sync_engine().store_pending(&pending);
+        self.sync_engine().pending_since(&built.tx_hash, unix_now())?;
         {
             let wallet = self.wallet.lock().unwrap();
             wallet.reserve_pending(&key_images);
@@ -1126,13 +1138,14 @@ impl WalletService {
         } else {
             (reserve_heat, reserve_xfg)
         };
-        let output = amm_swap_net_output(input_amount, reserve_in, reserve_out);
-        if output == 0 {
+        let curve_output = amm_swap_net_output(input_amount, reserve_in, reserve_out);
+        if curve_output == 0 {
             return Err("the pool cannot price this swap".into());
         }
-        if output < min_output {
-            return Err(format!("output {} is below min_output {}", output, min_output));
+        if curve_output < min_output {
+            return Err(format!("output {} is below min_output {}", curve_output, min_output));
         }
+        let output = declared_payout(curve_output, min_output);
         if swap_exceeds_price_band(sells_xfg, input_amount, output, reserve_xfg, reserve_heat) {
             return Err("swap would move the pool price past the per-block limit".into());
         }
@@ -1457,10 +1470,11 @@ impl WalletService {
         }
         let share_of =
             |reserve: u64| (lp_shares as u128 * reserve as u128 / total_lp_shares as u128) as u64;
-        let (xfg, heat) = (share_of(reserve_xfg), share_of(reserve_heat));
-        if xfg < min_xfg || heat < min_heat {
-            return Err(format!("withdrawal below minimum: {xfg} XFG / {heat} HEAT"));
+        let (pool_xfg, pool_heat) = (share_of(reserve_xfg), share_of(reserve_heat));
+        if pool_xfg < min_xfg || pool_heat < min_heat {
+            return Err(format!("withdrawal below minimum: {pool_xfg} XFG / {pool_heat} HEAT"));
         }
+        let (xfg, heat) = (declared_payout(pool_xfg, min_xfg), declared_payout(pool_heat, min_heat));
         if xfg <= MINIMUM_FEE || heat == 0 {
             return Err("withdrawal does not cover the XFG fee".into());
         }
@@ -2469,6 +2483,7 @@ mod hearth_tests {
         let net = amm_swap_net_output(input, 8_000 * COIN, 1_000 * COIN);
 
         assert_eq!(wallet.priced_swap(0, input, net).await.unwrap(), net);
+        assert_eq!(wallet.priced_swap(0, input, 1).await.unwrap(), net * 99 / 100);
         assert!(wallet.priced_swap(0, input, net + 1).await.unwrap_err().contains("below min_output"));
         assert!(wallet.priced_swap(0, input, 0).await.unwrap_err().contains("min_output must be"));
         assert!(wallet.priced_swap(0, 3_500 * COIN, 1).await.unwrap_err().contains("per-block limit"));
@@ -2484,7 +2499,14 @@ mod hearth_tests {
         let dir = tempfile::tempdir().unwrap();
         let wallet = service(&fuegod.url, &dir);
 
-        assert_eq!(wallet.lp_remove_payout(100, 1, 1).await.unwrap(), (80 * COIN, 10 * COIN));
+        assert_eq!(
+            wallet.lp_remove_payout(100, 1, 1).await.unwrap(),
+            (792 * COIN / 10, 99 * COIN / 10)
+        );
+        assert_eq!(
+            wallet.lp_remove_payout(100, 80 * COIN, 1).await.unwrap(),
+            (80 * COIN, 99 * COIN / 10)
+        );
         assert!(wallet.lp_remove_payout(100, 80 * COIN + 1, 0).await.unwrap_err().contains("below minimum"));
         assert!(wallet.lp_remove_payout(1_001, 0, 0).await.unwrap_err().contains("share supply"));
     }
@@ -2537,6 +2559,22 @@ mod hearth_tests {
         let _ = wallet.broadcast_built(built_transaction(), vec![[8; 32]]).await;
         let spendable = wallet.wallet.lock().unwrap().heat_outputs().len();
         spendable
+    }
+
+    #[tokio::test]
+    async fn the_wait_before_a_release_counts_from_the_send() {
+        let fuegod = MockFuegod::start(|target, _| {
+            (target == "/sendrawtransaction").then(|| json!({ "status": "OK" }))
+        })
+        .await;
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = service(&fuegod.url, &dir);
+        let before = unix_now();
+
+        wallet.broadcast_built(built_transaction(), vec![[8; 32]]).await.unwrap();
+
+        let sent = wallet.sync_engine().pending_since(&[9; 32], 0).unwrap();
+        assert!((before..=unix_now()).contains(&sent), "{sent}");
     }
 
     #[tokio::test]
