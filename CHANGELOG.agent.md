@@ -61,7 +61,15 @@ real 12 hour wait was not sat through.
 | `cargo test --workspace` | 159 passed, 1 failed (`a_configured_token_gates_every_call`, fails at the base commit too), 3 ignored |
 | Mutation check | each task's deliberate breaks failed its tests |
 | Testnet end to end | the runs above |
-| Guardian review | no open finding in this diff |
+| Guardian review | 2 open findings, below; branch not ready to push |
+
+Open, both only against a dishonest node (remote mode, the mobile default), and
+both reachable only because of this branch:
+- Liquidity add declares the share count computed from the node's pool figures,
+  and consensus accepts fewer shares than the deposit earns. A node that
+  understates the share supply leaves the deposit to the other providers.
+- Mint takes its HEAT amount from the node's quote with no user minimum, and
+  consensus accepts less HEAT than the burn is worth.
 
 Limits: the 1% headroom covers same-direction trades mined first that total up
 to about 0.5% of the pool's input reserve; a larger one still strands the swap
