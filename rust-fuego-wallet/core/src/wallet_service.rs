@@ -848,7 +848,7 @@ impl WalletService {
             created_height: self.wallet.lock().unwrap().height(),
         });
         self.sync_engine().store_pending(&pending);
-        self.sync_engine().pending_since(&built.tx_hash, unix_now())?;
+        self.sync_engine().record_sent(&built.tx_hash, unix_now())?;
         {
             let wallet = self.wallet.lock().unwrap();
             wallet.reserve_pending(&key_images);
@@ -2570,6 +2570,7 @@ mod hearth_tests {
         let dir = tempfile::tempdir().unwrap();
         let wallet = service(&fuegod.url, &dir);
         let before = unix_now();
+        wallet.sync_engine().record_sent(&[9; 32], before - 1_000_000).unwrap();
 
         wallet.broadcast_built(built_transaction(), vec![[8; 32]]).await.unwrap();
 

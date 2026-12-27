@@ -23,6 +23,15 @@ pub(super) fn unix_now() -> u64 {
 }
 
 impl SyncEngine {
+    pub(super) fn record_sent(&self, tx_hash: &[u8; 32], now: u64) -> Result<(), String> {
+        let failed = |e: String| format!("cannot record when the transaction was sent: {e}");
+        let tree = self.db.open_tree(PENDING_SINCE_TREE).map_err(|e| failed(e.to_string()))?;
+        let bytes = bincode::serialize(&now).map_err(|e| failed(e.to_string()))?;
+        tree.insert(tx_hash, bytes).map_err(|e| failed(e.to_string()))?;
+        tree.flush().map_err(|e| failed(e.to_string()))?;
+        Ok(())
+    }
+
     /// The recorded send time, recording `now` for a transaction that has none.
     pub(super) fn pending_since(&self, tx_hash: &[u8; 32], now: u64) -> Result<u64, String> {
         let failed = |e: String| format!("cannot record when the transaction was sent: {e}");
@@ -30,9 +39,7 @@ impl SyncEngine {
         if let Some(bytes) = tree.get(tx_hash).map_err(|e| failed(e.to_string()))? {
             return bincode::deserialize(&bytes).map_err(|e| failed(e.to_string()));
         }
-        let bytes = bincode::serialize(&now).map_err(|e| failed(e.to_string()))?;
-        tree.insert(tx_hash, bytes).map_err(|e| failed(e.to_string()))?;
-        tree.flush().map_err(|e| failed(e.to_string()))?;
+        self.record_sent(tx_hash, now)?;
         Ok(now)
     }
 
@@ -60,6 +67,8 @@ impl WalletService {
 
     /// Frees the inputs of a transaction the network has had time to forget.
     /// Refuses while the wallet lags the node, because it may already be mined.
+    /// The node is not asked about key images: that would tell it which outputs
+    /// are ours, and consensus already refuses a double spend.
     pub async fn release_transaction(&self, tx_hash_hex: &str) -> Result<(), String> {
         let wanted: [u8; 32] = hex::decode(tx_hash_hex)
             .ok()
@@ -79,11 +88,6 @@ impl WalletService {
         if self.wallet.lock().unwrap().height().saturating_add(1) < node_height {
             return Err("wallet is still syncing; try again once it has caught up".into());
         }
-        for key_image in &pending.key_images {
-            if self.daemon.is_key_image_spent(key_image).await? {
-                return Err("its inputs are already spent on chain; wait for the wallet to sync".into());
-            }
-        }
         self.abandon_pending(wanted, &pending.key_images);
         Ok(())
     }
@@ -100,12 +104,8 @@ mod tests {
     const IMAGE: [u8; 32] = [6; 32];
     const NODE_HEIGHT: u64 = 100;
 
-    fn node(spent: bool) -> impl Fn(&str, &serde_json::Value) -> Option<serde_json::Value> {
-        move |target, _| match target {
-            "/getheight" => Some(json!({ "status": "OK", "height": NODE_HEIGHT })),
-            "/is_key_image_spent" => Some(json!({ "status": "OK", "spent": spent })),
-            _ => None,
-        }
+    fn node(target: &str, _: &serde_json::Value) -> Option<serde_json::Value> {
+        (target == "/getheight").then(|| json!({ "status": "OK", "height": NODE_HEIGHT }))
     }
 
     fn with_pending(url: &str, dir: &tempfile::TempDir, sent_secs_ago: u64) -> WalletService {
@@ -118,7 +118,7 @@ mod tests {
             serialized_hex: String::new(),
             created_height: 0,
         }]);
-        engine.pending_since(&HASH, unix_now() - sent_secs_ago).unwrap();
+        engine.record_sent(&HASH, unix_now() - sent_secs_ago).unwrap();
         wallet.wallet.lock().unwrap().reserve_pending(&[IMAGE]);
         wallet.wallet.lock().unwrap().set_height(NODE_HEIGHT - 1);
         wallet
@@ -132,7 +132,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_old_unmined_transaction_is_released_once() {
-        let fuegod = MockFuegod::start(node(false)).await;
+        let fuegod = MockFuegod::start(node).await;
         let dir = tempfile::tempdir().unwrap();
         let wallet = with_pending(&fuegod.url, &dir, MEMPOOL_LIFETIME_SECS);
 
@@ -142,14 +142,13 @@ mod tests {
         assert_eq!(wallet.unmined_transactions().unwrap(), vec![]);
         let again = wallet.release_transaction(&hex::encode(HASH)).await.unwrap_err();
         assert_eq!(again, "no such unmined transaction");
-        let asked = fuegod.requests();
-        let spent_check = asked.iter().find(|r| r.target == "/is_key_image_spent").unwrap();
-        assert_eq!(spent_check.body["key_image"], hex::encode(IMAGE));
+        let asked: Vec<String> = fuegod.requests().into_iter().map(|r| r.target).collect();
+        assert_eq!(asked, ["/getheight"]);
     }
 
     #[tokio::test]
     async fn release_waits_for_the_mempool_to_forget() {
-        let fuegod = MockFuegod::start(node(false)).await;
+        let fuegod = MockFuegod::start(node).await;
         let dir = tempfile::tempdir().unwrap();
         let wallet = with_pending(&fuegod.url, &dir, MEMPOOL_LIFETIME_SECS - 60);
 
@@ -157,22 +156,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn release_refuses_spent_inputs_a_lagging_wallet_and_a_silent_node() {
+    async fn release_refuses_a_lagging_wallet_and_a_silent_node() {
         let dir = tempfile::tempdir().unwrap();
-        let spent = MockFuegod::start(node(true)).await;
-        let wallet = with_pending(&spent.url, &dir, MEMPOOL_LIFETIME_SECS);
-        assert!(refusal(&wallet).await.contains("already spent"));
-
+        let fuegod = MockFuegod::start(node).await;
+        let wallet = with_pending(&fuegod.url, &dir, MEMPOOL_LIFETIME_SECS);
         wallet.wallet.lock().unwrap().set_height(NODE_HEIGHT - 2);
         assert!(refusal(&wallet).await.contains("still syncing"));
         drop(wallet);
 
-        let silent = MockFuegod::start(|target, _| {
-            (target == "/getheight").then(|| json!({ "status": "OK", "height": NODE_HEIGHT }))
-        })
-        .await;
+        let silent = MockFuegod::start(|_, _| None).await;
         let wallet = with_pending(&silent.url, &dir, MEMPOOL_LIFETIME_SECS);
-        assert!(refusal(&wallet).await.contains("/is_key_image_spent"));
+        assert!(refusal(&wallet).await.contains("/getheight"));
     }
 
     #[tokio::test]

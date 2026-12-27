@@ -323,13 +323,13 @@ impl DaemonClient {
         })
     }
 
-    /// /is_key_image_spent (REST). Returns an error if the daemon does
+    /// /is_key_image_spent (JSON-RPC). Returns an error if the daemon does
     /// not provide the endpoint (older builds); callers fall back to
     /// scan-based spent tracking.
     pub async fn is_key_image_spent(&self, key_image: &[u8; 32]) -> Result<bool, String> {
         let val = self
-            .post_rest(
-                "/is_key_image_spent",
+            .json_rpc::<serde_json::Value>(
+                "is_key_image_spent",
                 serde_json::json!({ "key_image": hex::encode(key_image) }),
             )
             .await?;

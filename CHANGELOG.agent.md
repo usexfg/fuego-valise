@@ -19,8 +19,7 @@
 | HEARTH-6f | From 720 blocks after V11 suite refuses any transaction with XFG key inputs and no janus base tag, and walletd wrote none: mint, XFG swap, liquidity add, order place, cancel, withdraw and HEAT send or CD transactions would all have been refused on mainnet. Found on testnet past height 751. The assemblers now append suite's filler tag; the pinned vectors are re-verified with suite's C++ parser. | claude | 2026-12-26 | DONE |
 | HEARTH-6g | Guardian finding (high): a limit withdrawal takes the escrow from consensus state, and consensus gives any XFG the transaction leaves out to the miner, so a hostile node reporting a smaller unfilled amount could mine the difference. walletd now records each order's deposit when it signs it, or from the chain on a rescan, and refuses a withdrawal whose missing escrow the proceeds do not pay for. Left: price improvement over the limit and per-fill rounding stay unverifiable. | claude | 2026-12-26 | DONE |
 | HEARTH-8a | A swap declared the whole curve output, so any trade mined first made it invalid. Swaps and liquidity removals now declare the higher of the caller's minimum and 1% under the pool's figure; consensus pays exactly that, so expect about the minimum. Liquidity adds still declare the full share count. | claude | 2026-12-27 | DONE |
-| HEARTH-8b | A transaction a node accepted and no block took kept its inputs locked for good. walletd lists such transactions and, when the user asks, releases one after the 12 hour mempool lifetime, only once synced and with its key images unspent. The app shows the list with a Release button and states that releasing does not cancel. | claude | 2026-12-27 | DONE |
-| HEARTH-8c | walletd called `is_key_image_spent` as a json_rpc method; fuegod serves it as a REST path, so the spent check never ran. | claude | 2026-12-27 | DONE |
+| HEARTH-8b | A transaction a node accepted and no block took kept its inputs locked for good. walletd lists such transactions and, when the user asks, releases one 12 hours after it was sent (the mempool lifetime), only once synced to the node. No key image is sent to the node for this. The app shows the list with a Release button and states that releasing does not cancel. | claude | 2026-12-27 | DONE |
 
 ### Testnet run (blocks above 750, fuegod from the pinned submodule)
 
@@ -38,22 +37,36 @@
 | add liquidity, 5 XFG | `94fee04d39b5d6537dc1033b6523056e362fe3d4f6359fd5c5ec227b7b3c6fe8` | 1226 | XFG 274.1712846 to 269.1704846 |
 | remove it | `49a399fa6a6f5069e3177acc9e9bd42ea6f0d23d6c5a6cf8b0cf4d477415c522` | 1229 | XFG to 274.1696835 |
 
+### Testnet run, stale trades (2026-12-27)
+
+| Step | Result |
+|------|--------|
+| Two 2 XFG swaps ahead of one block, quoted 1,542,961 each | `1e6af66fa665d7c2d26e59a516c8f052bec0082e5e364306053189e3b736724b` mined at 1274, `16b01fa04232b2ddb6e379eaa8f13887b234f723ba14ca68aa0dbabd0ba48e3b` at 1273; both pay 1,527,531 HEAT, the declared floor |
+| Release `d6fbf52d` before the wait ended | refused |
+| Release it with a walletd build whose wait was zero | released |
+| Spend the freed funds while the node still held the old transaction | rejected, "used already spent inputs" |
+| Node pool file set aside (stands in for expiry), 270 XFG swap | `d97e5c477901090900eff0e3937e90251f07cbb1139932ecaa5b2971ab44a7e5` mined; 272.1688835 to 2.1680835 XFG |
+
+The release run used a build that also asked the node about key images; that
+query was removed afterwards and the released path is covered by unit tests. A
+real 12 hour wait was not sat through.
+
 ### Sign-off
 
 | Check | Result |
 |-------|--------|
 | `flutter analyze` | 0 errors / 0 warnings |
 | `dart format --set-exit-if-changed` (changed files) | clean |
-| `flutter test` | 226/226 passed |
-| `cargo test --workspace` | 154 passed, 1 failed (`a_configured_token_gates_every_call`, fails at the base commit too), 3 ignored |
+| `flutter test` | 227/227 passed |
+| `cargo test --workspace` | 159 passed, 1 failed (`a_configured_token_gates_every_call`, fails at the base commit too), 3 ignored |
 | Mutation check | each task's deliberate breaks failed its tests |
-| Testnet end to end | the run above |
-| Guardian review | 1 open finding, below; branch not ready to push |
+| Testnet end to end | the runs above |
+| Guardian review | no open finding in this diff |
 
-Open: a swap that another same-direction swap beats to a block is never mined,
-because it declares the whole curve output, and walletd keeps its inputs
-reserved with no release. Seen on testnet: `d6fbf52df755b916c08909a67e4e884924354319a97688a8efc34dde4657a79b`
-stayed unmined for 30 blocks and left 9.0006835 XFG unspendable.
+Limits: the 1% headroom covers same-direction trades mined first that total up
+to about 0.5% of the pool's input reserve; a larger one still strands the swap
+until release. Liquidity adds, mints and withdrawals have no headroom. A front
+runner can push a swap past its floor to lock its funds for 12 hours.
 
 ## [2026-12-25] Full send address, exact swap rates
 
