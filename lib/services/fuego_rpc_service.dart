@@ -4,6 +4,7 @@
 import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:crypto/crypto.dart';
+import '../core/constants.dart';
 import '../models/wallet.dart';
 import 'walletd_auth.dart';
 import '../models/network_config.dart';
@@ -286,7 +287,7 @@ class FuegoRPCService {
     required int xfgBurned,
     required int heatMinted,
     int fee = 0,
-    int mixin = 4,
+    int mixin = defaultMixin,
   }) async {
     try {
       final response = await _makeRPCCall('heat_mint', {
@@ -303,8 +304,7 @@ class FuegoRPCService {
   Future<String> sendHeat({
     required String address,
     required int amount,
-    int fee = 0,
-    int mixin = 4,
+    int mixin = defaultMixin,
   }) async {
     try {
       final response = await _makeRPCCall('send_heat', {

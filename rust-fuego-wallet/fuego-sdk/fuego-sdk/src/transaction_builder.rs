@@ -117,8 +117,9 @@ pub const HEAT_BILL_DENOMINATIONS: [u64; 8] = [
     1_000_000,
 ];
 
-/// decomposeHeatIntoBills (WalletTransactionSender.cpp:1750): greedy
-/// largest-first; remainder folded into the first bill.
+/// Bills, largest first, then what is left below the smallest one as an output
+/// of its own. suite's wallets fold that remainder into the largest bill, which
+/// leaves the whole bill with an amount no decoy shares.
 pub fn decompose_heat_into_bills(amount: u64) -> Vec<u64> {
     let mut bills = Vec::new();
     let mut rem = amount;
@@ -128,10 +129,8 @@ pub fn decompose_heat_into_bills(amount: u64) -> Vec<u64> {
             rem -= bill;
         }
     }
-    if rem > 0 && !bills.is_empty() {
-        bills[0] += rem;
-    } else if bills.is_empty() {
-        bills.push(amount);
+    if rem > 0 {
+        bills.push(rem);
     }
     bills
 }

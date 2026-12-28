@@ -9,7 +9,7 @@ use fuego_sdk::transaction_builder::{
 };
 use rand::{rngs::ThreadRng, RngCore};
 
-use super::{WalletService, HEARTH_MIXIN};
+use super::{WalletService, RING_MIXIN};
 use crate::daemon::LimitOrder;
 
 const COIN: u64 = 10_000_000;
@@ -63,14 +63,14 @@ fn new_order_id() -> [u8; 32] {
     id
 }
 
-struct FeeInputs {
-    inputs: Vec<SpendableOutput>,
-    decoys: Vec<Vec<DecoyEntry>>,
-    key_images: Vec<[u8; 32]>,
+pub(super) struct FeeInputs {
+    pub(super) inputs: Vec<SpendableOutput>,
+    pub(super) decoys: Vec<Vec<DecoyEntry>>,
+    pub(super) key_images: Vec<[u8; 32]>,
 }
 
 impl WalletService {
-    async fn xfg_inputs(&self, amount: u64) -> Result<FeeInputs, String> {
+    pub(super) async fn xfg_inputs(&self, amount: u64) -> Result<FeeInputs, String> {
         let selected = self
             .wallet
             .lock()
@@ -78,7 +78,7 @@ impl WalletService {
             .select_for_send(amount, &mut rand::thread_rng())
             .map_err(|e| format!("coin selection: {e}"))?;
         Ok(FeeInputs {
-            decoys: self.fetch_decoys(&selected, HEARTH_MIXIN).await?,
+            decoys: self.fetch_decoys(&selected, RING_MIXIN).await?,
             key_images: selected.iter().map(|u| u.key_image).collect(),
             inputs: selected.iter().map(|u| u.into()).collect(),
         })
@@ -115,7 +115,7 @@ impl WalletService {
         let built = build_place_order_transaction(
             &funding.inputs,
             &funding.decoys,
-            HEARTH_MIXIN,
+            RING_MIXIN,
             side,
             amount,
             target_price,

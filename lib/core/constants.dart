@@ -31,6 +31,13 @@ const int avgBlockTime = 480;
 /// Default transaction fee in atomic units.
 const int txFee = 8000;
 
+/// Network fee of a ΗΞΔŦ send, in XFG atomic units. ΗΞΔŦ cannot pay it:
+/// consensus wants ΗΞΔŦ in to equal ΗΞΔŦ out.
+const int heatSendFeeXfgAtomic = 8000;
+
+/// Decoys per input. Mainnet refuses smaller rings.
+const int defaultMixin = 8;
+
 /// Limit order price step (suite `ORDER_PRICE_TICK`): 0.00001.
 const int orderPriceTick = atomicPerCoin ~/ 100000;
 

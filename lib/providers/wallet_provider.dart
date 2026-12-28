@@ -402,7 +402,7 @@ class WalletProvider extends ChangeNotifier {
     required double amount,
     required String pin,
     String? paymentId,
-    int mixins = 7,
+    int mixins = 8,
     double feeXfg = 0.008,
   }) async {
     _setLoading(true);

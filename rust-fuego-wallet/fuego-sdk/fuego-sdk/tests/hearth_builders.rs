@@ -4,7 +4,7 @@
 use fuego_crypto::ring::{generate_key_image, hash_to_scalar, secret_key_to_public_key};
 use fuego_sdk::serialization::{OutputTarget, HEAT_TERM};
 use fuego_sdk::transaction_builder::{
-    build_lp_add_transaction, build_lp_remove_transaction, build_swap_heat_to_xfg_transaction,
+    decompose_heat_into_bills,    build_lp_add_transaction, build_lp_remove_transaction, build_swap_heat_to_xfg_transaction,
     build_swap_xfg_to_heat_transaction, BuiltTransaction, CommitmentDeposit, DecoyEntry,
     SpendableOutput, ViewSecretKey, MINIMUM_FEE,
 };
@@ -105,6 +105,14 @@ fn lp_remove_declares_the_payout_and_takes_the_fee_from_it() {
     let auth = &built.tx.prefix.extra[33..];
     assert_eq!(auth[9..17], (80 * COIN).to_le_bytes());
     assert_eq!(auth[17..25], (10 * COIN).to_le_bytes());
+}
+
+#[test]
+fn what_no_bill_covers_leaves_the_bills_whole() {
+    let bills = decompose_heat_into_bills(15_275_311);
+    assert_eq!(bills, [10_000_000, 5_000_000, 275_311]);
+    assert_eq!(decompose_heat_into_bills(275_311), [275_311]);
+    assert!(decompose_heat_into_bills(0).is_empty());
 }
 
 #[test]

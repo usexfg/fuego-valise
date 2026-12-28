@@ -530,13 +530,13 @@ class WalletCubit extends Cubit<WalletState> {
     emit(state.copyWith(subaddresses: _subaddressStore.subaddresses));
   }
 
-  /// Send requires a verified PIN. Default mixin is 7 (not 0).
+  /// Send requires a verified PIN.
   Future<String> sendTransaction({
     required String address,
     required double amount,
     required double fee,
     required String pin,
-    int mixin = 7,
+    int mixin = defaultMixin,
   }) async {
     if (!state.isUnlocked && !(_vault?.isUnlocked ?? false)) {
       throw StateError('Wallet is locked');
@@ -575,12 +575,12 @@ class WalletCubit extends Cubit<WalletState> {
   }
 
   /// Send ΗΞΔŦ to another address. Requires verified PIN.
+  /// The whole amount arrives; the network fee is paid in XFG.
   Future<String> sendHeat({
     required String address,
     required double amount,
-    required double fee,
     required String pin,
-    int mixin = 4,
+    int mixin = defaultMixin,
   }) async {
     if (!state.isUnlocked && !(_vault?.isUnlocked ?? false)) {
       throw StateError('Wallet is locked');
@@ -592,12 +592,14 @@ class WalletCubit extends Cubit<WalletState> {
     if (amount <= 0) {
       throw ArgumentError('Amount must be positive');
     }
-    if (fee < 0) {
-      throw ArgumentError('Fee cannot be negative');
+    if ((amount * atomicPerCoin).round() > state.unlockedHeatBalance) {
+      throw StateError('Insufficient unlocked ΗΞΔŦ balance');
     }
-    final totalAtomic = ((amount + fee) * atomicPerCoin).round();
-    if (totalAtomic > state.unlockedHeatBalance) {
-      throw StateError('Insufficient unlocked ΗΞΔŦ balance (including fee)');
+    if (heatSendFeeXfgAtomic > state.unlockedBalance) {
+      throw StateError(
+        'The network fee is paid in XFG: '
+        '${formatXfg(heatSendFeeXfgAtomic)} XFG must be unlocked',
+      );
     }
 
     if (_rpcService == null) {
@@ -606,7 +608,6 @@ class WalletCubit extends Cubit<WalletState> {
     final txHash = await _rpcService!.sendHeat(
       address: address,
       amount: (amount * atomicPerCoin).round(),
-      fee: (fee * atomicPerCoin).round(),
       mixin: mixin,
     );
     if (txHash.isEmpty) {
@@ -643,7 +644,7 @@ class WalletCubit extends Cubit<WalletState> {
       xfgBurned: totalAtomic,
       heatMinted: totalAtomic,
       fee: 0,
-      mixin: 4,
+      mixin: defaultMixin,
     );
     unawaited(refreshWallet());
     return result;
