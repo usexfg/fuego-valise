@@ -63,6 +63,7 @@ pub fn read_varint(data: &[u8], pos: &mut usize) -> Result<u64, SerializationErr
 
 // ---------------------------------------------------------------- tx types
 
+const TX_INPUT_TAG_BASE: u8 = 0xff;
 pub const TX_INPUT_TAG_KEY: u8 = 0x02;
 pub const TX_INPUT_TAG_COMMITMENT_SPEND: u8 = 0x04;
 pub const TX_OUTPUT_TAG_KEY: u8 = 0x02;
@@ -70,6 +71,7 @@ pub const TX_OUTPUT_TAG_COMMITMENT: u8 = 0x04;
 pub const TX_EXTRA_TAG_PADDING: u8 = 0x00;
 pub const TX_EXTRA_TAG_PUBKEY: u8 = 0x01;
 pub const TX_EXTRA_TAG_NONCE: u8 = 0x02;
+const TX_EXTRA_TAG_MERGE_MINING: u8 = 0x03;
 pub const TX_EXTRA_HEAT_MINT_AUTH: u8 = 0xF5;
 pub const TX_EXTRA_AMM_SWAP_AUTH: u8 = 0xF6;
 pub const TX_EXTRA_AMM_LP_ADD_AUTH: u8 = 0xF7;
@@ -322,7 +324,7 @@ fn read_input_at(data: &[u8], pos: &mut usize) -> Result<TxInput, SerializationE
         TX_INPUT_TAG_KEY => {
             let amount = read_varint(data, pos)?;
             let offs_count = read_varint(data, pos)?;
-            let mut rel = Vec::with_capacity(offs_count as usize);
+            let mut rel = Vec::new();
             for _ in 0..offs_count {
                 rel.push(read_u32_varint(data, pos)?);
             }
@@ -336,7 +338,7 @@ fn read_input_at(data: &[u8], pos: &mut usize) -> Result<TxInput, SerializationE
         TX_INPUT_TAG_COMMITMENT_SPEND => {
             let amount = read_varint(data, pos)?;
             let offs_count = read_varint(data, pos)?;
-            let mut rel = Vec::with_capacity(offs_count as usize);
+            let mut rel = Vec::new();
             for _ in 0..offs_count {
                 rel.push(read_u32_varint(data, pos)?);
             }
@@ -414,13 +416,24 @@ pub fn parse_prefix_at(
     let unlock_time = read_varint(data, pos)?;
 
     let inputs_count = read_varint(data, pos)?;
-    let mut inputs = Vec::with_capacity(inputs_count as usize);
+    let mut inputs = Vec::new();
     for _ in 0..inputs_count {
         inputs.push(read_input_at(data, pos)?);
     }
 
+    parse_prefix_tail(data, pos, version, unlock_time, inputs)
+}
+
+/// Outputs and extra: what follows the inputs in every transaction prefix.
+fn parse_prefix_tail(
+    data: &[u8],
+    pos: &mut usize,
+    version: u8,
+    unlock_time: u64,
+    inputs: Vec<TxInput>,
+) -> Result<TransactionPrefix, SerializationError> {
     let outputs_count = read_varint(data, pos)?;
-    let mut outputs = Vec::with_capacity(outputs_count as usize);
+    let mut outputs = Vec::new();
     for _ in 0..outputs_count {
         outputs.push(read_output_at(data, pos)?);
     }
@@ -435,6 +448,98 @@ pub fn parse_prefix_at(
         outputs,
         extra,
     })
+}
+
+/// A block's miner transaction. The prefix lists no inputs: its only one is the
+/// base input, which spends nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Coinbase {
+    pub tx_hash: [u8; 32],
+    pub prefix: TransactionPrefix,
+}
+
+fn read_coinbase(data: &[u8], pos: &mut usize) -> Result<Coinbase, SerializationError> {
+    let start = *pos;
+    let (base_inputs, prefix) = read_miner_prefix(data, pos)?;
+    if base_inputs != 1 {
+        return Err(SerializationError("miner transaction without a base input".into()));
+    }
+    Ok(Coinbase { tx_hash: fuego_crypto::ring::cn_fast_hash(&data[start..*pos]), prefix })
+}
+
+/// Number of base inputs, and the prefix. The parent block's miner transaction has
+/// none when the block was not merge mined.
+fn read_miner_prefix(
+    data: &[u8],
+    pos: &mut usize,
+) -> Result<(u64, TransactionPrefix), SerializationError> {
+    let version = read_varint(data, pos)? as u8;
+    let unlock_time = read_varint(data, pos)?;
+    let base_inputs = read_varint(data, pos)?;
+    for _ in 0..base_inputs {
+        if read_bytes(data, pos, 1)?[0] != TX_INPUT_TAG_BASE {
+            return Err(SerializationError("miner transaction spends an output".into()));
+        }
+        let _height = read_varint(data, pos)?;
+    }
+    let prefix = parse_prefix_tail(data, pos, version, unlock_time, Vec::new())?;
+    Ok((base_inputs, prefix))
+}
+
+/// The miner transaction of a serialized block (suite `serialize(Block&)`).
+pub fn parse_block_coinbase(block: &[u8]) -> Result<Coinbase, SerializationError> {
+    const HASH: usize = 32;
+    const NONCE: usize = 4;
+    const MAX_BRANCH: usize = 256;
+
+    let mut cursor = 0;
+    let pos = &mut cursor;
+    let major_version = read_varint(block, pos)?;
+    let _minor_version = read_varint(block, pos)?;
+    if major_version < 2 {
+        let _timestamp = read_varint(block, pos)?;
+        read_bytes(block, pos, HASH + NONCE)?;
+        return read_coinbase(block, pos);
+    }
+    read_bytes(block, pos, HASH)?;
+
+    let _parent_major = read_varint(block, pos)?;
+    let _parent_minor = read_varint(block, pos)?;
+    let _timestamp = read_varint(block, pos)?;
+    read_bytes(block, pos, HASH + NONCE)?;
+    let transaction_count = read_varint(block, pos)?;
+    let transaction_branch = transaction_count
+        .checked_ilog2()
+        .ok_or_else(|| SerializationError("parent block without transactions".into()))?;
+    read_bytes(block, pos, transaction_branch as usize * HASH)?;
+    let (_, parent_miner_prefix) = read_miner_prefix(block, pos)?;
+    let blockchain_branch = merge_mining_depth(&parent_miner_prefix.extra)
+        .filter(|depth| *depth <= MAX_BRANCH)
+        .ok_or_else(|| SerializationError("no usable merge mining tag".into()))?;
+    read_bytes(block, pos, blockchain_branch * HASH)?;
+
+    read_coinbase(block, pos)
+}
+
+fn merge_mining_depth(extra: &[u8]) -> Option<usize> {
+    let mut pos = 0;
+    while pos < extra.len() {
+        match read_bytes(extra, &mut pos, 1).ok()?[0] {
+            TX_EXTRA_TAG_PUBKEY => {
+                read_bytes(extra, &mut pos, 32).ok()?;
+            }
+            TX_EXTRA_TAG_NONCE => {
+                let length = read_bytes(extra, &mut pos, 1).ok()?[0];
+                read_bytes(extra, &mut pos, length as usize).ok()?;
+            }
+            TX_EXTRA_TAG_MERGE_MINING => {
+                let _field_size = read_varint(extra, &mut pos).ok()?;
+                return usize::try_from(read_varint(extra, &mut pos).ok()?).ok();
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 // ---------------------------------------------------------------- tx extra
@@ -816,8 +921,7 @@ pub struct TxPrefixInfo {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlockShortInfo {
     pub block_id: [u8; 32],
-    /// Serialized full block (unparsed; only txPrefixes are needed for
-    /// wallet scanning).
+    /// Serialized full block: the only place its miner transaction appears.
     pub block: Vec<u8>,
     pub tx_prefixes: Vec<TxPrefixInfo>,
 }

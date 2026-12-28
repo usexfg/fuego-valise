@@ -4,7 +4,7 @@
 //! daemon sources.
 
 use fuego_sdk::serialization::{
-    parse_prefix, serialize_prefix, serialize_tx, tx_prefix_hash, KeyInput, OutputTarget,
+    parse_block_coinbase, parse_prefix, serialize_prefix, serialize_tx, tx_prefix_hash, KeyInput, OutputTarget,
     Transaction, TransactionPrefix, TxInput, TxOutput,
 };
 
@@ -100,4 +100,73 @@ fn offsets_roundtrip() {
     assert_eq!(rel, vec![17, 12, 973, 7]);
     let back = relative_offsets_to_absolute(&rel).unwrap();
     assert_eq!(back, abs);
+}
+
+/// Testnet blocks 1 and 5 as fuegod serialized them, and block 5 re-serialized by
+/// suite with a parent of 5 transactions and a merge mining depth of 3.
+const BLOCK_1: &str = concat!(
+    "0100c8d2bbd9061614e9cacd5be7f14358a1abbb5f2b62a99f3aa025aca7acda1acb2fed1a44755cb6f37801",
+    "0101ff0106b8070255a89988ca421fa1b444a48aced6943259c17b4e046ce873e4f39cf84b5641c3a01f0271",
+    "2b586f2e937b9cef9e3f905431657270eb242a1581c009874933db69e20d06f0a20402ff3eee356fd2b0cc42",
+    "84f81cd902b6bd5e77f3c8b4dfb9b0c814c1dcdf35cf6aa08d0602f2bebd4deb09125640ee17a01471a924d9",
+    "fbcd3446c11ac20484f68262b64e4bc096b10202724f2407945584b122d9f4b494008d8f88a0e91e24236097",
+    "2b15cbf3dd9e7c1c80c6868f0102c7201d3ca8116f777b65a4cbee3ea170eb217170cbb062a50a926f0567fd",
+    "c2312101dfd3c2e260d063f53a615fa339b07d45b93e3fc1189ac354d8a85b296b56224000",
+);
+const BLOCK_5: &str = concat!(
+    "040082ad57d9c60a52df14d7cc871602f702e75e36c386f06df8daf8f5d18ef7f8180100c9d2bbd906000000",
+    "0000000000000000000000000000000000000000000000000000000000592945cd0100000000230321000d79",
+    "ba31eb4254f66e569aa0b835f63e9af7a9f8222bed4662a59f6c83680974010501ff0505a80202f0f69d147a",
+    "4a2a2cf3932ed4c9ab64b0b705e832fcf5868374db4e8f00d15b53f0a2040273b79bbc4fcf508f23fdbb3a09",
+    "436b4386dc0a169a01a9f609977399c504842fa08d0602e0626a80c0e21d6e8f054c79ee65cf39b2faf8f22e",
+    "13332916302cfa71e62893c096b10202bd168d946ecf2f080da0260fbf00680af9e55d20a99b36dae79beb4a",
+    "3094362a80c6868f01027ab3ad5fc97afe9064c89d2e2402a2c9e2f54be8513433cea49cb475b6d5bd962101",
+    "8e255f8d47a46d11e06335156d96cc18c64e032fb862e980f874d0b32ff656d900",
+);
+const BLOCK_5_MERGE_MINED: &str = concat!(
+    "040082ad57d9c60a52df14d7cc871602f702e75e36c386f06df8daf8f5d18ef7f8180100c9d2bbd906000000",
+    "0000000000000000000000000000000000000000000000000000000000592945cd0507000000000000000000",
+    "0000000000000000000000000000000000000000000007000000000000000000000000000000000000000000",
+    "0000000000000000000000000000500101000000000000000000000000000000000000000000000000000000",
+    "00000000020a0303030303030303030303210305000000000000000000000000000000000000000000000000",
+    "0000000000000009000000000000000000000000000000000000000000000000000000000000000900000000",
+    "0000000000000000000000000000000000000000000000000000000900000000000000000000000000000000",
+    "000000000000000000000000000000010501ff0505a80202f0f69d147a4a2a2cf3932ed4c9ab64b0b705e832",
+    "fcf5868374db4e8f00d15b53f0a2040273b79bbc4fcf508f23fdbb3a09436b4386dc0a169a01a9f609977399",
+    "c504842fa08d0602e0626a80c0e21d6e8f054c79ee65cf39b2faf8f22e13332916302cfa71e62893c096b102",
+    "02bd168d946ecf2f080da0260fbf00680af9e55d20a99b36dae79beb4a3094362a80c6868f01027ab3ad5fc9",
+    "7afe9064c89d2e2402a2c9e2f54be8513433cea49cb475b6d5bd9621018e255f8d47a46d11e06335156d96cc",
+    "18c64e032fb862e980f874d0b32ff656d900",
+);
+
+#[test]
+fn the_miner_transaction_of_a_block_matches_suite() {
+    let block_1_coinbase = "3e717a27c9ecdfa10ee7d485353d79ac7024fa5d8dd33a03603f0128b32f6a3c";
+    let block_5_coinbase = "5f932b7d621cea5dddd4bd4bc558d987749e7e86adf49ad9c86346dea0368cf1";
+    for (block, tx_hash, outputs, unlock_time) in [
+        (BLOCK_1, block_1_coinbase, 6, 1),
+        (BLOCK_5, block_5_coinbase, 5, 5),
+        (BLOCK_5_MERGE_MINED, block_5_coinbase, 5, 5),
+    ] {
+        let coinbase = parse_block_coinbase(&hex::decode(block).unwrap()).unwrap();
+        assert_eq!(hex::encode(coinbase.tx_hash), tx_hash);
+        assert_eq!(coinbase.prefix.outputs.len(), outputs);
+        assert_eq!(coinbase.prefix.unlock_time, unlock_time);
+    }
+}
+
+#[test]
+fn a_malformed_block_is_an_error() {
+    let block = hex::decode(BLOCK_5_MERGE_MINED).unwrap();
+    let coinbase_end = block.len() - 1;
+    for length in 0..coinbase_end {
+        assert!(parse_block_coinbase(&block[..length]).is_err(), "cut at {length}");
+    }
+    for position in 0..block.len() {
+        let mut corrupt = block.clone();
+        corrupt[position] ^= 0xff;
+        let _ = parse_block_coinbase(&corrupt);
+    }
+    let huge_output_count = [&[1, 0][..], &[0; 37], &[1, 0, 1, 0xff, 0], &[0xff; 9], &[1]].concat();
+    assert!(parse_block_coinbase(&huge_output_count).is_err());
 }

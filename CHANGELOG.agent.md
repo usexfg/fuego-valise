@@ -10,6 +10,9 @@
 | WALLET-2a | HEAT sends took the network fee out of HEAT, which settlement refuses, and paid the recipient in one output of the exact amount, which nobody else shares and so could not be spent on mainnet. They now pay in bills, HEAT in equals HEAT out, and the 0.0008 fee is XFG; the send screen shows and checks it that way. | claude | 2026-12-28 | DONE |
 | WALLET-2b | A HEAT amount that is not a whole number of bills folded its remainder into the largest bill, as suite's wallets do, which made that whole bill unspendable on mainnet. The remainder is now an output of its own, and spends use bills first. The remainder itself (under 0.1 HEAT) still has no decoys. | claude | 2026-12-28 | DONE |
 | WALLET-3 | Ordinary sends, sweeps and swap locks carried no janus base tag, so every mainnet mempool would have refused them from block 1,111,832 on. They now carry it once the next block is past V11 (1,111,111) and not before, when it is refused. | claude | 2026-12-28 | DONE |
+| WALLET-4 | walletd scans the miner transaction of every block, so mined coins show up. It never looked at them before. The block parser is checked against testnet blocks and a merge-mined layout serialized by suite; a block it cannot read is logged and its other transactions are still scanned. | claude | 2026-12-28 | DONE |
+| WALLET-4a | The first XFG output of each amount (global index 0) can be spent. 0 doubled as "index not known yet", so such outputs were skipped forever. | claude | 2026-12-28 | DONE |
+| WALLET-4b | Outputs with an unlock time (mined coins for 60 blocks on mainnet, own swap locks) are reported as immature and not picked for a send until fuegod would accept them. Wallets rescan once from genesis (`SCAN_VERSION` 3). | claude | 2026-12-28 | DONE |
 
 ## [2026-12-25] Hearth trading works end to end
 

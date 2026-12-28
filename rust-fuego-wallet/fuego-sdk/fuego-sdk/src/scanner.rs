@@ -30,6 +30,28 @@ pub struct UtxoEntry {
     /// Position of this output within its funding transaction.
     pub output_position: u32,
     pub block_height: u64,
+    pub unlock_time: u64,
+}
+
+impl UtxoEntry {
+    pub fn has_global_index(&self) -> bool {
+        self.global_index != UNKNOWN_GLOBAL_INDEX
+    }
+}
+
+/// CRYPTONOTE_MAX_BLOCK_NUMBER: an unlock time below it is a block height,
+/// anything else a unix time.
+const MAX_BLOCK_NUMBER: u64 = 500_000_000;
+
+/// Whether fuegod lets an output be spent once blocks up to `top_height` exist
+/// (suite `is_tx_spendtime_unlocked`).
+fn is_unlocked(unlock_time: u64, top_height: u64) -> bool {
+    if unlock_time < MAX_BLOCK_NUMBER {
+        return top_height + 1 >= unlock_time;
+    }
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .is_ok_and(|now| now.as_secs() >= unlock_time)
 }
 
 impl From<&UtxoEntry> for SpendableOutput {
@@ -63,6 +85,7 @@ pub struct CommitmentEntry {
     /// Lock term in blocks. HEAT_TERM = HEAT (spendable); finite term = CD.
     pub term: u32,
     pub block_height: u64,
+    pub unlock_time: u64,
 }
 
 impl CommitmentEntry {
@@ -247,7 +270,6 @@ struct ScannerState {
     /// the owner of the pending list re-reserves them after a load.
     reserved_images: HashSet<[u8; 32]>,
     history: Vec<HistoryEntry>,
-    balance: Balance,
     owners: HashMap<[u8; 32], OutputOwner>,
 }
 
@@ -272,7 +294,6 @@ impl UtxoScanner {
                 spent_images: HashSet::new(),
                 reserved_images: HashSet::new(),
                 history: Vec::new(),
-                balance: Balance::default(),
                 owners: HashMap::new(),
             })),
             scan_keys: RwLock::new(ScanKeys::new(&keys)),
@@ -395,7 +416,7 @@ impl UtxoScanner {
             .iter()
             .filter(|u| {
                 matches!(state.owners.get(&u.key_image), Some(OutputOwner::LegacySubaddress(_)))
-                    && !state.is_unavailable(&u.key_image)
+                    && state.is_spendable(&u.key_image, u.unlock_time)
             })
             .cloned()
             .collect()
@@ -410,7 +431,16 @@ impl UtxoScanner {
     }
 
     pub fn balance(&self) -> Balance {
-        self.state.read().unwrap().balance.clone()
+        let state = self.state.read().unwrap();
+        let total = |unlocked: bool| {
+            state
+                .utxos
+                .iter()
+                .filter(|u| is_unlocked(u.unlock_time, state.height) == unlocked)
+                .map(|u| u.amount)
+                .sum()
+        };
+        Balance { confirmed: total(true), pending: 0, immature: total(false) }
     }
 
     pub fn utxos(&self) -> Vec<UtxoEntry> {
@@ -422,13 +452,13 @@ impl UtxoScanner {
         self.state.read().unwrap().commitments.clone()
     }
 
-    /// Spendable HEAT (term == HEAT_TERM, not reserved).
+    /// Spendable HEAT (term == HEAT_TERM, neither reserved nor locked).
     pub fn heat_outputs(&self) -> Vec<CommitmentEntry> {
         let state = self.state.read().unwrap();
         state
             .commitments
             .iter()
-            .filter(|c| c.term == HEAT_TERM && !state.is_unavailable(&c.key_image))
+            .filter(|c| c.term == HEAT_TERM && state.is_spendable(&c.key_image, c.unlock_time))
             .cloned()
             .collect()
     }
@@ -453,13 +483,13 @@ impl UtxoScanner {
         self.state.read().unwrap().is_unavailable(key_image)
     }
 
-    /// Owned key outputs that are neither spent nor reserved.
+    /// Owned key outputs that are neither spent, reserved nor locked.
     pub fn spendable_utxos(&self) -> Vec<UtxoEntry> {
         let state = self.state.read().unwrap();
         state
             .utxos
             .iter()
-            .filter(|u| !state.is_unavailable(&u.key_image))
+            .filter(|u| state.is_spendable(&u.key_image, u.unlock_time))
             .cloned()
             .collect()
     }
@@ -596,10 +626,11 @@ impl UtxoScanner {
                         output_key: *output_key,
                         secret_key: secret,
                         key_image: key_image.0,
-                        global_index: 0,
+                        global_index: UNKNOWN_GLOBAL_INDEX,
                         tx_hash: *tx_hash,
                         output_position: i as u32,
                         block_height,
+                        unlock_time: prefix.unlock_time,
                     });
                     received += output.amount;
                 }
@@ -672,6 +703,7 @@ impl UtxoScanner {
                         output_position: i as u32,
                         term: commit.term,
                         block_height,
+                        unlock_time: prefix.unlock_time,
                     });
                     received += output.amount;
                 }
@@ -700,7 +732,6 @@ impl UtxoScanner {
             });
         }
 
-        state.balance.confirmed = state.utxos.iter().map(|u| u.amount).sum();
         Ok((received, spent))
     }
 
@@ -753,7 +784,6 @@ impl UtxoScanner {
         state.spent_images = snapshot.spent_images.iter().copied().collect();
         state.history = snapshot.history.clone();
         state.owners = snapshot.owners.iter().copied().collect();
-        state.balance.confirmed = state.utxos.iter().map(|u| u.amount).sum();
         let (mut highest, mut highest_alias_minor) = (0u32, 0u32);
         for owner in state.owners.values() {
             if let OutputOwner::Subaddress(n) = owner {
@@ -776,18 +806,10 @@ impl UtxoScanner {
         rng: &mut impl rand::RngCore,
     ) -> Result<Vec<UtxoEntry>> {
         let state = self.state.read().unwrap();
-        if state.balance.confirmed < total_needed {
-            return Err(SdkError::InsufficientFunds {
-                need: total_needed,
-                have: state.balance.confirmed,
-            });
-        }
-        // Only outputs with a confirmed global index are spendable (index 0
-        // belongs to the genesis miner transaction and can never be ours).
         let spendable: Vec<SpendableOutput> = state
             .utxos
             .iter()
-            .filter(|u| u.global_index != 0 && !state.is_unavailable(&u.key_image))
+            .filter(|u| u.has_global_index() && state.is_spendable(&u.key_image, u.unlock_time))
             .map(|u| u.into())
             .collect();
         let (selected, found) =
@@ -924,6 +946,10 @@ impl UtxoScanner {
 impl ScannerState {
     fn is_unavailable(&self, key_image: &[u8; 32]) -> bool {
         self.spent_images.contains(key_image) || self.reserved_images.contains(key_image)
+    }
+
+    fn is_spendable(&self, key_image: &[u8; 32], unlock_time: u64) -> bool {
+        !self.is_unavailable(key_image) && is_unlocked(unlock_time, self.height)
     }
 }
 
@@ -1203,9 +1229,19 @@ mod subaddress_tests {
             output_position: 0,
             term: HEAT_TERM,
             block_height: 1,
+            unlock_time: 0,
         };
         assert!(!entry.has_global_index());
         entry.global_index = 0;
         assert!(entry.has_global_index());
+    }
+
+    #[test]
+    fn an_output_unlocks_when_fuegod_says_so() {
+        assert!(is_unlocked(0, 0));
+        assert!(!is_unlocked(160, 158));
+        assert!(is_unlocked(160, 159));
+        assert!(is_unlocked(1_600_000_000, 0), "a unix time in the past");
+        assert!(!is_unlocked(u64::MAX, 1_000_000));
     }
 }

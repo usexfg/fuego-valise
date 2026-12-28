@@ -144,8 +144,9 @@ const KEY_RESCAN: &[u8] = b"rescan_requested";
 const KEY_SCAN_VERSION: &[u8] = b"scan_version";
 /// 2: vault secrets are reduced mod l (before, sc_check rejected most view keys,
 /// so most wallets found no outputs) and sub-address outputs are detected.
+/// 3: miner transactions are scanned and unlock times recorded.
 /// State scanned under older rules is rebuilt once from genesis.
-const SCAN_VERSION: u32 = 2;
+const SCAN_VERSION: u32 = 3;
 /// Id of the wallet whose state this database holds (see `wallet_id`).
 const KEY_WALLET_ID: &[u8] = b"wallet_id";
 /// Deposits behind this wallet's limit orders, by order id. Kept across rescans.
@@ -458,28 +459,18 @@ impl SyncEngine {
                 continue;
             }
 
-            for txi in &item.tx_prefixes {
-                let prefix = &txi.parsed;
-                self.remember_own_order_deposit(&prefix.extra)?;
-                let received = {
-                    let wallet = self.wallet.lock().unwrap();
-                    wallet
-                        .scan_tx_prefix(&txi.tx_hash, &prefix, block_height)
-                        .map_err(|e| format!("scan: {e}"))?
-                        .0
-                };
-
-                if received > 0 {
-                    match self.daemon.get_o_indexes(&txi.tx_hash).await {
-                        Ok(indices) => {
-                            let wallet = self.wallet.lock().unwrap();
-                            wallet.attach_global_indices(&txi.tx_hash, &indices);
-                        }
-                        Err(e) => {
-                            log::warn!("get_o_indexes failed for {}: {}", hex::encode(txi.tx_hash), e);
-                        }
+            if !item.block.is_empty() {
+                match fuego_sdk::serialization::parse_block_coinbase(&item.block) {
+                    Ok(coinbase) => {
+                        self.scan_transaction(&coinbase.tx_hash, &coinbase.prefix, block_height)
+                            .await?;
                     }
+                    Err(e) => log::warn!("miner transaction of block {block_height} not scanned: {e}"),
                 }
+            }
+            for txi in &item.tx_prefixes {
+                self.remember_own_order_deposit(&txi.parsed.extra)?;
+                self.scan_transaction(&txi.tx_hash, &txi.parsed, block_height).await?;
             }
 
             // Remove pending sends that confirmed in this block.
@@ -500,6 +491,29 @@ impl SyncEngine {
         }
 
         Ok(scanned)
+    }
+
+    async fn scan_transaction(
+        &self,
+        tx_hash: &[u8; 32],
+        prefix: &fuego_sdk::serialization::TransactionPrefix,
+        block_height: u64,
+    ) -> std::result::Result<(), String> {
+        let received = self
+            .wallet
+            .lock()
+            .unwrap()
+            .scan_tx_prefix(tx_hash, prefix, block_height)
+            .map_err(|e| format!("scan: {e}"))?
+            .0;
+        if received == 0 {
+            return Ok(());
+        }
+        match self.daemon.get_o_indexes(tx_hash).await {
+            Ok(indices) => self.wallet.lock().unwrap().attach_global_indices(tx_hash, &indices),
+            Err(e) => log::warn!("get_o_indexes failed for {}: {}", hex::encode(tx_hash), e),
+        }
+        Ok(())
     }
 
     /// Background sync loop; never returns.
@@ -539,16 +553,15 @@ impl SyncEngine {
         log::info!("rescanning from genesis");
     }
 
-    /// Outputs whose `get_o_indexes` lookup failed during the scan keep the
-    /// placeholder global index 0, which coin selection skips (index 0 is the
-    /// genesis output). Retry them each round so they become spendable.
+    /// Outputs whose `get_o_indexes` lookup failed during the scan have no global
+    /// index yet, and coin selection skips them. Retry them each round.
     async fn retry_missing_global_indices(&self) {
         let missing: std::collections::BTreeSet<[u8; 32]> = {
             let wallet = self.wallet.lock().unwrap();
             wallet
                 .utxos()
                 .iter()
-                .filter(|u| u.global_index == 0)
+                .filter(|u| !u.has_global_index())
                 .map(|u| u.tx_hash)
                 .chain(
                     wallet
@@ -793,7 +806,7 @@ impl WalletService {
             .unwrap()
             .legacy_utxos()
             .into_iter()
-            .filter(|u| u.global_index != 0)
+            .filter(|u| u.has_global_index())
             .collect();
         let own = self.primary_address_string();
         self.sweep_to(selected, &own).await.map(|(tx, _)| tx)
@@ -810,7 +823,7 @@ impl WalletService {
             .unwrap()
             .spendable_utxos()
             .into_iter()
-            .filter(|u| u.global_index != 0)
+            .filter(|u| u.has_global_index())
             .collect();
         self.sweep_to(selected, address).await
     }
@@ -2025,8 +2038,6 @@ impl WalletService {
         let height = wallet.height();
         let mut unlocked = 0u64;
         let mut locked = 0u64;
-        // A legitimate output can carry global_index == 0 from the scanner;
-        // the daemon is the only authority on what is unindexed.
         for output in wallet.heat_outputs() {
             unlocked = unlocked.saturating_add(output.amount);
         }
@@ -2467,6 +2478,7 @@ mod hearth_tests {
             output_position: 0,
             term: HEAT_TERM,
             block_height: 1,
+            unlock_time: 0,
         }
     }
 
@@ -2541,6 +2553,7 @@ mod hearth_tests {
             tx_hash: [5; 32],
             output_position: 0,
             block_height: 1,
+            unlock_time: 0,
         }
     }
 
@@ -2645,6 +2658,135 @@ mod hearth_tests {
             TxInput::CommitmentSpend(c) => c.offsets.len(),
         };
         prefix.inputs.iter().map(ring).collect()
+    }
+
+    fn payment_to(
+        wallet: &WalletService,
+        amounts: &[u64],
+    ) -> (Vec<fuego_sdk::serialization::TxOutput>, Vec<u8>) {
+        let keys = wallet.wallet.lock().unwrap().wallet_keys();
+        let tx_secret = fuego_crypto::ring::hash_to_scalar(b"coinbase key");
+        let tx_public = fuego_crypto::ring::secret_key_to_public_key(&tx_secret);
+        let derivation = fuego_crypto::generate_key_derivation(
+            &fuego_crypto::PublicKey(keys.view_public),
+            &tx_secret,
+        )
+        .unwrap();
+        let outputs = amounts
+            .iter()
+            .enumerate()
+            .map(|(n, amount)| fuego_sdk::serialization::TxOutput {
+                amount: *amount,
+                target: fuego_sdk::serialization::OutputTarget::Key(
+                    fuego_crypto::derive_public_key(&derivation, n as u64, &keys.spend_public)
+                        .unwrap()
+                        .0,
+                ),
+            })
+            .collect();
+        (outputs, [&[1u8][..], &tx_public].concat())
+    }
+
+    /// A version 1 block whose miner transaction holds these outputs.
+    fn block_paying(
+        outputs: Vec<fuego_sdk::serialization::TxOutput>,
+        extra: Vec<u8>,
+        unlock_time: u8,
+    ) -> Vec<u8> {
+        let after_inputs = fuego_sdk::serialization::serialize_prefix(
+            &fuego_sdk::serialization::TransactionPrefix {
+                version: 1,
+                unlock_time: 0,
+                inputs: Vec::new(),
+                outputs,
+                extra,
+            },
+        )[3..]
+            .to_vec();
+        let header = [0u8; 39];
+        [&[1][..], &header[..38], &[1, unlock_time, 1, 0xff, 1], &after_inputs].concat()
+    }
+
+    fn sync_reply(target: &str, body: &serde_json::Value, block: &[u8], top: u64) -> Option<serde_json::Value> {
+        const HEADER: [u8; 9] = [0x01, 0x11, 0x01, 0x01, 0x01, 0x01, 0x02, 0x01, 0x01];
+        let number = |name: &str, value: u64| {
+            [&[name.len() as u8][..], name.as_bytes(), &[5], &value.to_le_bytes()].concat()
+        };
+        let array = |name: &str, element: u8, count: u8| {
+            [&[name.len() as u8][..], name.as_bytes(), &[0x80 | element, count << 2]].concat()
+        };
+        let kv = match target {
+            "/getinfo" => {
+                return Some(json!({
+                    "height": top + 1, "difficulty": 1, "tx_count": 0, "tx_pool_size": 0,
+                    "incoming_connections_count": 0, "outgoing_connections_count": 0,
+                    "last_block_timestamp": 0, "last_block_reward": 0, "top_block_hash": "",
+                    "status": "OK", "version": "",
+                }))
+            }
+            "/json_rpc" if body["method"] == "on_getblockhash" => {
+                return Some(json!({ "result": hex::encode([0u8; 32]) }))
+            }
+            "/queryblockslite.bin" => [
+                &HEADER[..],
+                &[5 << 2],
+                &kv_string("status", b"OK"),
+                &number("startHeight", top),
+                &number("currentHeight", top),
+                &number("fullOffset", 0),
+                &array("items", 12, 1),
+                &[2 << 2],
+                &kv_string("blockId", &[7; 32]),
+                &kv_string("block", block),
+            ]
+            .concat(),
+            "/get_o_indexes.bin" => [
+                &HEADER[..],
+                &[2 << 2],
+                &kv_string("status", b"OK"),
+                &array("o_indexes", 5, 2),
+                &0u64.to_le_bytes(),
+                &9u64.to_le_bytes(),
+            ]
+            .concat(),
+            _ => return None,
+        };
+        Some(json!({ "kv_hex": hex::encode(kv) }))
+    }
+
+    /// Syncs one block that pays the wallet 2 and 3 XFG as its miner.
+    async fn mined_wallet(unlock_time: u8) -> (WalletService, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let (outputs, extra) =
+            payment_to(&service("http://127.0.0.1:1", &dir), &[2 * COIN, 3 * COIN]);
+        let block = block_paying(outputs, extra, unlock_time);
+        let fuegod =
+            MockFuegod::start(move |target, body| sync_reply(target, body, &block, 50)).await;
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = service(&fuegod.url, &dir);
+        wallet.sync_once().await.unwrap();
+        (wallet, dir)
+    }
+
+    #[tokio::test]
+    async fn mined_coins_are_found_and_the_first_output_of_an_amount_is_spendable() {
+        let (wallet, _dir) = mined_wallet(51).await;
+        assert_eq!(wallet.balance_full().await.confirmed, 5 * COIN);
+        let guard = wallet.wallet.lock().unwrap();
+        let indices: Vec<u32> = guard.utxos().iter().map(|u| u.global_index).collect();
+        assert_eq!(indices, [0, 9]);
+        let selected = guard.select_for_send(5 * COIN, &mut rand::thread_rng()).unwrap();
+        assert_eq!(selected.len(), 2, "both outputs, index 0 included");
+    }
+
+    #[tokio::test]
+    async fn mined_coins_stay_out_of_reach_until_they_unlock() {
+        let (wallet, _dir) = mined_wallet(52).await;
+        let balance = wallet.balance_full().await;
+        assert_eq!((balance.confirmed, balance.immature), (0, 5 * COIN));
+        let guard = wallet.wallet.lock().unwrap();
+        assert!(guard.select_for_send(COIN, &mut rand::thread_rng()).is_err());
+        assert!(guard.spendable_utxos().is_empty(), "a sweep must not pick them either");
     }
 
     #[tokio::test]
