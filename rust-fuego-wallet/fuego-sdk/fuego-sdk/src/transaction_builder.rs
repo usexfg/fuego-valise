@@ -309,7 +309,16 @@ fn janus_filler(tx_secret: &[u8; 32]) -> [u8; 32] {
     secret_key_to_public_key(&hash_to_scalar(&preimage))
 }
 
-/// From 720 blocks after V11 a mempool refuses XFG key inputs without this tag.
+const MAINNET_V11_HEIGHT: u64 = 1_111_111;
+const TESTNET_V11_HEIGHT: u64 = 30;
+
+/// Whether a transaction entering the block at `next_height` carries a janus
+/// base: refused up to the V11 height, required of XFG inputs from 720 blocks
+/// after it. Hearth transactions exist only above that height and always do.
+pub fn takes_janus_base(next_height: u64, testnet: bool) -> bool {
+    next_height > if testnet { TESTNET_V11_HEIGHT } else { MAINNET_V11_HEIGHT }
+}
+
 fn append_janus_filler(extra: &mut Vec<u8>, tx_secret: &[u8; 32]) {
     extra.push(TX_EXTRA_JANUS_BASE);
     extra.push(1);
@@ -331,8 +340,7 @@ fn append_janus_filler(extra: &mut Vec<u8>, tx_secret: &[u8; 32]) {
 /// * `decoys`: per-input decoy lists (each must be exactly `mixin` entries).
 /// * `fee`: flat fee (>= MINIMUM_FEE).
 /// * `unlock_time`: transaction-level timestamp lock (0 = none).
-/// * `extra_extra`: bytes appended to the extra after the tx pubkey tag
-///   (auth tags, treasury fund tags, etc.).
+/// * `janus_base`: see [`takes_janus_base`].
 pub fn build_transaction(
     inputs: &[SpendableOutput],
     destinations: &[BuildDestination],
@@ -341,7 +349,7 @@ pub fn build_transaction(
     mixin: usize,
     decoys: &[Vec<DecoyEntry>],
     unlock_time: u64,
-    extra_extra: &[u8],
+    janus_base: bool,
     rng: &mut impl RngCore,
 ) -> Result<BuiltTransaction> {
     if inputs.is_empty() {
@@ -406,7 +414,9 @@ pub fn build_transaction(
     }
 
     let mut extra = build_extra_with_pubkey(&txkey_pub);
-    extra.extend_from_slice(extra_extra);
+    if janus_base {
+        append_janus_filler(&mut extra, &txkey);
+    }
 
     let prefix = TransactionPrefix {
         version: 1,

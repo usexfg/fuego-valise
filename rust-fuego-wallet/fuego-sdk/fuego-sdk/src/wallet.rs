@@ -102,10 +102,11 @@ impl Wallet {
         fee: u64,
         mixin: usize,
         decoys: &[Vec<DecoyEntry>],
+        janus_base: bool,
         rng: &mut impl rand::RngCore,
     ) -> Result<BuiltTransaction> {
         self.scanner
-            .build_with_selection(selected, destinations, fee, mixin, decoys, rng)
+            .build_with_selection(selected, destinations, fee, mixin, decoys, janus_base, rng)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -117,7 +118,7 @@ impl Wallet {
         mixin: usize,
         decoys: &[Vec<DecoyEntry>],
         unlock_time: u64,
-        extra_extra: &[u8],
+        janus_base: bool,
         rng: &mut impl rand::RngCore,
     ) -> Result<BuiltTransaction> {
         self.scanner.build_with_selection_ext(
@@ -127,7 +128,7 @@ impl Wallet {
             mixin,
             decoys,
             unlock_time,
-            extra_extra,
+            janus_base,
             rng,
         )
     }

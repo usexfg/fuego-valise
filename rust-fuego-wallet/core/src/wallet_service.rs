@@ -11,8 +11,8 @@ use fuego_sdk::*;
 use fuego_sdk::serialization::{add_treasury_fund_extra, HEAT_TERM};
 use fuego_sdk::transaction_builder::{
     build_commitment_spend_transaction, build_commitment_spend_xfg_fee_transaction,
-    decompose_change, decompose_heat_into_bills, BuildCommitmentDestination, BuildDestination,
-    CommitmentDeposit, DecoyEntry, DEFAULT_DUST_THRESHOLD, HEAT_BILL_DENOMINATIONS, MINIMUM_FEE,
+    decompose_change, decompose_heat_into_bills, takes_janus_base, BuildCommitmentDestination,
+    BuildDestination, CommitmentDeposit, DecoyEntry, DEFAULT_DUST_THRESHOLD, HEAT_BILL_DENOMINATIONS, MINIMUM_FEE,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -646,6 +646,7 @@ impl WalletService {
         };
 
         let decoys = self.fetch_decoys(&selected, mixin).await?;
+        let janus_base = self.next_block_takes_janus_base().await?;
 
         let dests: Vec<(fuego_sdk::Address, u64)> = destinations
             .iter()
@@ -655,12 +656,17 @@ impl WalletService {
         let built = {
             let wallet = self.wallet.lock().unwrap();
             wallet
-                .build_with_selection(&selected, &dests, fee, mixin, &decoys, &mut rand::thread_rng())
+                .build_with_selection(&selected, &dests, fee, mixin, &decoys, janus_base, &mut rand::thread_rng())
                 .map_err(|e| format!("build: {e}"))?
         };
 
         let key_images: Vec<[u8; 32]> = selected.iter().map(|u| u.key_image).collect();
         self.broadcast_built(built, key_images).await
+    }
+
+    async fn next_block_takes_janus_base(&self) -> std::result::Result<bool, String> {
+        let next_height = self.daemon.next_block_height().await?;
+        Ok(takes_janus_base(next_height, self.testnet))
     }
 
     /// Only testnet accepts rings below the minimum, so only there is a smaller
@@ -826,11 +832,12 @@ impl WalletService {
             return Err(format!("balance {total} does not cover the fee {fee}"));
         }
         let decoys = self.fetch_decoys(&selected, RING_MIXIN).await?;
+        let janus_base = self.next_block_takes_janus_base().await?;
         let to = fuego_sdk::Address(address.to_string());
         let built = {
             let wallet = self.wallet.lock().unwrap();
             wallet
-                .build_with_selection(&selected, &[(to, total.checked_sub(fee).ok_or("amount underflow")?)], fee, RING_MIXIN, &decoys, &mut rand::thread_rng())
+                .build_with_selection(&selected, &[(to, total.checked_sub(fee).ok_or("amount underflow")?)], fee, RING_MIXIN, &decoys, janus_base, &mut rand::thread_rng())
                 .map_err(|e| format!("build: {e}"))?
         };
         let key_images: Vec<[u8; 32]> = selected.iter().map(|u| u.key_image).collect();
@@ -976,6 +983,7 @@ impl WalletService {
                 .map_err(|e| format!("coin selection: {e}"))?
         };
         let decoys = self.fetch_decoys(&selected, RING_MIXIN).await?;
+        let janus_base = self.next_block_takes_janus_base().await?;
         let built = {
             let wallet = self.wallet.lock().unwrap();
             wallet
@@ -986,7 +994,7 @@ impl WalletService {
                     RING_MIXIN,
                     &decoys,
                     unlock_time,
-                    &[],
+                    janus_base,
                     &mut rand::thread_rng(),
                 )
                 .map_err(|e| format!("build: {e}"))?
@@ -2584,7 +2592,16 @@ mod hearth_tests {
 
     /// A mainnet wallet with one 20 XFG output and these HEAT outputs.
     async fn funded_wallet(heat: &[u64], dir: &tempfile::TempDir) -> (WalletService, MockFuegod) {
-        let fuegod = MockFuegod::start(|target, _| match target {
+        funded_wallet_at(1_200_000, heat, dir).await
+    }
+
+    async fn funded_wallet_at(
+        next_height: u64,
+        heat: &[u64],
+        dir: &tempfile::TempDir,
+    ) -> (WalletService, MockFuegod) {
+        let fuegod = MockFuegod::start(move |target, _| match target {
+            "/getheight" => Some(json!({ "status": "OK", "height": next_height })),
             "/sendrawtransaction" => Some(json!({ "status": "OK" })),
             _ => decoy_replies(target, 20 * COIN),
         })
@@ -2670,6 +2687,29 @@ mod hearth_tests {
         assert_eq!(ring_sizes(&broadcast_prefix(&fuegod)), [9], "swap lock");
     }
 
+    /// Extra tags are the transaction key (0x01, 32 bytes) and then this one.
+    fn carries_janus_base(prefix: &fuego_sdk::serialization::TransactionPrefix) -> bool {
+        match prefix.extra.get(33) {
+            None => false,
+            Some(tag) => {
+                assert_eq!((*tag, prefix.extra[34], prefix.extra.len()), (0x09, 1, 67));
+                true
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn sends_carry_a_janus_base_from_the_first_block_that_accepts_it() {
+        for (next_height, expected) in [(1_111_111, false), (1_111_112, true)] {
+            let dir = tempfile::tempdir().unwrap();
+            let (wallet, fuegod) = funded_wallet_at(next_height, &[], &dir).await;
+            let own = wallet.primary_address_string();
+            wallet.send_transaction(&[(own, COIN)], MINIMUM_FEE, 0).await.unwrap();
+            assert_eq!(carries_janus_base(&broadcast_prefix(&fuegod)), expected, "{next_height}");
+        }
+        assert!(takes_janus_base(31, true) && !takes_janus_base(30, true));
+    }
+
     #[tokio::test]
     async fn a_sent_transaction_is_provable_to_its_recipient() {
         let dir = tempfile::tempdir().unwrap();
@@ -2691,6 +2731,7 @@ mod hearth_tests {
                     MINIMUM_FEE,
                     0,
                     &[Vec::new()],
+                    false,
                     &mut rand::thread_rng(),
                 )
                 .unwrap()

@@ -80,7 +80,7 @@ fn the_key_of_a_sent_transaction_is_recovered_under_either_seed() {
             0,
             &[Vec::new()],
             0,
-            &[],
+            false,
             &mut StdRng::seed_from_u64(1),
         )
         .unwrap();
@@ -183,7 +183,7 @@ fn full_transaction_build() {
         decoys.push(group);
     }
 
-    let built = build_transaction(&selected, &dests, &ViewSecretKey::new(view_secret), fee, mixin, &decoys, 0, &[], &mut rng)
+    let built = build_transaction(&selected, &dests, &ViewSecretKey::new(view_secret), fee, mixin, &decoys, 0, false, &mut rng)
         .expect("build_transaction");
 
     // Structural invariants.

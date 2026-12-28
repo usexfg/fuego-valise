@@ -817,13 +817,13 @@ impl UtxoScanner {
         fee: u64,
         mixin: usize,
         decoys: &[Vec<DecoyEntry>],
+        janus_base: bool,
         rng: &mut impl rand::RngCore,
     ) -> Result<BuiltTransaction> {
-        self.build_with_selection_ext(selected, destinations, fee, mixin, decoys, 0, &[], rng)
+        self.build_with_selection_ext(selected, destinations, fee, mixin, decoys, 0, janus_base, rng)
     }
 
-    /// Like build_with_selection, with unlock_time and additional extra bytes
-    /// (appended after the tx pubkey tag).
+    /// Like build_with_selection, with an unlock_time.
     #[allow(clippy::too_many_arguments)]
     pub fn build_with_selection_ext(
         &self,
@@ -833,7 +833,7 @@ impl UtxoScanner {
         mixin: usize,
         decoys: &[Vec<DecoyEntry>],
         unlock_time: u64,
-        extra_extra: &[u8],
+        janus_base: bool,
         rng: &mut impl rand::RngCore,
     ) -> Result<BuiltTransaction> {
         let keys = self.wallet_keys();
@@ -901,7 +901,7 @@ impl UtxoScanner {
             mixin,
             &decoys_sorted,
             unlock_time,
-            extra_extra,
+            janus_base,
             rng,
         )
     }

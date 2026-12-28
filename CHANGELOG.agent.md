@@ -9,6 +9,7 @@
 | WALLET-2 | Every walletd ring now has 8 decoys. Ordinary sends, sweeps, HEAT sends and CD transactions defaulted to 4 and the atomic-swap lock used none, all below what a mainnet mempool accepts. A caller asking for fewer than 8 gets 8 on mainnet. | claude | 2026-12-28 | DONE |
 | WALLET-2a | HEAT sends took the network fee out of HEAT, which settlement refuses, and paid the recipient in one output of the exact amount, which nobody else shares and so could not be spent on mainnet. They now pay in bills, HEAT in equals HEAT out, and the 0.0008 fee is XFG; the send screen shows and checks it that way. | claude | 2026-12-28 | DONE |
 | WALLET-2b | A HEAT amount that is not a whole number of bills folded its remainder into the largest bill, as suite's wallets do, which made that whole bill unspendable on mainnet. The remainder is now an output of its own, and spends use bills first. The remainder itself (under 0.1 HEAT) still has no decoys. | claude | 2026-12-28 | DONE |
+| WALLET-3 | Ordinary sends, sweeps and swap locks carried no janus base tag, so every mainnet mempool would have refused them from block 1,111,832 on. They now carry it once the next block is past V11 (1,111,111) and not before, when it is refused. | claude | 2026-12-28 | DONE |
 
 ## [2026-12-25] Hearth trading works end to end
 
