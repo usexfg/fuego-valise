@@ -4,11 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuego/bloc/hearth/hearth_cubit.dart';
+import 'package:fuego/bloc/wallet/wallet_cubit.dart';
 import 'package:fuego/models/hearth_orders.dart';
 import 'package:fuego/models/heat_amm.dart';
 import 'package:fuego/screens/fuego/hearth/hearth_screen.dart';
 import 'package:fuego/services/fuego_daemon_client.dart';
 import 'package:fuego/utils/hearth_amount.dart';
+
+import 'fixed_wallet_cubit.dart';
 
 class _Daemon extends FuegoDaemonClient {
   int? height = 1111111;
@@ -91,8 +94,11 @@ Future<HearthCubit> _show(WidgetTester tester, _Daemon daemon) async {
   addTearDown(cubit.close);
   await tester.pumpWidget(
     MaterialApp(
-      home: BlocProvider<HearthCubit>.value(
-        value: cubit,
+      home: MultiBlocProvider(
+        providers: [
+          BlocProvider<HearthCubit>.value(value: cubit),
+          BlocProvider<WalletCubit>(create: (_) => FixedWalletCubit()),
+        ],
         child: const HearthScreen(),
       ),
     ),

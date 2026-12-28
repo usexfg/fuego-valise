@@ -318,12 +318,17 @@ class FuegoRPCService {
     }
   }
 
-  Future<({int unlockedHeat, int lockedHeat})> getHeatBalance() async {
+  /// Throws when walletd does not report these balances: a missing figure is not
+  /// an empty one.
+  Future<({int unlockedHeat, int lockedHeat, int lpShares})>
+  getHeatBalance() async {
     try {
       final response = await _makeRPCCall('getBalance', {});
-      final unlockedHeat = (response['unlockedHeatBalance'] ?? 0) as int;
-      final lockedHeat = (response['lockedHeatBalance'] ?? 0) as int;
-      return (unlockedHeat: unlockedHeat, lockedHeat: lockedHeat);
+      return (
+        unlockedHeat: response['unlockedHeatBalance'] as int,
+        lockedHeat: response['lockedHeatBalance'] as int,
+        lpShares: response['lpShares'] as int,
+      );
     } catch (e) {
       throw FuegoRPCException('Failed to get ΗΞΔŦ balance: $e');
     }

@@ -268,9 +268,13 @@ async fn handle_wallet_method(
         "getBalance" | "getbalance" => {
             let wallet = need(wallet)?.lock().await;
             let balance = wallet.balance_full().await;
+            let hearth = wallet.hearth_balances().await;
             Ok(serde_json::json!({
                 "availableBalance": balance.confirmed,
                 "lockedAmount": balance.pending + balance.immature,
+                "unlockedHeatBalance": hearth.heat_unlocked,
+                "lockedHeatBalance": hearth.heat_locked,
+                "lpShares": hearth.lp_shares,
                 "blockCount": wallet.height().await,
             }))
         }

@@ -21,6 +21,7 @@ class WalletState extends Equatable {
   final int unlockedBalance;
   final int unlockedHeatBalance;
   final int lockedHeatBalance;
+  final int lpShares;
 
   /// False when walletd does not report HEAT at all (older build). The zeros in
   /// [unlockedHeatBalance] then mean *unread*, not *empty*.
@@ -52,6 +53,7 @@ class WalletState extends Equatable {
     this.unlockedBalance = 0,
     this.unlockedHeatBalance = 0,
     this.lockedHeatBalance = 0,
+    this.lpShares = 0,
     this.heatBalanceAvailable = false,
     this.address,
     this.alias,
@@ -77,6 +79,7 @@ class WalletState extends Equatable {
     int? unlockedBalance,
     int? unlockedHeatBalance,
     int? lockedHeatBalance,
+    int? lpShares,
     bool? heatBalanceAvailable,
     String? address,
     String? alias,
@@ -99,6 +102,7 @@ class WalletState extends Equatable {
     unlockedBalance: unlockedBalance ?? this.unlockedBalance,
     unlockedHeatBalance: unlockedHeatBalance ?? this.unlockedHeatBalance,
     lockedHeatBalance: lockedHeatBalance ?? this.lockedHeatBalance,
+    lpShares: lpShares ?? this.lpShares,
     heatBalanceAvailable: heatBalanceAvailable ?? this.heatBalanceAvailable,
     address: address ?? this.address,
     alias: alias ?? this.alias,
@@ -118,6 +122,7 @@ class WalletState extends Equatable {
   double get unlockedBalanceXfg => unlockedBalance / atomicPerCoin;
   double get unlockedHeatXfg => unlockedHeatBalance / atomicPerCoin;
   double get lockedHeatXfg => lockedHeatBalance / atomicPerCoin;
+  double get lpSharesWhole => lpShares / atomicPerCoin;
   double get totalHeatXfg =>
       (unlockedHeatBalance + lockedHeatBalance) / atomicPerCoin;
 
@@ -132,6 +137,7 @@ class WalletState extends Equatable {
     unlockedBalance,
     unlockedHeatBalance,
     lockedHeatBalance,
+    lpShares,
     heatBalanceAvailable,
     address,
     alias,
@@ -340,11 +346,11 @@ class WalletCubit extends Cubit<WalletState> {
           try {
             final scan = await _scanVaultBalance(scannedH);
             if (scan != null) {
-              bal = scan['balance'] as int? ?? 0;
-              unlocked =
-                  scan['unlocked_balance'] as int? ??
-                  scan['unlockedBalance'] as int? ??
-                  bal;
+              unlocked = scan['balance'] as int? ?? 0;
+              bal =
+                  unlocked +
+                  (scan['pending'] as int? ?? 0) +
+                  (scan['immature'] as int? ?? 0);
               scannedH = scan['scanned_height'] as int? ?? scannedH;
             }
           } catch (e) {
@@ -372,13 +378,14 @@ class WalletCubit extends Cubit<WalletState> {
         // Fetch ΗΞΔŦ balance
         int unlockedHeat = 0;
         int lockedHeat = 0;
+        int lpShares = 0;
         var heatAvailable = false;
         if (_rpcService != null) {
           try {
             final heat = await _rpcService!.getHeatBalance();
             unlockedHeat = heat.unlockedHeat;
             lockedHeat = heat.lockedHeat;
-            // The call succeeded; there is no per-balance availability flag.
+            lpShares = heat.lpShares;
             heatAvailable = true;
           } catch (_) {}
         }
@@ -407,6 +414,7 @@ class WalletCubit extends Cubit<WalletState> {
             unlockedBalance: unlocked,
             unlockedHeatBalance: unlockedHeat,
             lockedHeatBalance: lockedHeat,
+            lpShares: lpShares,
             heatBalanceAvailable: heatAvailable,
             peerCount: peers,
             transactions: txs,

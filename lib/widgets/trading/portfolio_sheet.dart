@@ -21,6 +21,7 @@ class PortfolioSheet extends StatefulWidget {
     required this.heatTotal,
     required this.heatUnlocked,
     required this.heatLocked,
+    this.lpShares = 0,
     required this.heatKnown,
     required this.masked,
     required this.candles,
@@ -40,6 +41,7 @@ class PortfolioSheet extends StatefulWidget {
   final double heatTotal;
   final double heatUnlocked;
   final double heatLocked;
+  final double lpShares;
   final bool heatKnown;
   final bool masked;
   final List<Candlestick> candles;
@@ -141,9 +143,17 @@ class _PortfolioSheetState extends State<PortfolioSheet> {
                       Padding(
                         padding: const EdgeInsets.only(left: 34, bottom: 4),
                         child: Text(
-                          'Unlocked ${_amount(widget.heatUnlocked)} · on deposit ${_amount(widget.heatLocked)}',
+                          'Unlocked ${_amount(widget.heatUnlocked)} · locked ${_amount(widget.heatLocked)}',
                           style: TradingStyle.caption(size: 10),
                         ),
+                      ),
+                    if (widget.heatKnown && widget.lpShares > 0)
+                      _position(
+                        ticker: 'LP',
+                        name: 'Hearth pool shares',
+                        amount: _amount(widget.lpShares),
+                        value: '—',
+                        mark: const Color(0xFF9FD4DE),
                       ),
                     const SizedBox(height: 6),
                     _sectionLabel('OTHER CHAINS'),

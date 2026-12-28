@@ -4,19 +4,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fuego/bloc/wallet/wallet_cubit.dart';
 import 'package:fuego/screens/transactions/send_screen.dart';
 
-class _Wallet extends Cubit<WalletState> implements WalletCubit {
-  _Wallet()
-    : super(
-        const WalletState(
-          balance: 1000000000,
-          unlockedBalance: 1000000000,
-          unlockedHeatBalance: 15000000,
-        ),
-      );
+import 'fixed_wallet_cubit.dart';
 
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
+const _funded = WalletState(
+  balance: 1000000000,
+  unlockedBalance: 1000000000,
+  unlockedHeatBalance: 15000000,
+);
 
 final _recipient = 'fire${'a1B2c3D4' * 11}wxyzQR';
 
@@ -31,7 +25,7 @@ Future<void> _trySend(
   await tester.pumpWidget(
     MaterialApp(
       home: BlocProvider<WalletCubit>(
-        create: (_) => _Wallet(),
+        create: (_) => FixedWalletCubit(_funded),
         child: const SendScreen(),
       ),
     ),

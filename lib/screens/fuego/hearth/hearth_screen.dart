@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../bloc/hearth/hearth_cubit.dart';
+import '../../../bloc/wallet/wallet_cubit.dart';
 import '../../../core/constants.dart';
 import '../../../models/candlestick.dart';
 import '../../../models/heat_amm.dart';
@@ -287,6 +288,15 @@ class _HearthScreenState extends State<HearthScreen>
           _poolStat('HΞ∆T Res', pool.heatBalance),
           _poolDivider(),
           _poolStat('LP Shares', wholeCoins(pool.totalLpShares)),
+          _poolDivider(),
+          BlocSelector<WalletCubit, WalletState, int?>(
+            selector: (wallet) =>
+                wallet.heatBalanceAvailable ? wallet.lpShares : null,
+            builder: (_, held) => _poolStat(
+              'Your LP',
+              held == null ? '?' : formatHearthAmount(held),
+            ),
+          ),
         ],
       ),
     );
@@ -1321,11 +1331,14 @@ class _HearthScreenState extends State<HearthScreen>
   }
 
   void _showRemoveLiquidity(BuildContext context) {
+    final wallet = context.read<WalletCubit>().state;
     showDialog(
       context: context,
       builder: (_) => BlocProvider.value(
         value: context.read<HearthCubit>(),
-        child: const RemoveLiquidityDialog(),
+        child: RemoveLiquidityDialog(
+          sharesHeld: wallet.heatBalanceAvailable ? wallet.lpShares : null,
+        ),
       ),
     );
   }

@@ -1,6 +1,7 @@
 use crate::error::{Result, SdkError};
 use crate::serialization::{
-    parse_extra_pubkey, CommitmentSpendInput, OutputTarget, TransactionPrefix, TxInput, HEAT_TERM,
+    parse_extra_pubkey, CommitmentSpendInput, OutputTarget, TransactionPrefix, TxInput, DEPOSIT_TERM_LP,
+    HEAT_TERM,
 };
 use crate::transaction_builder::{
     build_transaction as build_signed_transaction, compute_change, select_inputs,
@@ -430,17 +431,22 @@ impl UtxoScanner {
         self.state.write().unwrap().height = height;
     }
 
+    /// `confirmed` can be spent now, `pending` is in a transaction of ours that is
+    /// not mined yet, `immature` is locked. Together they are everything owned.
     pub fn balance(&self) -> Balance {
         let state = self.state.read().unwrap();
-        let total = |unlocked: bool| {
-            state
-                .utxos
-                .iter()
-                .filter(|u| is_unlocked(u.unlock_time, state.height) == unlocked)
-                .map(|u| u.amount)
-                .sum()
-        };
-        Balance { confirmed: total(true), pending: 0, immature: total(false) }
+        let mut balance = Balance::default();
+        for u in &state.utxos {
+            let bucket = if state.is_unavailable(&u.key_image) {
+                &mut balance.pending
+            } else if is_unlocked(u.unlock_time, state.height) {
+                &mut balance.confirmed
+            } else {
+                &mut balance.immature
+            };
+            *bucket += u.amount;
+        }
+        balance
     }
 
     pub fn utxos(&self) -> Vec<UtxoEntry> {
@@ -469,7 +475,21 @@ impl UtxoScanner {
         state
             .commitments
             .iter()
-            .filter(|c| c.term != HEAT_TERM && !state.is_unavailable(&c.key_image))
+            .filter(|c| {
+                !matches!(c.term, HEAT_TERM | DEPOSIT_TERM_LP)
+                    && !state.is_unavailable(&c.key_image)
+            })
+            .cloned()
+            .collect()
+    }
+
+    /// Hearth LP shares that can be withdrawn now.
+    pub fn lp_outputs(&self) -> Vec<CommitmentEntry> {
+        let state = self.state.read().unwrap();
+        state
+            .commitments
+            .iter()
+            .filter(|c| c.term == DEPOSIT_TERM_LP && state.is_spendable(&c.key_image, c.unlock_time))
             .cloned()
             .collect()
     }

@@ -2,9 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuego/bloc/hearth/hearth_cubit.dart';
+import 'package:fuego/bloc/wallet/wallet_cubit.dart';
 import 'package:fuego/models/heat_amm.dart';
 import 'package:fuego/screens/fuego/hearth/hearth_screen.dart';
 import 'package:fuego/services/fuego_daemon_client.dart';
+
+import 'fixed_wallet_cubit.dart';
 
 class _FixedHearthCubit extends HearthCubit {
   _FixedHearthCubit(HearthState fixed) : super(FuegoDaemonClient()) {
@@ -24,14 +27,21 @@ HearthState _launchPool({double? heatUsd}) => HearthState(
   heatUsd: heatUsd,
 );
 
-Future<void> _show(WidgetTester tester, HearthState state) async {
+Future<void> _show(
+  WidgetTester tester,
+  HearthState state, {
+  WalletState wallet = const WalletState(),
+}) async {
   tester.view.physicalSize = const Size(900, 1400);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
-      home: BlocProvider<HearthCubit>(
-        create: (_) => _FixedHearthCubit(state),
+      home: MultiBlocProvider(
+        providers: [
+          BlocProvider<HearthCubit>(create: (_) => _FixedHearthCubit(state)),
+          BlocProvider<WalletCubit>(create: (_) => FixedWalletCubit(wallet)),
+        ],
         child: const HearthScreen(),
       ),
     ),
@@ -40,6 +50,21 @@ Future<void> _show(WidgetTester tester, HearthState state) async {
 }
 
 void main() {
+  testWidgets('own LP shares are shown, and unread ones are not a zero', (
+    tester,
+  ) async {
+    await _show(
+      tester,
+      _launchPool(),
+      wallet: const WalletState(lpShares: 12345678, heatBalanceAvailable: true),
+    );
+    expect(find.text('1.2345678'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+    await _show(tester, _launchPool());
+    expect(find.text('?'), findsOneWidget);
+  });
+
   testWidgets('the launch pool reads 0.1250 HEAT and 0.1975 dollars', (
     tester,
   ) async {

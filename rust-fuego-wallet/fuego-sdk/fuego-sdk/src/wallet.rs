@@ -137,6 +137,14 @@ impl Wallet {
         self.scanner.deposits()
     }
 
+    pub fn commitments(&self) -> Vec<CommitmentEntry> {
+        self.scanner.commitments()
+    }
+
+    pub fn lp_outputs(&self) -> Vec<CommitmentEntry> {
+        self.scanner.lp_outputs()
+    }
+
     pub fn heat_outputs(&self) -> Vec<CommitmentEntry> {
         self.scanner.heat_outputs()
     }

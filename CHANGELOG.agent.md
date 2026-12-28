@@ -13,6 +13,8 @@
 | WALLET-4 | walletd scans the miner transaction of every block, so mined coins show up. It never looked at them before. The block parser is checked against testnet blocks and a merge-mined layout serialized by suite; a block it cannot read is logged and its other transactions are still scanned. | claude | 2026-12-28 | DONE |
 | WALLET-4a | The first XFG output of each amount (global index 0) can be spent. 0 doubled as "index not known yet", so such outputs were skipped forever. | claude | 2026-12-28 | DONE |
 | WALLET-4b | Outputs with an unlock time (mined coins for 60 blocks on mainnet, own swap locks) are reported as immature and not picked for a send until fuegod would accept them. Wallets rescan once from genesis (`SCAN_VERSION` 3). | claude | 2026-12-28 | DONE |
+| WALLET-5 | walletd's `getBalance` reports spendable HEAT, locked HEAT and LP shares, and the home screen, portfolio sheet, Hearth pool bar and withdraw dialog show them. Before, the fields were missing and the app printed 0 as if it had been read. LP shares no longer count as HEAT or as certificates. A figure walletd does not report is shown as unread, never as zero. | claude | 2026-12-28 | DONE |
+| WALLET-5a | XFG in a transaction that is not mined yet, and immature XFG, count in the total but not as spendable. | claude | 2026-12-28 | DONE |
 
 ## [2026-12-25] Hearth trading works end to end
 

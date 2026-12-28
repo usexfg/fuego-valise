@@ -15,6 +15,7 @@ class HeatPlate extends StatelessWidget {
     required this.total,
     required this.unlocked,
     required this.locked,
+    this.lpShares = 0,
     required this.masked,
     this.available = true,
     this.pegUsd,
@@ -24,6 +25,7 @@ class HeatPlate extends StatelessWidget {
   final double total;
   final double unlocked;
   final double locked;
+  final double lpShares;
   final bool masked;
 
   /// False when walletd cannot report ΗΞΔŦ (older build). The plate then shows
@@ -145,9 +147,14 @@ class HeatPlate extends StatelessWidget {
                 color: Colors.white.withValues(alpha: 0.07),
               ),
               const SizedBox(width: 10),
-              Expanded(child: _sub('ON DEPOSIT', locked, alignEnd: true)),
+              Expanded(child: _sub('LOCKED', locked, alignEnd: true)),
             ],
           ),
+          if (available && lpShares > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: _sub('HEARTH LP SHARES', lpShares),
+            ),
           if (!available)
             Padding(
               padding: const EdgeInsets.only(top: 8),

@@ -126,7 +126,10 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
 }
 
 class RemoveLiquidityDialog extends StatefulWidget {
-  const RemoveLiquidityDialog({super.key});
+  const RemoveLiquidityDialog({super.key, required this.sharesHeld});
+
+  /// Null when walletd did not report it.
+  final int? sharesHeld;
 
   @override
   State<RemoveLiquidityDialog> createState() => _RemoveLiquidityDialogState();
@@ -171,6 +174,13 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
               ),
             ),
             const SizedBox(height: 12),
+            if (widget.sharesHeld case final held?) ...[
+              Text(
+                'You hold ${formatHearthAmount(held)} LP shares.',
+                style: HearthTheme.mono(size: 11),
+              ),
+              const SizedBox(height: 12),
+            ],
             _dialogInput(_sharesController, 'LP Shares to Burn'),
             const SizedBox(height: 12),
             _dialogInput(_minXfgController, 'Min XFG (slippage)'),
@@ -254,6 +264,12 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
     final minHeat = tryParseHearthAmount(_minHeatController.text);
     if (shares == null || minXfg == null || minHeat == null) {
       setState(() => _problem = _amountRule);
+      return;
+    }
+    if (widget.sharesHeld case final held? when shares > held) {
+      setState(
+        () => _problem = 'You hold ${formatHearthAmount(held)} LP shares.',
+      );
       return;
     }
     final cubit = context.read<HearthCubit>();

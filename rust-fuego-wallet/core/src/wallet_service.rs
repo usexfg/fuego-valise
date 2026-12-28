@@ -8,7 +8,7 @@ use unmined::unix_now;
 use fuego_sdk::limit_order::{is_own_limit_order, OrderDeposit};
 
 use fuego_sdk::*;
-use fuego_sdk::serialization::{add_treasury_fund_extra, HEAT_TERM};
+use fuego_sdk::serialization::{add_treasury_fund_extra, DEPOSIT_TERM_LP, HEAT_TERM};
 use fuego_sdk::transaction_builder::{
     build_commitment_spend_transaction, build_commitment_spend_xfg_fee_transaction,
     decompose_change, decompose_heat_into_bills, takes_janus_base, BuildCommitmentDestination,
@@ -47,6 +47,14 @@ const PAYOUT_HEADROOM_PERCENT: u128 = 1;
 fn declared_payout(current: u64, floor: u64) -> u64 {
     let with_headroom = (current as u128 * (100 - PAYOUT_HEADROOM_PERCENT) / 100) as u64;
     floor.max(with_headroom)
+}
+
+#[derive(Debug, PartialEq)]
+pub struct HearthBalances {
+    pub heat_unlocked: u64,
+    /// HEAT in CDs, or in a transaction of ours that is not mined yet.
+    pub heat_locked: u64,
+    pub lp_shares: u64,
 }
 
 /// `amount` HEAT as bills owned by the (spend, view) keys.
@@ -1434,7 +1442,7 @@ impl WalletService {
         }
         let others = self
             .daemon
-            .get_random_commitment_outs(shares, required as u64, 0, fuego_sdk::serialization::DEPOSIT_TERM_LP)
+            .get_random_commitment_outs(shares, required as u64, 0, DEPOSIT_TERM_LP)
             .await?
             .len();
         if others < required {
@@ -1494,11 +1502,9 @@ impl WalletService {
             .wallet
             .lock()
             .unwrap()
-            .deposits()
+            .lp_outputs()
             .into_iter()
-            .filter(|d| {
-                d.term == fuego_sdk::serialization::DEPOSIT_TERM_LP && d.has_global_index()
-            })
+            .filter(|d| d.has_global_index())
             .collect();
         let mut selected = Vec::new();
         let mut found = 0u64;
@@ -2028,28 +2034,19 @@ impl WalletService {
         self.wallet.lock().unwrap().balance()
     }
 
-    /// Spendable and locked HEAT in atomic units.
-    ///
-    /// HEAT outputs (`term == HEAT_TERM`) spend immediately. Finite-term
-    /// outputs are CDs: their HEAT is locked until the maturity height, then it
-    /// is claimable and counts as spendable again.
-    pub async fn heat_balance(&self) -> (u64, u64) {
+    /// HEAT and LP shares owned by this wallet, in atomic units.
+    pub async fn hearth_balances(&self) -> HearthBalances {
         let wallet = self.wallet.lock().unwrap();
-        let height = wallet.height();
-        let mut unlocked = 0u64;
-        let mut locked = 0u64;
-        for output in wallet.heat_outputs() {
-            unlocked = unlocked.saturating_add(output.amount);
+        let owned = wallet.commitments();
+        let total_except = |excluded: &[u32]| -> u64 {
+            owned.iter().filter(|c| !excluded.contains(&c.term)).map(|c| c.amount).sum()
+        };
+        let heat_unlocked = wallet.heat_outputs().iter().map(|c| c.amount).sum();
+        HearthBalances {
+            heat_unlocked,
+            heat_locked: total_except(&[DEPOSIT_TERM_LP]) - heat_unlocked,
+            lp_shares: total_except(&[]) - total_except(&[DEPOSIT_TERM_LP]),
         }
-        for deposit in wallet.deposits() {
-            let maturity = deposit.block_height.saturating_add(deposit.term as u64);
-            if maturity > height {
-                locked = locked.saturating_add(deposit.amount);
-            }
-            // Matured but unclaimed deposits are claimable, not spendable:
-            // send_heat() selects inputs only from heat_outputs().
-        }
-        (unlocked, locked)
     }
 
     pub fn sync_status(&self) -> SyncStatus {
@@ -2777,6 +2774,10 @@ mod hearth_tests {
         assert_eq!(indices, [0, 9]);
         let selected = guard.select_for_send(5 * COIN, &mut rand::thread_rng()).unwrap();
         assert_eq!(selected.len(), 2, "both outputs, index 0 included");
+        guard.reserve_pending(&[selected[0].key_image]);
+        let balance = guard.balance();
+        assert_eq!(balance.pending, selected[0].amount);
+        assert_eq!(balance.confirmed + balance.pending, 5 * COIN);
     }
 
     #[tokio::test]
@@ -2787,6 +2788,31 @@ mod hearth_tests {
         let guard = wallet.wallet.lock().unwrap();
         assert!(guard.select_for_send(COIN, &mut rand::thread_rng()).is_err());
         assert!(guard.spendable_utxos().is_empty(), "a sweep must not pick them either");
+    }
+
+    #[tokio::test]
+    async fn lp_shares_are_neither_heat_nor_a_certificate() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = service("http://127.0.0.1:1", &dir);
+        {
+            let guard = wallet.wallet.lock().unwrap();
+            let mut snapshot = guard.snapshot_state();
+            for (n, term) in [HEAT_TERM, HEAT_TERM, DEPOSIT_MIN_TERM, DEPOSIT_TERM_LP].iter().enumerate() {
+                let mut entry = heat_output([n as u8; 32]);
+                entry.amount = 10u64.pow(n as u32);
+                entry.term = *term;
+                snapshot.commitments.push(entry);
+            }
+            guard.restore_state(&snapshot);
+            guard.reserve_pending(&[[1; 32]]);
+        }
+        assert_eq!(
+            wallet.hearth_balances().await,
+            HearthBalances { heat_unlocked: 1, heat_locked: 110, lp_shares: 1000 }
+        );
+        let certificates = wallet.wallet.lock().unwrap().deposits();
+        assert_eq!(certificates.len(), 1);
+        assert_eq!(certificates[0].term, DEPOSIT_MIN_TERM);
     }
 
     #[tokio::test]
