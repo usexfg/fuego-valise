@@ -9,7 +9,7 @@ use fuego_sdk::transaction_builder::{
 };
 use rand::{rngs::ThreadRng, RngCore};
 
-use super::{WalletService, RING_MIXIN};
+use super::{WalletService, XfgSelection, RING_MIXIN};
 use crate::daemon::LimitOrder;
 
 const COIN: u64 = 10_000_000;
@@ -71,14 +71,9 @@ pub(super) struct FeeInputs {
 
 impl WalletService {
     pub(super) async fn xfg_inputs(&self, amount: u64) -> Result<FeeInputs, String> {
-        let selected = self
-            .wallet
-            .lock()
-            .unwrap()
-            .select_for_send(amount, &mut rand::thread_rng())
-            .map_err(|e| format!("coin selection: {e}"))?;
+        let XfgSelection { selected, decoys } = self.select_xfg(amount, RING_MIXIN).await?;
         Ok(FeeInputs {
-            decoys: self.fetch_decoys(&selected, RING_MIXIN).await?,
+            decoys,
             key_images: selected.iter().map(|u| u.key_image).collect(),
             inputs: selected.iter().map(|u| u.into()).collect(),
         })

@@ -40,6 +40,14 @@ impl UtxoEntry {
     }
 }
 
+/// One significant digit, as `decompose_amount` makes them.
+fn is_common_amount(mut amount: u64) -> bool {
+    while amount >= 10 && amount % 10 == 0 {
+        amount /= 10;
+    }
+    (1..10).contains(&amount)
+}
+
 /// CRYPTONOTE_MAX_BLOCK_NUMBER: an unlock time below it is a block height,
 /// anything else a unix time.
 const MAX_BLOCK_NUMBER: u64 = 500_000_000;
@@ -819,10 +827,13 @@ impl UtxoScanner {
     }
 
     /// Phase 1 of sending: select inputs for `amount + fee` using the bucket
-    /// algorithm. Returns the selected outputs.
+    /// algorithm, none of an amount in `scarce`. Outputs of other than one
+    /// significant digit are a last resort: few outputs share their amount, so
+    /// they often have no decoys.
     pub fn select_for_send(
         &self,
         total_needed: u64,
+        scarce: &HashSet<u64>,
         rng: &mut impl rand::RngCore,
     ) -> Result<Vec<UtxoEntry>> {
         let state = self.state.read().unwrap();
@@ -830,10 +841,16 @@ impl UtxoScanner {
             .utxos
             .iter()
             .filter(|u| u.has_global_index() && state.is_spendable(&u.key_image, u.unlock_time))
+            .filter(|u| !scarce.contains(&u.amount))
             .map(|u| u.into())
             .collect();
-        let (selected, found) =
-            select_inputs(&spendable, total_needed, DEFAULT_DUST_THRESHOLD, rng);
+        let common: Vec<SpendableOutput> =
+            spendable.iter().filter(|o| is_common_amount(o.amount)).cloned().collect();
+        let (mut selected, mut found) =
+            select_inputs(&common, total_needed, DEFAULT_DUST_THRESHOLD, rng);
+        if found < total_needed {
+            (selected, found) = select_inputs(&spendable, total_needed, DEFAULT_DUST_THRESHOLD, rng);
+        }
         if found < total_needed {
             return Err(SdkError::InsufficientFunds {
                 need: total_needed,
@@ -1111,7 +1128,7 @@ mod subaddress_tests {
         s.scan_tx_prefix(&[1; 32], &pay(&keys.spend_public, &keys.view_public, 7, 50_000_000), 10).unwrap();
         s.attach_global_indices(&[1; 32], &[5]);
         let image = s.utxos()[0].key_image;
-        let selectable = || s.select_for_send(50_000_000, &mut rand::thread_rng()).is_ok();
+        let selectable = || s.select_for_send(50_000_000, &HashSet::new(), &mut rand::thread_rng()).is_ok();
 
         s.reserve_pending(&[image]);
         assert!(!selectable());

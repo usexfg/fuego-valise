@@ -14,6 +14,7 @@ use fuego_sdk::transaction_builder::{
     decompose_change, decompose_heat_into_bills, takes_janus_base, BuildCommitmentDestination,
     BuildDestination, CommitmentDeposit, DecoyEntry, DEFAULT_DUST_THRESHOLD, HEAT_BILL_DENOMINATIONS, MINIMUM_FEE,
 };
+use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -47,6 +48,27 @@ const PAYOUT_HEADROOM_PERCENT: u128 = 1;
 fn declared_payout(current: u64, floor: u64) -> u64 {
     let with_headroom = (current as u128 * (100 - PAYOUT_HEADROOM_PERCENT) / 100) as u64;
     floor.max(with_headroom)
+}
+
+/// Every amount passed over for want of decoys shows the node one more amount this
+/// wallet holds, so a node that claims to have none learns this many at most.
+const MAX_SCARCE_AMOUNTS: usize = 8;
+
+#[derive(Default)]
+struct HeatSelection {
+    selected: Vec<fuego_sdk::scanner::CommitmentEntry>,
+    decoys: Vec<Vec<(u32, [u8; 32])>>,
+}
+
+struct XfgSelection {
+    selected: Vec<fuego_sdk::scanner::UtxoEntry>,
+    decoys: Vec<Vec<DecoyEntry>>,
+}
+
+fn too_few_decoys(amounts: &std::collections::HashSet<u64>) -> String {
+    let mut amounts: Vec<u64> = amounts.iter().copied().collect();
+    amounts.sort_unstable();
+    format!("fewer than {RING_MIXIN} other outputs share these amounts yet, so they cannot be sent: {amounts:?}")
 }
 
 #[derive(Debug, PartialEq)]
@@ -659,14 +681,7 @@ impl WalletService {
 
         let total: u64 = destinations.iter().map(|(_, a)| *a).sum::<u64>().checked_add(fee).ok_or("amount overflow")?;
 
-        let selected = {
-            let wallet = self.wallet.lock().unwrap();
-            wallet
-                .select_for_send(total, &mut rand::thread_rng())
-                .map_err(|e| format!("coin selection: {e}"))?
-        };
-
-        let decoys = self.fetch_decoys(&selected, mixin).await?;
+        let XfgSelection { selected, decoys } = self.select_xfg(total, mixin).await?;
         let janus_base = self.next_block_takes_janus_base().await?;
 
         let dests: Vec<(fuego_sdk::Address, u64)> = destinations
@@ -701,45 +716,67 @@ impl WalletService {
         }
     }
 
-    /// Fetch `mixin` decoys for each selected input, excluding the real output.
+    /// XFG outputs covering `needed`, each with `mixin` decoys. Outputs whose
+    /// amount too few others share are passed over.
+    async fn select_xfg(
+        &self,
+        needed: u64,
+        mixin: usize,
+    ) -> std::result::Result<XfgSelection, String> {
+        let mut scarce = std::collections::HashSet::new();
+        while scarce.len() < MAX_SCARCE_AMOUNTS {
+            let selected = self
+                .wallet
+                .lock()
+                .unwrap()
+                .select_for_send(needed, &scarce, &mut rand::thread_rng())
+                .map_err(|e| match scarce.len() {
+                    0 => format!("coin selection: {e}"),
+                    _ => format!("coin selection: {e}. {}", too_few_decoys(&scarce)),
+                })?;
+            let found = self.fetch_decoys(&selected, mixin).await?;
+            let short = selected.iter().zip(&found).filter(|(_, d)| d.is_none());
+            let short: Vec<u64> = short.map(|(u, _)| u.amount).collect();
+            if short.is_empty() {
+                let decoys = found.into_iter().flatten().collect();
+                return Ok(XfgSelection { selected, decoys });
+            }
+            scarce.extend(short);
+        }
+        Err(too_few_decoys(&scarce))
+    }
+
+    /// `mixin` decoys for each output, or None where the node has too few.
     async fn fetch_decoys(
         &self,
         selected: &[fuego_sdk::scanner::UtxoEntry],
         mixin: usize,
-    ) -> std::result::Result<Vec<Vec<DecoyEntry>>, String> {
+    ) -> std::result::Result<Vec<Option<Vec<DecoyEntry>>>, String> {
         let amounts: Vec<u64> = selected.iter().map(|u| u.amount).collect();
-        let groups = self.daemon.get_random_outs(&amounts, (mixin + 1) as u64).await?;
-
-        let mut decoys: Vec<Vec<DecoyEntry>> = Vec::with_capacity(selected.len());
-        for utxo in selected.iter() {
-            let group = groups
-                .iter()
-                .find(|g| g.amount == utxo.amount)
-                .ok_or_else(|| format!("daemon returned no decoys for amount {}", utxo.amount))?;
-
-            let mut entries: Vec<DecoyEntry> = group
+        let mut groups = self.daemon.get_random_outs(&amounts, (mixin + 1) as u64).await?;
+        let mut decoys = Vec::with_capacity(selected.len());
+        for utxo in selected {
+            // Each group serves one input: two rings with the same decoys would
+            // differ only in their real outputs.
+            let Some(position) = groups.iter().position(|g| g.amount == utxo.amount) else {
+                decoys.push(None);
+                continue;
+            };
+            let mut entries: Vec<DecoyEntry> = groups
+                .swap_remove(position)
                 .outs
-                .iter()
+                .into_iter()
                 .filter(|o| o.global_amount_index != utxo.global_index as u64)
                 .map(|o| DecoyEntry {
                     global_index: o.global_amount_index as u32,
                     out_key: o.out_key,
                 })
                 .collect();
-            entries.sort_by_key(|e| e.global_index);
+            entries.shuffle(&mut rand::thread_rng());
             entries.truncate(mixin);
-
-            if entries.len() < mixin && mixin > 0 {
-                return Err(format!(
-                    "MIXIN_COUNT_TOO_BIG: only {} decoys available for amount {} (requested {})",
-                    entries.len(),
-                    utxo.amount,
-                    mixin
-                ));
-            }
-            decoys.push(entries);
+            entries.sort_by_key(|e| e.global_index);
+            decoys.push((entries.len() == mixin).then_some(entries));
         }
-
         Ok(decoys)
     }
 
@@ -847,12 +884,18 @@ impl WalletService {
         selected.sort_by(|a, b| b.amount.cmp(&a.amount));
         let remaining = selected.len().saturating_sub(MAX_SWEEP_INPUTS);
         selected.truncate(MAX_SWEEP_INPUTS);
+        let found = self.fetch_decoys(&selected, RING_MIXIN).await?;
+        let amounts = selected.iter().map(|u| u.amount).collect();
+        let (selected, decoys): (Vec<_>, Vec<_>) =
+            selected.into_iter().zip(found).filter_map(|(u, d)| Some((u, d?))).unzip();
+        if selected.is_empty() {
+            return Err(too_few_decoys(&amounts));
+        }
         let total: u64 = selected.iter().map(|u| u.amount).sum();
         let fee = MINIMUM_FEE;
         if total <= fee {
             return Err(format!("balance {total} does not cover the fee {fee}"));
         }
-        let decoys = self.fetch_decoys(&selected, RING_MIXIN).await?;
         let janus_base = self.next_block_takes_janus_base().await?;
         let to = fuego_sdk::Address(address.to_string());
         let built = {
@@ -945,6 +988,23 @@ impl WalletService {
         wanted: usize,
         required: usize,
     ) -> std::result::Result<Vec<(u32, [u8; 32])>, String> {
+        let decoys = self.available_commitment_decoys(deposit, wanted).await?;
+        if decoys.len() < required {
+            return Err(format!(
+                "MIXIN_COUNT_TOO_BIG: only {} commitment decoys available for amount {} (requested {})",
+                decoys.len(),
+                deposit.amount,
+                required
+            ));
+        }
+        Ok(decoys)
+    }
+
+    async fn available_commitment_decoys(
+        &self,
+        deposit: &fuego_sdk::scanner::CommitmentEntry,
+        wanted: usize,
+    ) -> std::result::Result<Vec<(u32, [u8; 32])>, String> {
         let entries = self
             .daemon
             .get_random_commitment_outs(deposit.amount, (wanted + 1) as u64, 0, deposit.term)
@@ -954,16 +1014,9 @@ impl WalletService {
             .filter(|e| e.global_amount_index != deposit.global_index)
             .map(|e| (e.global_amount_index, e.commit_key))
             .collect();
-        decoys.sort_by_key(|(idx, _)| *idx);
+        decoys.shuffle(&mut rand::thread_rng());
         decoys.truncate(wanted);
-        if decoys.len() < required {
-            return Err(format!(
-                "MIXIN_COUNT_TOO_BIG: only {} commitment decoys available for amount {} (requested {})",
-                decoys.len(),
-                deposit.amount,
-                required
-            ));
-        }
+        decoys.sort_by_key(|(idx, _)| *idx);
         Ok(decoys)
     }
 
@@ -997,13 +1050,8 @@ impl WalletService {
             + (timeout_hours as u64) * 3600;
 
         let own_address = self.primary_address_string();
-        let selected = {
-            let wallet = self.wallet.lock().unwrap();
-            wallet
-                .select_for_send(total.checked_add(fee).ok_or("amount overflow")?, &mut rand::thread_rng())
-                .map_err(|e| format!("coin selection: {e}"))?
-        };
-        let decoys = self.fetch_decoys(&selected, RING_MIXIN).await?;
+        let needed = total.checked_add(fee).ok_or("amount overflow")?;
+        let XfgSelection { selected, decoys } = self.select_xfg(needed, RING_MIXIN).await?;
         let janus_base = self.next_block_takes_janus_base().await?;
         let built = {
             let wallet = self.wallet.lock().unwrap();
@@ -1096,45 +1144,12 @@ impl WalletService {
 
         let fee = MINIMUM_FEE;
         let keys = self.wallet.lock().unwrap().wallet_keys();
-        let selected = {
-            let wallet = self.wallet.lock().unwrap();
-            wallet
-                .select_for_send(xfg_burned.checked_add(fee).ok_or("amount overflow")?, &mut rand::thread_rng())
-                .map_err(|e| format!("coin selection: {e}"))?
-        };
+        let needed = xfg_burned.checked_add(fee).ok_or("amount overflow")?;
+        let XfgSelection { selected, decoys } = self.select_xfg(needed, RING_MIXIN).await?;
         let found: u64 = selected.iter().map(|u| u.amount).sum();
         let change = found.checked_sub(xfg_burned).and_then(|v| v.checked_sub(fee)).ok_or("amount underflow")?;
 
         let mixin = RING_MIXIN;
-        let amounts: Vec<u64> = selected.iter().map(|u| u.amount).collect();
-        let groups = self.daemon.get_random_outs(&amounts, (mixin + 1) as u64).await?;
-        let mut decoys: Vec<Vec<DecoyEntry>> = Vec::with_capacity(selected.len());
-        for utxo in selected.iter() {
-            let group = groups
-                .iter()
-                .find(|g| g.amount == utxo.amount)
-                .ok_or_else(|| format!("daemon returned no decoys for amount {}", utxo.amount))?;
-            let mut entries: Vec<DecoyEntry> = group
-                .outs
-                .iter()
-                .filter(|o| o.global_amount_index != utxo.global_index as u64)
-                .map(|o| DecoyEntry {
-                    global_index: o.global_amount_index as u32,
-                    out_key: o.out_key,
-                })
-                .collect();
-            entries.sort_by_key(|e| e.global_index);
-            entries.truncate(mixin);
-            if entries.len() < mixin {
-                return Err(format!(
-                    "MIXIN_COUNT_TOO_BIG: only {} decoys available for amount {}",
-                    entries.len(),
-                    utxo.amount
-                ));
-            }
-            decoys.push(entries);
-        }
-
         let inputs: Vec<fuego_sdk::transaction_builder::SpendableOutput> =
             selected.iter().map(|u| u.into()).collect();
         let built = fuego_sdk::transaction_builder::build_mint_transaction(
@@ -1208,42 +1223,8 @@ impl WalletService {
 
         if direction == 0 {
             let keys = self.wallet.lock().unwrap().wallet_keys();
-            let selected = {
-                let wallet = self.wallet.lock().unwrap();
-                wallet
-                    .select_for_send(input_amount.checked_add(fee).ok_or("amount overflow")?, &mut rand::thread_rng())
-                    .map_err(|e| format!("coin selection: {e}"))?
-            };
-
-            let amounts: Vec<u64> = selected.iter().map(|u| u.amount).collect();
-            let groups = self.daemon.get_random_outs(&amounts, (mixin + 1) as u64).await?;
-            let mut decoys: Vec<Vec<DecoyEntry>> = Vec::with_capacity(selected.len());
-            for utxo in selected.iter() {
-                let group = groups
-                    .iter()
-                    .find(|g| g.amount == utxo.amount)
-                    .ok_or_else(|| format!("daemon returned no decoys for amount {}", utxo.amount))?;
-                let mut entries: Vec<DecoyEntry> = group
-                    .outs
-                    .iter()
-                    .filter(|o| o.global_amount_index != utxo.global_index as u64)
-                    .map(|o| DecoyEntry {
-                        global_index: o.global_amount_index as u32,
-                        out_key: o.out_key,
-                    })
-                    .collect();
-                entries.sort_by_key(|e| e.global_index);
-                entries.truncate(mixin);
-                if entries.len() < mixin {
-                    return Err(format!(
-                        "MIXIN_COUNT_TOO_BIG: only {} decoys available for amount {}",
-                        entries.len(),
-                        utxo.amount
-                    ));
-                }
-                decoys.push(entries);
-            }
-
+            let needed = input_amount.checked_add(fee).ok_or("amount overflow")?;
+            let XfgSelection { selected, decoys } = self.select_xfg(needed, mixin).await?;
             let inputs: Vec<fuego_sdk::transaction_builder::SpendableOutput> =
                 selected.iter().map(|u| u.into()).collect();
             let built = fuego_sdk::transaction_builder::build_swap_xfg_to_heat_transaction(
@@ -1269,13 +1250,9 @@ impl WalletService {
         }
 
         let keys = self.wallet.lock().unwrap().wallet_keys();
-        let selected = self.select_heat(input_amount)?;
+        let HeatSelection { selected, decoys } = self.select_heat(input_amount).await?;
         let found: u64 = selected.iter().map(|d| d.amount).sum();
         let heat_change = found.checked_sub(input_amount).ok_or("amount underflow")?;
-        let mut decoys = Vec::with_capacity(selected.len());
-        for deposit in &selected {
-            decoys.push(self.commitment_decoys(deposit, mixin).await?);
-        }
         let spends: Vec<CommitmentDeposit> = selected
             .iter()
             .map(|d| CommitmentDeposit {
@@ -1343,53 +1320,16 @@ impl WalletService {
         let mixin = RING_MIXIN;
         let keys = self.wallet.lock().unwrap().wallet_keys();
 
-        // XFG side: select key inputs for amount_xfg + fee.
-        let selected_xfg = {
-            let wallet = self.wallet.lock().unwrap();
-            wallet
-                .select_for_send(amount_xfg.checked_add(fee).ok_or("amount overflow")?, &mut rand::thread_rng())
-                .map_err(|e| format!("coin selection: {e}"))?
-        };
+        let needed_xfg = amount_xfg.checked_add(fee).ok_or("amount overflow")?;
+        let XfgSelection { selected: selected_xfg, decoys: xfg_decoys } =
+            self.select_xfg(needed_xfg, mixin).await?;
         let found_xfg: u64 = selected_xfg.iter().map(|u| u.amount).sum();
         let xfg_change = found_xfg.checked_sub(amount_xfg).and_then(|v| v.checked_sub(fee)).ok_or("amount underflow")?;
 
-        let selected_heat = self.select_heat(amount_heat)?;
+        let HeatSelection { selected: selected_heat, decoys: heat_decoys } =
+            self.select_heat(amount_heat).await?;
         let found_heat: u64 = selected_heat.iter().map(|d| d.amount).sum();
         let heat_change = found_heat - amount_heat;
-
-        // Decoys for both input classes.
-        let mut xfg_decoys: Vec<Vec<DecoyEntry>> = Vec::with_capacity(selected_xfg.len());
-        let amounts: Vec<u64> = selected_xfg.iter().map(|u| u.amount).collect();
-        let groups = self.daemon.get_random_outs(&amounts, (mixin + 1) as u64).await?;
-        for utxo in selected_xfg.iter() {
-            let group = groups
-                .iter()
-                .find(|g| g.amount == utxo.amount)
-                .ok_or_else(|| format!("daemon returned no decoys for amount {}", utxo.amount))?;
-            let mut entries: Vec<DecoyEntry> = group
-                .outs
-                .iter()
-                .filter(|o| o.global_amount_index != utxo.global_index as u64)
-                .map(|o| DecoyEntry {
-                    global_index: o.global_amount_index as u32,
-                    out_key: o.out_key,
-                })
-                .collect();
-            entries.sort_by_key(|e| e.global_index);
-            entries.truncate(mixin);
-            if entries.len() < mixin {
-                return Err(format!(
-                    "MIXIN_COUNT_TOO_BIG: only {} decoys available for amount {}",
-                    entries.len(),
-                    utxo.amount
-                ));
-            }
-            xfg_decoys.push(entries);
-        }
-        let mut heat_decoys = Vec::with_capacity(selected_heat.len());
-        for deposit in &selected_heat {
-            heat_decoys.push(self.commitment_decoys(deposit, mixin).await?);
-        }
 
         let xfg_inputs: Vec<fuego_sdk::transaction_builder::SpendableOutput> =
             selected_xfg.iter().map(|u| u.into()).collect();
@@ -1592,15 +1532,11 @@ impl WalletService {
         // The fee is the difference between inputs and outputs, so the
         // selection must cover amount + banking_fee + fee.
         let needed = amount.checked_add(banking_fee).and_then(|v| v.checked_add(MINIMUM_FEE)).ok_or("amount overflow")?;
-        let selected = self.select_heat(needed)?;
+        let HeatSelection { selected, decoys } = self.select_heat(needed).await?;
         let found: u64 = selected.iter().map(|d| d.amount).sum();
 
         let fee = MINIMUM_FEE;
         let mixin = RING_MIXIN;
-        let mut decoys = Vec::with_capacity(selected.len());
-        for deposit in &selected {
-            decoys.push(self.commitment_decoys(deposit, mixin).await?);
-        }
 
         let keys = self.wallet.lock().unwrap().wallet_keys();
         let heat_change = found.checked_sub(amount).and_then(|v| v.checked_sub(banking_fee)).and_then(|v| v.checked_sub(fee)).ok_or("amount underflow")?;
@@ -1895,12 +1831,8 @@ impl WalletService {
         let recipient = fuego_crypto::parse_address(address)
             .ok_or_else(|| format!("invalid destination address: {}", address))?;
 
-        let selected = self.select_heat(amount)?;
+        let HeatSelection { selected, decoys } = self.select_heat(amount).await?;
         let found: u64 = selected.iter().map(|d| d.amount).sum();
-        let mut decoys = Vec::with_capacity(selected.len());
-        for deposit in &selected {
-            decoys.push(self.commitment_decoys(deposit, RING_MIXIN).await?);
-        }
         let fee_inputs = self
             .xfg_inputs(MINIMUM_FEE)
             .await
@@ -1943,28 +1875,43 @@ impl WalletService {
         self.broadcast_built(built, key_images).await
     }
 
-    /// Spendable HEAT outputs covering `needed`, bills before odd amounts: an
-    /// odd amount has few or no decoys and would stop the whole transaction.
-    fn select_heat(
+    /// HEAT outputs covering `needed`, each with decoys. Bills come before odd
+    /// amounts, and outputs whose amount too few others share are passed over.
+    async fn select_heat(
         &self,
         needed: u64,
-    ) -> std::result::Result<Vec<fuego_sdk::scanner::CommitmentEntry>, String> {
-        let mut selected = Vec::new();
-        let mut found = 0u64;
+    ) -> std::result::Result<HeatSelection, String> {
         let mut spendable = self.wallet.lock().unwrap().heat_outputs();
         spendable.retain(|entry| entry.has_global_index());
         spendable.sort_by_key(|entry| !HEAT_BILL_DENOMINATIONS.contains(&entry.amount));
+
+        let mut scarce = std::collections::HashSet::new();
+        let mut selection = HeatSelection::default();
+        let mut found = 0u64;
         for entry in spendable {
-            if found >= needed {
+            if found >= needed || scarce.len() == MAX_SCARCE_AMOUNTS {
                 break;
             }
+            if scarce.contains(&entry.amount) {
+                continue;
+            }
+            let decoys = self.available_commitment_decoys(&entry, RING_MIXIN).await?;
+            if decoys.len() < RING_MIXIN {
+                scarce.insert(entry.amount);
+                continue;
+            }
             found += entry.amount;
-            selected.push(entry);
+            selection.selected.push(entry);
+            selection.decoys.push(decoys);
         }
-        if found < needed {
-            return Err(format!("insufficient HEAT: need {needed}, have {found}"));
+        if found >= needed {
+            return Ok(selection);
         }
-        Ok(selected)
+        let shortage = format!("insufficient HEAT: need {needed}, have {found}");
+        Err(match scarce.len() {
+            0 => shortage,
+            _ => format!("{shortage}. {}", too_few_decoys(&scarce)),
+        })
     }
 
     /// get_tx_proof: a "ProofV1" payment proof for one of our outgoing
@@ -2563,8 +2510,18 @@ mod hearth_tests {
         kv
     }
 
-    /// Decoy replies for one XFG amount and any HEAT amount, on real curve points.
-    fn decoy_replies(target: &str, xfg_amount: u64) -> Option<serde_json::Value> {
+    fn requested_amounts(request: &serde_json::Value) -> Vec<u64> {
+        let raw = hex::decode(request.as_str().unwrap()).unwrap();
+        let name = b"\x07amounts\x85";
+        let start = raw.windows(name.len()).position(|w| w == name).unwrap() + name.len();
+        let count = (raw[start] >> 2) as usize;
+        let values = &raw[start + 1..][..count * 8];
+        values.chunks(8).map(|v| u64::from_le_bytes(v.try_into().unwrap())).collect()
+    }
+
+    /// Decoys on real curve points: nine for whole XFG, one for other XFG amounts,
+    /// seven for a 1 HEAT bill and nine for other HEAT.
+    fn decoy_replies(target: &str, request: &serde_json::Value) -> Option<serde_json::Value> {
         const DOCUMENT: [u8; 10] = [0x01, 0x11, 0x01, 0x01, 0x01, 0x01, 0x02, 0x01, 0x01, 2 << 2];
         let point = |n: u8| {
             fuego_crypto::ring::secret_key_to_public_key(&fuego_crypto::ring::hash_to_scalar(&[n]))
@@ -2573,21 +2530,30 @@ mod hearth_tests {
         kv.extend(kv_string("status", b"OK"));
         match target {
             "/getrandom_commitment_outs.bin" => {
-                let outs: Vec<u8> = (100..109u8)
+                let raw = request.as_str().unwrap();
+                let one_heat_bill = hex::encode(COIN.to_le_bytes());
+                let end = if raw.contains(&one_heat_bill) { 107 } else { 109u8 };
+                let outs: Vec<u8> = (100..end)
                     .flat_map(|n| [(n as u32).to_le_bytes().to_vec(), point(n).to_vec()].concat())
                     .collect();
                 kv.extend(kv_string("outs", &outs));
             }
             "/getrandom_outs.bin" => {
-                let outs: Vec<u8> = (100..109u8)
-                    .flat_map(|n| [(n as u64).to_le_bytes().to_vec(), point(n).to_vec()].concat())
-                    .collect();
+                let amounts = requested_amounts(request);
                 kv.extend_from_slice(b"\x04outs");
-                kv.extend_from_slice(&[0x80 | 12, 1 << 2, 2 << 2]);
-                kv.extend_from_slice(b"\x06amount");
-                kv.push(5);
-                kv.extend_from_slice(&xfg_amount.to_le_bytes());
-                kv.extend(kv_string("outs", &outs));
+                kv.extend_from_slice(&[0x80 | 12, (amounts.len() as u8) << 2]);
+                for (group, amount) in amounts.iter().enumerate() {
+                    let first = 100 + 10 * group as u8;
+                    let count = if amount % COIN == 0 { 9 } else { 1 };
+                    let outs: Vec<u8> = (first..first + count)
+                        .flat_map(|n| [(n as u64).to_le_bytes().to_vec(), point(n).to_vec()].concat())
+                        .collect();
+                    kv.push(2 << 2);
+                    kv.extend_from_slice(b"\x06amount");
+                    kv.push(5);
+                    kv.extend_from_slice(&amount.to_le_bytes());
+                    kv.extend(kv_string("outs", &outs));
+                }
             }
             _ => return None,
         }
@@ -2602,31 +2568,34 @@ mod hearth_tests {
 
     /// A mainnet wallet with one 20 XFG output and these HEAT outputs.
     async fn funded_wallet(heat: &[u64], dir: &tempfile::TempDir) -> (WalletService, MockFuegod) {
-        funded_wallet_at(1_200_000, heat, dir).await
+        funded_wallet_at(1_200_000, &[20 * COIN], heat, dir).await
     }
 
     async fn funded_wallet_at(
         next_height: u64,
+        xfg: &[u64],
         heat: &[u64],
         dir: &tempfile::TempDir,
     ) -> (WalletService, MockFuegod) {
-        let fuegod = MockFuegod::start(move |target, _| match target {
+        let fuegod = MockFuegod::start(move |target, body| match target {
             "/getheight" => Some(json!({ "status": "OK", "height": next_height })),
             "/sendrawtransaction" => Some(json!({ "status": "OK" })),
-            _ => decoy_replies(target, 20 * COIN),
+            _ => decoy_replies(target, body),
         })
         .await;
         let wallet = service(&fuegod.url, dir);
         {
             let guard = wallet.wallet.lock().unwrap();
             let mut snapshot = guard.snapshot_state();
-            let (output_key, secret_key, key_image) = owned_key(b"xfg");
-            snapshot.utxos.push(fuego_sdk::scanner::UtxoEntry {
-                output_key,
-                secret_key,
-                key_image,
-                ..key_output(20 * COIN)
-            });
+            for (n, amount) in xfg.iter().enumerate() {
+                let (output_key, secret_key, key_image) = owned_key(&[b'x', n as u8]);
+                snapshot.utxos.push(fuego_sdk::scanner::UtxoEntry {
+                    output_key,
+                    secret_key,
+                    key_image,
+                    ..key_output(*amount)
+                });
+            }
             for (n, amount) in heat.iter().enumerate() {
                 let (commit_key, key_scalar, key_image) = owned_key(&[b'h', n as u8]);
                 snapshot.commitments.push(fuego_sdk::scanner::CommitmentEntry {
@@ -2772,7 +2741,7 @@ mod hearth_tests {
         let guard = wallet.wallet.lock().unwrap();
         let indices: Vec<u32> = guard.utxos().iter().map(|u| u.global_index).collect();
         assert_eq!(indices, [0, 9]);
-        let selected = guard.select_for_send(5 * COIN, &mut rand::thread_rng()).unwrap();
+        let selected = guard.select_for_send(5 * COIN, &Default::default(), &mut rand::thread_rng()).unwrap();
         assert_eq!(selected.len(), 2, "both outputs, index 0 included");
         guard.reserve_pending(&[selected[0].key_image]);
         let balance = guard.balance();
@@ -2786,8 +2755,57 @@ mod hearth_tests {
         let balance = wallet.balance_full().await;
         assert_eq!((balance.confirmed, balance.immature), (0, 5 * COIN));
         let guard = wallet.wallet.lock().unwrap();
-        assert!(guard.select_for_send(COIN, &mut rand::thread_rng()).is_err());
+        assert!(guard.select_for_send(COIN, &Default::default(), &mut rand::thread_rng()).is_err());
         assert!(guard.spendable_utxos().is_empty(), "a sweep must not pick them either");
+    }
+
+    #[tokio::test]
+    async fn an_output_without_decoys_does_not_block_a_send() {
+        let dir = tempfile::tempdir().unwrap();
+        let scarce = 2_000_000;
+        let odd = 13_710_001;
+        let (wallet, fuegod) =
+            funded_wallet_at(1_200_000, &[1_622, odd, scarce, 2 * COIN, 20 * COIN], &[], &dir).await;
+        let own = wallet.primary_address_string();
+        wallet.send_transaction(&[(own.clone(), 21 * COIN)], MINIMUM_FEE, 0).await.unwrap();
+        let prefix = broadcast_prefix(&fuegod);
+        let mut spent: Vec<u64> = prefix.inputs.iter().map(|i| i.amount()).collect();
+        spent.sort_unstable();
+        assert_eq!(spent, [2 * COIN, 20 * COIN]);
+        let asked: Vec<u64> = fuegod
+            .requests()
+            .iter()
+            .filter(|r| r.target == "/getrandom_outs.bin")
+            .flat_map(|r| requested_amounts(&hex::encode(&r.raw).into()))
+            .collect();
+        assert!(asked.contains(&scarce) && !asked.contains(&odd), "{asked:?}");
+
+        let refused = wallet.send_transaction(&[(own, COIN)], MINIMUM_FEE, 0).await.unwrap_err();
+        assert!(refused.contains(&odd.to_string()), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn inputs_of_one_amount_get_their_own_decoys() {
+        use fuego_sdk::serialization::TxInput;
+        let dir = tempfile::tempdir().unwrap();
+        let (wallet, fuegod) =
+            funded_wallet_at(1_200_000, &[2 * COIN, 2 * COIN], &[], &dir).await;
+        let own = wallet.primary_address_string();
+        wallet.send_transaction(&[(own, 3 * COIN)], MINIMUM_FEE, 0).await.unwrap();
+        let decoys: Vec<std::collections::HashSet<u64>> = broadcast_prefix(&fuegod)
+            .inputs
+            .iter()
+            .map(|input| {
+                let TxInput::Key(key) = input else { panic!("XFG input expected") };
+                let members = key.offsets.iter().scan(0u64, |index, offset| {
+                    *index += *offset as u64;
+                    Some(*index)
+                });
+                members.filter(|index| *index >= 100).collect()
+            })
+            .collect();
+        assert_eq!(decoys.len(), 2);
+        assert!(decoys[0].is_disjoint(&decoys[1]), "{decoys:?}");
     }
 
     #[tokio::test]
@@ -2820,7 +2838,7 @@ mod hearth_tests {
         use fuego_sdk::serialization::{OutputTarget, TxInput};
         let dir = tempfile::tempdir().unwrap();
         let odd = 4_321;
-        let (wallet, fuegod) = funded_wallet(&[odd, 10 * COIN], &dir).await;
+        let (wallet, fuegod) = funded_wallet(&[odd, COIN, 10 * COIN], &dir).await;
 
         wallet.send_heat(&wallet.primary_address_string(), 7 * COIN + 5 * COIN / 10).await.unwrap();
 
@@ -2834,10 +2852,14 @@ mod hearth_tests {
             let is_heat = |t: &OutputTarget| matches!(t, OutputTarget::Commitment(_));
             prefix.outputs.iter().filter(|o| is_heat(&o.target) == heat).map(|o| o.amount).collect()
         };
-        assert_eq!(amount_in(true), 10 * COIN, "the odd amount is left alone");
+        assert_eq!(amount_in(true), 10 * COIN, "the odd amount and the scarce bill stay");
         assert_eq!(outputs(true).iter().sum::<u64>(), 10 * COIN);
         assert!(outputs(true).iter().all(|a| HEAT_BILL_DENOMINATIONS.contains(a)));
         assert_eq!(amount_in(false) - outputs(false).iter().sum::<u64>(), MINIMUM_FEE);
+
+        let own = wallet.primary_address_string();
+        let refused = wallet.send_heat(&own, COIN).await.unwrap_err();
+        assert!(refused.contains(&format!("[{COIN}]")), "{refused}");
     }
 
     #[tokio::test]
@@ -2870,7 +2892,7 @@ mod hearth_tests {
     async fn sends_carry_a_janus_base_from_the_first_block_that_accepts_it() {
         for (next_height, expected) in [(1_111_111, false), (1_111_112, true)] {
             let dir = tempfile::tempdir().unwrap();
-            let (wallet, fuegod) = funded_wallet_at(next_height, &[], &dir).await;
+            let (wallet, fuegod) = funded_wallet_at(next_height, &[20 * COIN], &[], &dir).await;
             let own = wallet.primary_address_string();
             wallet.send_transaction(&[(own, COIN)], MINIMUM_FEE, 0).await.unwrap();
             assert_eq!(carries_janus_base(&broadcast_prefix(&fuegod)), expected, "{next_height}");

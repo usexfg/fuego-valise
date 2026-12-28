@@ -90,9 +90,10 @@ impl Wallet {
     pub fn select_for_send(
         &self,
         total_needed: u64,
+        scarce: &std::collections::HashSet<u64>,
         rng: &mut impl rand::RngCore,
     ) -> Result<Vec<UtxoEntry>> {
-        self.scanner.select_for_send(total_needed, rng)
+        self.scanner.select_for_send(total_needed, scarce, rng)
     }
 
     pub fn build_with_selection(

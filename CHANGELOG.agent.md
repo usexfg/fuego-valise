@@ -15,6 +15,8 @@
 | WALLET-4b | Outputs with an unlock time (mined coins for 60 blocks on mainnet, own swap locks) are reported as immature and not picked for a send until fuegod would accept them. Wallets rescan once from genesis (`SCAN_VERSION` 3). | claude | 2026-12-28 | DONE |
 | WALLET-5 | walletd's `getBalance` reports spendable HEAT, locked HEAT and LP shares, and the home screen, portfolio sheet, Hearth pool bar and withdraw dialog show them. Before, the fields were missing and the app printed 0 as if it had been read. LP shares no longer count as HEAT or as certificates. A figure walletd does not report is shown as unread, never as zero. | claude | 2026-12-28 | DONE |
 | WALLET-5a | XFG in a transaction that is not mined yet, and immature XFG, count in the total but not as spendable. | claude | 2026-12-28 | DONE |
+| WALLET-6 | One output whose amount fewer than 8 others share no longer blocks a payment. XFG and HEAT selection pass over it and use other outputs, and name the amounts if nothing else covers the payment. Found on testnet: mined coins contain such amounts and selection starts with the small ones. | claude | 2026-12-28 | DONE |
+| WALLET-6a | Two inputs of the same amount got the same 8 decoys, so the two rings differed only in the real outputs and named them. Each input now gets its own draw. The newest decoy was also always the one dropped, which made the real output look newest; the one dropped is now random. | claude | 2026-12-28 | DONE |
 
 ## [2026-12-25] Hearth trading works end to end
 

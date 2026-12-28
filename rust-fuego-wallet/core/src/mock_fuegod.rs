@@ -85,7 +85,8 @@ async fn read_request(stream: &mut TcpStream) -> Option<Recorded> {
         return Some(Recorded {
             method: request_line.next()?.to_string(),
             target: request_line.next()?.to_string(),
-            body: serde_json::from_slice(&raw[split + 4..]).unwrap_or(serde_json::Value::Null),
+            body: serde_json::from_slice(&raw[split + 4..])
+                .unwrap_or_else(|_| hex::encode(&raw[split + 4..]).into()),
             raw: raw[split + 4..].to_vec(),
         });
     }
