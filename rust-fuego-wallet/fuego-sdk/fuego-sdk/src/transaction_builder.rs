@@ -12,8 +12,8 @@
 use crate::error::{Result, SdkError};
 use crate::serialization::{
     add_amm_swap_auth_extra, add_heat_mint_auth_extra, add_limit_deposit_extra,
-    add_lp_add_auth_extra, add_lp_remove_auth_extra, build_extra_with_pubkey, serialize_inputs,
-    serialize_tx, tx_prefix_hash, CommitmentOutputTarget, CommitmentSpendInput, KeyInput,
+    add_lp_add_auth_extra, add_lp_remove_auth_extra, build_extra_with_pubkey, parse_extra_pubkey,
+    serialize_inputs, serialize_tx, tx_prefix_hash, CommitmentOutputTarget, CommitmentSpendInput, KeyInput,
     OutputTarget, Transaction, TransactionPrefix, TxInput, TxOutput, HEAT_TERM, AMOUNT_PROOF_LEN,
 };
 use fuego_crypto::ring::{
@@ -90,12 +90,19 @@ fn commitment_key(
         .ok_or_else(|| SdkError::Crypto("owner-bound commitment key derivation failed".into()))
 }
 
-/// Deterministic tx secret key recovery: r = Hs(viewSecret || inputsHash),
-/// the inverse of deterministic_tx_key — used to produce tx proofs for
-/// previously sent transactions.
-pub fn recover_tx_secret(inputs: &[TxInput], view_secret: &[u8; 32]) -> [u8; 32] {
-    let (r, _r_pub) = deterministic_tx_key(view_secret, inputs);
-    r
+/// The secret transaction key of a transaction this wallet built, found by
+/// matching the public key it carries. Transactions built before
+/// [`ViewSecretKey`] existed were seeded with the view public key.
+pub fn recover_tx_secret(
+    prefix: &TransactionPrefix,
+    view_secret: &ViewSecretKey,
+) -> Option<([u8; 32], [u8; 32])> {
+    let carried = parse_extra_pubkey(&prefix.extra)?;
+    let view_public = secret_key_to_public_key(view_secret);
+    [**view_secret, view_public]
+        .iter()
+        .map(|seed| tx_key_from_seed(seed, &prefix.inputs))
+        .find(|(_, public)| *public == carried)
 }
 
 /// HEAT_BILL_DENOMINATIONS (CryptoNoteConfig.h), largest first.
@@ -257,13 +264,35 @@ fn inputs_hash(inputs: &[TxInput]) -> [u8; 32] {
     fuego_crypto::cn_fast_hash(&bytes)
 }
 
+/// A wallet's view secret, the seed of its transaction keys. A type of its own
+/// because the view public key has the same 32 bytes: seeded with that, a
+/// transaction key is computable by anyone who has the sender's address.
+#[derive(Clone, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
+pub struct ViewSecretKey([u8; 32]);
+
+impl ViewSecretKey {
+    pub fn new(secret: [u8; 32]) -> Self {
+        Self(secret)
+    }
+}
+
+impl std::ops::Deref for ViewSecretKey {
+    type Target = [u8; 32];
+    fn deref(&self) -> &[u8; 32] {
+        &self.0
+    }
+}
+
 /// Generate the deterministic transaction key pair from the inputs hash and
 /// the sender's view secret key: r = Hs(viewSecret || inputsHash), R = r*G.
-fn deterministic_tx_key(view_secret: &[u8; 32], inputs: &[TxInput]) -> ([u8; 32], [u8; 32]) {
-    let ih = inputs_hash(inputs);
+fn deterministic_tx_key(view_secret: &ViewSecretKey, inputs: &[TxInput]) -> ([u8; 32], [u8; 32]) {
+    tx_key_from_seed(view_secret, inputs)
+}
+
+fn tx_key_from_seed(seed: &[u8; 32], inputs: &[TxInput]) -> ([u8; 32], [u8; 32]) {
     let mut buf = Vec::with_capacity(64);
-    buf.extend_from_slice(view_secret);
-    buf.extend_from_slice(&ih);
+    buf.extend_from_slice(seed);
+    buf.extend_from_slice(&inputs_hash(inputs));
     let r = hash_to_scalar(&buf);
     let mut point = GeP3::default();
     ge_scalarmult_base(&mut point, &r);
@@ -308,7 +337,7 @@ fn append_janus_filler(extra: &mut Vec<u8>, tx_secret: &[u8; 32]) {
 pub fn build_transaction(
     inputs: &[SpendableOutput],
     destinations: &[BuildDestination],
-    view_secret: &[u8; 32],
+    view_secret: &ViewSecretKey,
     fee: u64,
     mixin: usize,
     decoys: &[Vec<DecoyEntry>],
@@ -505,7 +534,7 @@ pub fn build_mixed_output_transaction(
     mixin: usize,
     commitment_destinations: &[BuildCommitmentDestination],
     key_destinations: &[BuildDestination],
-    view_secret: &[u8; 32],
+    view_secret: &ViewSecretKey,
     fee: u64,
     extra_extra: &[u8],
     rng: &mut impl RngCore,
@@ -658,7 +687,7 @@ pub fn build_mint_transaction(
     xfg_burned: u64,
     heat_minted: u64,
     change: u64,
-    view_secret: &[u8; 32],
+    view_secret: &ViewSecretKey,
     change_keys: (&[u8; 32], &[u8; 32]),
     fee: u64,
     rng: &mut impl RngCore,
@@ -719,7 +748,7 @@ pub fn build_commitment_spend_transaction(
     ring_size: usize,
     key_destinations: &[BuildDestination],
     commitment_destinations: &[BuildCommitmentDestination],
-    view_secret: &[u8; 32],
+    view_secret: &ViewSecretKey,
     fee: u64,
     extra_extra: &[u8],
     rng: &mut impl RngCore,
@@ -863,7 +892,7 @@ fn assemble_outputs_and_sign(
     commitment_destinations: &[BuildCommitmentDestination],
     key_destinations: &[BuildDestination],
     pool_destinations: &[BuildPoolCommitmentDestination],
-    view_secret: &[u8; 32],
+    view_secret: &ViewSecretKey,
     extra_extra: &[u8],
     rng: &mut impl RngCore,
 ) -> Result<BuiltTransaction> {
@@ -887,7 +916,7 @@ pub(crate) fn assemble_outputs_with_extra<R: RngCore>(
     commitment_destinations: &[BuildCommitmentDestination],
     key_destinations: &[BuildDestination],
     pool_destinations: &[BuildPoolCommitmentDestination],
-    view_secret: &[u8; 32],
+    view_secret: &ViewSecretKey,
     extra_for: impl FnOnce(&[TxOutput], &mut R) -> Result<Vec<u8>>,
     rng: &mut R,
 ) -> Result<BuiltTransaction> {
@@ -1078,7 +1107,7 @@ pub fn build_commitment_spend_xfg_fee_transaction(
     fee_decoys: &[Vec<DecoyEntry>],
     commitment_destinations: &[BuildCommitmentDestination],
     xfg_change_keys: (&[u8; 32], &[u8; 32]),
-    view_secret: &[u8; 32],
+    view_secret: &ViewSecretKey,
     fee: u64,
     extra_extra: &[u8],
     rng: &mut impl RngCore,
@@ -1128,7 +1157,7 @@ pub fn build_swap_xfg_to_heat_transaction(
     heat_received: u64,
     min_output: u64,
     change_keys: (&[u8; 32], &[u8; 32]),
-    view_secret: &[u8; 32],
+    view_secret: &ViewSecretKey,
     fee: u64,
     rng: &mut impl RngCore,
 ) -> Result<BuiltTransaction> {
@@ -1193,7 +1222,7 @@ pub fn build_swap_heat_to_xfg_transaction(
     min_output: u64,
     xfg_dest: (&[u8; 32], &[u8; 32]),
     heat_change: u64,
-    view_secret: &[u8; 32],
+    view_secret: &ViewSecretKey,
     fee: u64,
     rng: &mut impl RngCore,
 ) -> Result<BuiltTransaction> {
@@ -1262,7 +1291,7 @@ pub fn build_lp_add_transaction(
     lp_shares: u64,
     xfg_change: u64,
     heat_change: u64,
-    view_secret: &[u8; 32],
+    view_secret: &ViewSecretKey,
     change_keys: (&[u8; 32], &[u8; 32]),
     fee: u64,
     rng: &mut impl RngCore,
@@ -1340,7 +1369,7 @@ pub fn build_lp_remove_transaction(
     lp_shares_burned: u64,
     payout_xfg: u64,
     payout_heat: u64,
-    view_secret: &[u8; 32],
+    view_secret: &ViewSecretKey,
     change_keys: (&[u8; 32], &[u8; 32]),
     fee: u64,
     rng: &mut impl RngCore,
@@ -1409,7 +1438,7 @@ pub fn build_place_order_transaction(
     address_hash: &[u8; 32],
     pool_key: &[u8; 32],
     change_keys: (&[u8; 32], &[u8; 32]),
-    view_secret: &[u8; 32],
+    view_secret: &ViewSecretKey,
     fee: u64,
     rng: &mut impl RngCore,
 ) -> Result<BuiltTransaction> {

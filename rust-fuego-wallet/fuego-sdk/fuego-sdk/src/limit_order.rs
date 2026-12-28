@@ -15,7 +15,7 @@ use crate::serialization::{
 use crate::transaction_builder::{
     assemble_outputs_with_extra, decompose_change, decompose_heat_into_bills,
     key_inputs_with_signers, BuildCommitmentDestination, BuildDestination, BuiltTransaction,
-    DecoyEntry, SpendableOutput, DEFAULT_DUST_THRESHOLD,
+    DecoyEntry, SpendableOutput, ViewSecretKey, DEFAULT_DUST_THRESHOLD,
 };
 
 pub const TX_EXTRA_ORDER_CANCEL: u8 = 0x0F;
@@ -177,7 +177,7 @@ pub struct OrderSpend<'a> {
     pub wallet_spend_secret: &'a [u8; 32],
     pub wallet_spend_public: &'a [u8; 32],
     pub wallet_view_public: &'a [u8; 32],
-    pub wallet_view_secret: &'a [u8; 32],
+    pub wallet_view_secret: &'a ViewSecretKey,
     pub fee_inputs: &'a [SpendableOutput],
     pub fee_decoys: &'a [Vec<DecoyEntry>],
     pub fee: u64,

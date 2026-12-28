@@ -6,7 +6,7 @@ use fuego_sdk::serialization::{OutputTarget, HEAT_TERM};
 use fuego_sdk::transaction_builder::{
     build_lp_add_transaction, build_lp_remove_transaction, build_swap_heat_to_xfg_transaction,
     build_swap_xfg_to_heat_transaction, BuiltTransaction, CommitmentDeposit, DecoyEntry,
-    SpendableOutput, MINIMUM_FEE,
+    SpendableOutput, ViewSecretKey, MINIMUM_FEE,
 };
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -73,7 +73,7 @@ fn heat_to_xfg_pays_the_fee_from_the_xfg_received() {
         19 * COIN,
         (&spend, &view),
         2 * COIN,
-        &view_secret,
+        &ViewSecretKey::new(view_secret),
         MINIMUM_FEE,
         &mut StdRng::seed_from_u64(1),
     )
@@ -93,7 +93,7 @@ fn lp_remove_declares_the_payout_and_takes_the_fee_from_it() {
         100,
         80 * COIN,
         10 * COIN,
-        &view_secret,
+        &ViewSecretKey::new(view_secret),
         (&spend, &view),
         MINIMUM_FEE,
         &mut StdRng::seed_from_u64(1),
@@ -119,7 +119,7 @@ fn a_heat_spend_without_heat_change_is_still_version_two() {
         19 * COIN,
         (&spend, &view),
         0,
-        &view_secret,
+        &ViewSecretKey::new(view_secret),
         MINIMUM_FEE,
         &mut StdRng::seed_from_u64(1),
     )
@@ -168,7 +168,7 @@ fn every_xfg_spend_on_hearth_carries_a_janus_base() {
         COIN,
         COIN,
         (&spend, &view),
-        &view_secret,
+        &ViewSecretKey::new(view_secret),
         MINIMUM_FEE,
         &mut rng,
     )
@@ -186,7 +186,7 @@ fn every_xfg_spend_on_hearth_carries_a_janus_base() {
         1_000,
         10 * COIN - MINIMUM_FEE,
         0,
-        &view_secret,
+        &ViewSecretKey::new(view_secret),
         (&spend, &view),
         MINIMUM_FEE,
         &mut rng,

@@ -11,9 +11,8 @@ use fuego_crypto::ring::{
 use fuego_sdk::serialization::{serialize_tx, OutputTarget, TxInput, HEAT_TERM};
 use fuego_sdk::transaction_builder::{
     build_commitment_spend_transaction, build_commitment_spend_xfg_fee_transaction,
-    build_mint_transaction, decompose_heat_into_bills,
-    BuildCommitmentDestination, BuildDestination, CommitmentDeposit, DecoyEntry, SpendableOutput,
-    MINIMUM_FEE,
+    build_mint_transaction, decompose_heat_into_bills, BuildCommitmentDestination, BuildDestination,
+    CommitmentDeposit, DecoyEntry, SpendableOutput, ViewSecretKey, MINIMUM_FEE,
 };
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -186,7 +185,7 @@ fn heat_mint_transaction() {
             xfg_burned,
             heat_minted,
             change,
-            &view_sec,
+            &ViewSecretKey::new(view_sec),
             (&spend_pub, &view_pub),
             fee,
             &mut rng,
@@ -237,7 +236,7 @@ fn heat_mint_transaction() {
         let r_bytes: [u8; 32] = extra[1..33].try_into().unwrap();
         let derivation = fuego_crypto::generate_key_derivation(
             &fuego_crypto::PublicKey(r_bytes),
-            &view_sec,
+            &ViewSecretKey::new(view_sec),
         )
         .unwrap();
         let mut heat_index = 0u32;
@@ -321,7 +320,7 @@ fn commitment_spend_transaction() {
         mixin,
         &key_dests,
         &[],
-        &view_sec,
+        &ViewSecretKey::new(view_sec),
         fee,
         &[],
         &mut rng,
@@ -428,7 +427,7 @@ fn print_cross_language_artifacts() {
             3_000_000,
             1_500_000_000,
             7_000_000 - 3_000_000 - MINIMUM_FEE,
-            &view_sec,
+            &ViewSecretKey::new(view_sec),
             (&spend_pub, &view_pub),
             MINIMUM_FEE,
             &mut rng,
@@ -489,7 +488,7 @@ fn print_cross_language_artifacts() {
                 view_pub,
             }],
             &[],
-            &view_sec,
+            &ViewSecretKey::new(view_sec),
             MINIMUM_FEE,
             &[],
             &mut rng,
@@ -567,7 +566,7 @@ fn heat_cd_transaction_structure() {
             BuildCommitmentDestination { amount, term: term_blocks, spend_pub, view_pub },
             BuildCommitmentDestination { amount: change, term: HEAT_TERM, spend_pub, view_pub },
         ],
-        &view_sec,
+        &ViewSecretKey::new(view_sec),
         MINIMUM_FEE,
         &extra,
         &mut rng,
@@ -729,7 +728,7 @@ fn heat_send_recipient_view_key() {
                 BuildCommitmentDestination { amount, term: HEAT_TERM, spend_pub: recv_spend, view_pub: recv_view },
                 BuildCommitmentDestination { amount: change, term: HEAT_TERM, spend_pub, view_pub },
             ],
-            &view_sec,
+            &ViewSecretKey::new(view_sec),
             MINIMUM_FEE,
             &extra,
             &mut rng,
@@ -765,7 +764,7 @@ fn heat_send_recipient_view_key() {
         // Change output (index 1) recovers with OUR view key.
         let d_own = fuego_crypto::generate_key_derivation(
             &fuego_crypto::PublicKey(r_bytes),
-            &view_sec,
+            &ViewSecretKey::new(view_sec),
         )
         .unwrap();
         match &built.tx.prefix.outputs[1].target {
@@ -817,7 +816,7 @@ fn heat_send_pays_fee_in_xfg() {
                 BuildCommitmentDestination { amount: 60_000_000, term: HEAT_TERM, spend_pub, view_pub },
             ],
             (&spend_pub, &view_pub),
-            &view_sec,
+            &ViewSecretKey::new(view_sec),
             MINIMUM_FEE,
             &extra,
             &mut rng,

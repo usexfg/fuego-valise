@@ -1661,7 +1661,7 @@ impl WalletService {
             mixin,
             &[],
             &commitment_dests,
-            &keys.view_public,
+            &keys.view_secret,
             fee,
             &extra_extra,
             &mut rand::thread_rng(),
@@ -1797,7 +1797,7 @@ impl WalletService {
             mixin,
             &key_dests,
             &[],
-            &keys.view_public,
+            &keys.view_secret,
             fee,
             &[],
             &mut rand::thread_rng(),
@@ -1891,7 +1891,7 @@ impl WalletService {
             mixin,
             &[],
             &commitment_dests,
-            &keys.view_public,
+            &keys.view_secret,
             fee,
             &[],
             &mut rand::thread_rng(),
@@ -1985,7 +1985,7 @@ impl WalletService {
             mixin,
             &[],
             &commitment_dests,
-            &keys.view_public,
+            &keys.view_secret,
             MINIMUM_FEE,
             &extra,
             &mut rand::thread_rng(),
@@ -2019,25 +2019,19 @@ impl WalletService {
             .ok_or_else(|| format!("transaction {} not found (only locally-sent txs are provable)", tx_hash))?;
         let serialized = hex::decode(&serialized_hex)
             .map_err(|e| format!("stored tx decode failed: {e}"))?;
-        let prefix = fuego_sdk::serialization::parse_prefix(&serialized)
+        let prefix = fuego_sdk::serialization::parse_prefix_at(&serialized, &mut 0)
             .map_err(|e| format!("stored tx parse failed: {e}"))?;
 
-        // Recover the deterministic tx secret key.
-        let keys = self.wallet.lock().unwrap().wallet_keys();
-        let r = fuego_sdk::transaction_builder::recover_tx_secret(&prefix.inputs, &keys.view_secret);
+        let view_secret = self.wallet.lock().unwrap().wallet_keys().view_secret;
+        let (r, r_pub) = fuego_sdk::transaction_builder::recover_tx_secret(&prefix, &view_secret)
+            .ok_or("this wallet's keys did not build that transaction")?;
 
-        // R = r*G; D = r*A (raw, no cofactor).
-        let mut r_p3 = fuego_crypto::ref10::GeP3::default();
-        fuego_crypto::ref10::ge_scalarmult_base(&mut r_p3, &r);
-        let mut r_pub = [0u8; 32];
-        fuego_crypto::ref10::ge_p3_tobytes(&mut r_pub, &r_p3);
         let d = fuego_crypto::ring::raw_scalarmult_key(&recv_view, &r)
             .ok_or("tx proof derivation failed")?;
 
-        let prefix_hash =
-            fuego_crypto::cn_fast_hash(&fuego_sdk::serialization::serialize_prefix(&prefix));
+        let tx_id = fuego_crypto::cn_fast_hash(&serialized);
         let sig = fuego_crypto::ring::generate_tx_proof(
-            &prefix_hash,
+            &tx_id,
             &r,
             &r_pub,
             &recv_view,
@@ -2597,6 +2591,54 @@ mod hearth_tests {
             output_position: 0,
             block_height: 1,
         }
+    }
+
+    #[tokio::test]
+    async fn a_sent_transaction_is_provable_to_its_recipient() {
+        let dir = tempfile::tempdir().unwrap();
+        let wallet = service("http://127.0.0.1:1", &dir);
+        let recipient = wallet.primary_address_string();
+        let built = {
+            let guard = wallet.wallet.lock().unwrap();
+            let secret = fuego_crypto::ring::hash_to_scalar(b"input");
+            let output_key = fuego_crypto::ring::secret_key_to_public_key(&secret);
+            let input = fuego_sdk::scanner::UtxoEntry {
+                output_key,
+                secret_key: secret,
+                key_image: fuego_crypto::ring::generate_key_image(&output_key, &secret),
+                ..key_output(20 * COIN)
+            };
+            guard
+                .build_with_selection(
+                    &[input],
+                    &[(fuego_sdk::Address(recipient.clone()), 10 * COIN)],
+                    MINIMUM_FEE,
+                    0,
+                    &[Vec::new()],
+                    &mut rand::thread_rng(),
+                )
+                .unwrap()
+        };
+        let id = hex::encode(built.tx_hash);
+        wallet
+            .db
+            .insert(format!("txs:{id}").as_bytes(), hex::encode(&built.serialized).as_bytes())
+            .unwrap();
+
+        let proof = wallet.get_tx_proof(&id, &recipient).await.unwrap();
+
+        let encoded = proof.strip_prefix("ProofV1").unwrap();
+        let (derivation, signature) = encoded.split_at(fuego_crypto::cn_base58_encode(&[0; 32]).len());
+        let decode = |part: &str| fuego_crypto::cn_base58_decode(part).unwrap();
+        let carried = fuego_sdk::serialization::parse_extra_pubkey(&built.tx.prefix.extra).unwrap();
+        let (_, view) = fuego_crypto::parse_address(&recipient).unwrap();
+        assert!(fuego_crypto::ring::check_tx_proof(
+            &built.tx_hash,
+            &carried,
+            &view,
+            &decode(derivation).try_into().unwrap(),
+            &decode(signature).try_into().unwrap(),
+        ));
     }
 
     #[tokio::test]

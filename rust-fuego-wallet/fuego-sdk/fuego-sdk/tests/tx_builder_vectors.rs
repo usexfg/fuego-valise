@@ -5,9 +5,10 @@
 //! pins the tx hash so CI catches any drift.
 
 use fuego_crypto::ref10::{ge_p3_tobytes, ge_scalarmult_base, random_scalar, GeP3};
-use fuego_sdk::serialization::serialize_tx;
+use fuego_crypto::ring::{hash_to_scalar, secret_key_to_public_key};
+use fuego_sdk::serialization::{parse_extra_pubkey, serialize_inputs, serialize_tx, TxInput};
 use fuego_sdk::transaction_builder::{
-    build_transaction, select_inputs, BuildDestination, DecoyEntry, SpendableOutput,
+    build_transaction, recover_tx_secret, select_inputs, BuildDestination, DecoyEntry, SpendableOutput, ViewSecretKey,
     DEFAULT_DUST_THRESHOLD, MINIMUM_FEE,
 };
 use rand::rngs::StdRng;
@@ -51,6 +52,47 @@ fn make_decoy(global_index: u32, tag: u8) -> DecoyEntry {
         global_index,
         out_key,
     }
+}
+
+fn tx_public_key_seeded_with(seed: &[u8; 32], inputs: &[TxInput]) -> [u8; 32] {
+    let mut preimage = seed.to_vec();
+    preimage.extend_from_slice(&fuego_crypto::cn_fast_hash(&serialize_inputs(inputs)));
+    secret_key_to_public_key(&hash_to_scalar(&preimage))
+}
+
+#[test]
+fn the_key_of_a_sent_transaction_is_recovered_under_either_seed() {
+    let view_secret = hash_to_scalar(b"view");
+    let view_public = secret_key_to_public_key(&view_secret);
+    let own = ViewSecretKey::new(view_secret);
+    let input = make_output(5_000_000, hash_to_scalar(b"input"), 7, 0);
+    let dest = BuildDestination {
+        amount: 5_000_000 - MINIMUM_FEE,
+        spend_pub: secret_key_to_public_key(&hash_to_scalar(b"to")),
+        view_pub: view_public,
+    };
+    let recovered_public_key = |seed: [u8; 32]| {
+        let tx = build_transaction(
+            &[input.clone()],
+            &[dest.clone()],
+            &ViewSecretKey::new(seed),
+            MINIMUM_FEE,
+            0,
+            &[Vec::new()],
+            0,
+            &[],
+            &mut StdRng::seed_from_u64(1),
+        )
+        .unwrap();
+        let carried = parse_extra_pubkey(&tx.tx.prefix.extra).unwrap();
+        recover_tx_secret(&tx.tx.prefix, &own).map(|(secret, public)| {
+            assert_eq!(public, carried);
+            assert_eq!(secret_key_to_public_key(&secret), carried);
+        })
+    };
+    assert!(recovered_public_key(view_secret).is_some());
+    assert!(recovered_public_key(view_public).is_some(), "sent before the seed was fixed");
+    assert!(recovered_public_key([9; 32]).is_none(), "another wallet's transaction");
 }
 
 #[test]
@@ -141,7 +183,7 @@ fn full_transaction_build() {
         decoys.push(group);
     }
 
-    let built = build_transaction(&selected, &dests, &view_pub, fee, mixin, &decoys, 0, &[], &mut rng)
+    let built = build_transaction(&selected, &dests, &ViewSecretKey::new(view_secret), fee, mixin, &decoys, 0, &[], &mut rng)
         .expect("build_transaction");
 
     // Structural invariants.
@@ -156,12 +198,16 @@ fn full_transaction_build() {
         fuego_crypto::cn_fast_hash(&built.serialized)
     );
 
+    let carried_key = parse_extra_pubkey(&built.tx.prefix.extra).unwrap();
+    assert_ne!(tx_public_key_seeded_with(&view_pub, &built.tx.prefix.inputs), carried_key);
+    assert_eq!(tx_public_key_seeded_with(&view_secret, &built.tx.prefix.inputs), carried_key);
+
     // The tx hash and every ring signature of this exact transaction were
     // verified against the C++ daemon verification path via the
     // cross-language harness (parse + check_ring_signature). Pin the hash.
     assert_eq!(
         hex::encode(built.tx_hash),
-        "bb11949ab604de09e9bb291b7e9b58215eb4efe04f22e833685af8a39ceb4c9b"
+        "d8dee9c29622066025ffa15bfa2f738d93ad7a166ad948a2e1a72826f40f0e96"
     );
 
     println!("TXHEX {}", hex::encode(&built.serialized));

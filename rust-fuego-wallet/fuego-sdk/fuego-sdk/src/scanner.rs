@@ -4,7 +4,8 @@ use crate::serialization::{
 };
 use crate::transaction_builder::{
     build_transaction as build_signed_transaction, compute_change, select_inputs,
-    BuildDestination, BuiltTransaction, DecoyEntry, SpendableOutput, DEFAULT_DUST_THRESHOLD,
+    BuildDestination, BuiltTransaction, DecoyEntry, SpendableOutput, ViewSecretKey,
+    DEFAULT_DUST_THRESHOLD,
 };
 use crate::types::{Address, Balance};
 use crate::vault::WalletVault;
@@ -144,7 +145,7 @@ impl ScanKeys {
         let mut by_spend_key = HashMap::new();
         by_spend_key.insert(keys.spend_public, (OutputOwner::Primary, keys.spend_secret));
         let mut table = Self {
-            view_secret: keys.view_secret,
+            view_secret: *keys.view_secret,
             spend_public: keys.spend_public,
             spend_secret: keys.spend_secret,
             by_spend_key,
@@ -255,7 +256,7 @@ struct ScannerState {
 pub struct WalletKeys {
     pub spend_secret: [u8; 32],
     pub spend_public: [u8; 32],
-    pub view_secret: [u8; 32],
+    pub view_secret: ViewSecretKey,
     pub view_public: [u8; 32],
 }
 
@@ -895,7 +896,7 @@ impl UtxoScanner {
         build_signed_transaction(
             &inputs,
             &dests,
-            &keys.view_public,
+            &keys.view_secret,
             fee,
             mixin,
             &decoys_sorted,
@@ -932,7 +933,7 @@ fn primary_keys(vault: &WalletVault) -> WalletKeys {
     WalletKeys {
         spend_secret: spend.secret,
         spend_public: spend.public,
-        view_secret: view.secret,
+        view_secret: ViewSecretKey::new(view.secret),
         view_public: view.public,
     }
 }

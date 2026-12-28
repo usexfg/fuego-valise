@@ -8,7 +8,7 @@ use fuego_sdk::serialization::{
     HEAT_TERM,
 };
 use fuego_sdk::transaction_builder::{
-    BuiltTransaction, DecoyEntry, SpendableOutput, MINIMUM_FEE,
+    BuiltTransaction, DecoyEntry, SpendableOutput, ViewSecretKey, MINIMUM_FEE,
 };
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -117,7 +117,7 @@ fn built(spend: impl FnOnce(&OrderSpend, &mut StdRng) -> BuiltTransaction) -> Bu
             wallet_spend_secret: &wallet_secret(),
             wallet_spend_public: &secret_key_to_public_key(&wallet_secret()),
             wallet_view_public: &secret_key_to_public_key(&view_secret),
-            wallet_view_secret: &view_secret,
+            wallet_view_secret: &ViewSecretKey::new(view_secret),
             fee_inputs: &[fee_input()],
             fee_decoys: &decoys,
             fee: MINIMUM_FEE,
