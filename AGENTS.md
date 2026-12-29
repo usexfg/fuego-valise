@@ -188,7 +188,7 @@ Located at: `rust-fuego-wallet/fuego-sdk/fuego-sdk/src/`
 - suite's `pushBlock` (v10+) conserves HEAT and LP exactly in every transaction except declared conversions (mint, Hearth swap, LP add/remove, limit orders). Only XFG leaves as the fee.
   - The mempool checks only the combined sum, so a HEAT-paid fee is accepted there and then invalidates the block.
   - walletd's HEAT send pays MINIMUM_FEE in XFG through `build_commitment_spend_xfg_fee_transaction`. CD create, claim and rollover still take the fee out of HEAT, which v12 settlement refuses. They must move to the XFG fee before CDs open.
-  - HEAT-paid fees wait for the v12 shielded pool: a fee asset would reveal the transaction type.
+  - Fees are XFG only. Settlement refuses a HEAT-paid fee, and a visible fee asset would reveal the transaction type. No shielded pool is planned for v12, so do not design around one.
 - CD terms are DEPOSIT_MIN_TERM..=DEPOSIT_MAX_TERM (6 to 72 epochs). suite has no auto-roll (disabled until v13). 8 HEAT is the minimum amount.
 - Open in suite (keyderiv Part 2, not started):
   - Commitment rings mix terms of one amount, and `classifyInputAsset` uses the first ring member.

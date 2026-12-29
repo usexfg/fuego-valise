@@ -23,6 +23,7 @@
 | WALLET-8 | A remote node that lies about the pool or the HEAT price can no longer cost the user money on its own. walletd asks the suite seed nodes as well (`--check-node host:port` replaces the list) and uses the highest answer: consensus refuses a figure that is too high and accepts one that is too low. It covers mint, LP add, swaps and LP removal. If no other node answers, the send is refused until the user agrees to rely on one node. A local node is not cross-checked. | claude | 2026-12-29 | DONE |
 | WALLET-8a | `mint_heat` needs `min_heat` and `add_liq` needs `min_shares`, taken from the new `estimate_mint_heat` and `estimate_add_liq`. `estimate_swap` and `estimate_remove_liq` do the same for swaps and withdrawals. The confirm steps show the figure and how many nodes checked it. | claude | 2026-12-29 | DONE |
 | WALLET-8b | Minting from the app never worked: it called `heat_mint`, which walletd does not have, and showed 1 HEAT per XFG. It now calls `mint_heat` with the exact amount, shows the real figure and the real 0.0008 XFG fee, and waits 2 minutes so that a sent mint is not reported as failed. A crash after the PIN dialog closed is fixed. | claude | 2026-12-29 | DONE |
+| WALLET-9 | AGENTS.md no longer says HEAT-paid fees wait for a v12 shielded pool. That pool is dropped; fees are XFG only. Documentation only. | claude | 2026-12-29 | DONE |
 
 | Check | Result |
 |-------|--------|
