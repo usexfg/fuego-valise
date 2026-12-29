@@ -187,13 +187,23 @@ Located at: `rust-fuego-wallet/fuego-sdk/fuego-sdk/src/`
   - `get_tx_proof` tries the secret seed first, then the public seed, for transactions sent before the fix.
 - suite's `pushBlock` (v10+) conserves HEAT and LP exactly in every transaction except declared conversions (mint, Hearth swap, LP add/remove, limit orders). Only XFG leaves as the fee.
   - The mempool checks only the combined sum, so a HEAT-paid fee is accepted there and then invalidates the block.
-  - walletd's HEAT send, CD create, claim and rollover pay MINIMUM_FEE in XFG through `build_commitment_spend_xfg_fee_transaction`.
+  - walletd's HEAT send pays MINIMUM_FEE in XFG through `build_commitment_spend_xfg_fee_transaction`. CD create, claim and rollover still take the fee out of HEAT, which v12 settlement refuses. They must move to the XFG fee before CDs open.
   - HEAT-paid fees wait for the v12 shielded pool: a fee asset would reveal the transaction type.
 - CD terms are DEPOSIT_MIN_TERM..=DEPOSIT_MAX_TERM (6 to 72 epochs). suite has no auto-roll (disabled until v13). 8 HEAT is the minimum amount.
 - Open in suite (keyderiv Part 2, not started):
   - Commitment rings mix terms of one amount, and `classifyInputAsset` uses the first ring member.
   - `fee_summary` pays the combined-asset fee to the miner as XFG.
 - walletd accepts any local caller; its only check is the `Host` header. Step 1 of the iOS scope doc adds token auth on all platforms.
+
+## walletd coin selection and sync
+
+- Every ring has 8 decoys (`RING_MIXIN`), the mainnet mempool minimum. Testnet alone honours a smaller request.
+- Selection passes over outputs whose amount fewer than 8 others share and uses other outputs. If nothing else covers the payment, the error names the amounts.
+- HEAT is paid in bills (`HEAT_BILL_DENOMINATIONS`). What is below the smallest bill is an output of its own and is hard to spend on mainnet.
+- Ordinary sends carry a janus base from the first block that accepts it (`takes_janus_base`).
+- The scan covers miner transactions and records unlock times. Global index 0 is valid; `UNKNOWN_GLOBAL_INDEX` marks a missing one.
+- `wallet_service/reorg.rs` keeps up to 4 checkpoints, 50 blocks or more apart. If the node no longer has the last scanned block, the wallet returns to the newest checkpoint it does have, or rescans from genesis. Sends mined in replaced blocks are pending again.
+- `getBalance` reports `unlockedHeatBalance`, `lockedHeatBalance` and `lpShares`. The app shows a missing one as unread, never as zero.
 
 ## CryptoNight / keys
 

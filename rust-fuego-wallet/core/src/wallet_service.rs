@@ -1,4 +1,5 @@
 mod limit_orders;
+mod reorg;
 mod unmined;
 pub use limit_orders::parse_order_price;
 
@@ -68,7 +69,12 @@ struct XfgSelection {
 fn too_few_decoys(amounts: &std::collections::HashSet<u64>) -> String {
     let mut amounts: Vec<u64> = amounts.iter().copied().collect();
     amounts.sort_unstable();
-    format!("fewer than {RING_MIXIN} other outputs share these amounts yet, so they cannot be sent: {amounts:?}")
+    let amounts: Vec<String> =
+        amounts.iter().map(|a| format!("{}.{:07}", a / COIN, a % COIN)).collect();
+    format!(
+        "fewer than {RING_MIXIN} other outputs share these amounts yet, so they cannot be sent: {}",
+        amounts.join(", ")
+    )
 }
 
 #[derive(Debug, PartialEq)]
@@ -473,19 +479,23 @@ impl SyncEngine {
         hex::decode_to_slice(genesis_hex.trim(), &mut genesis)
             .map_err(|e| format!("genesis hash: {e}"))?;
 
-        let mut locator: Vec<[u8; 32]> = match self.top_hash() {
-            Some(h) if our_height > 0 => vec![h],
-            _ => Vec::new(),
-        };
+        let mut locator = self.known_blocks();
         locator.push(genesis);
 
         let resp = self.daemon.query_blocks_lite(&locator, 0).await?;
         let mut scanned = 0u64;
+        // The answer starts at the first of these blocks that is on the chain.
+        let shared = resp.items.first().map(|item| item.block_id);
+        if let Some(shared) = shared.filter(|id| our_height > 0 && *id != locator[0]) {
+            if !locator.contains(&shared) {
+                return Err("the node answered from a block it was not asked about".into());
+            }
+            self.roll_back_to(&shared)?;
+        }
 
         for (k, item) in resp.items.iter().enumerate() {
             let block_height = resp.start_height + k as u64;
-            // The daemon re-sends the block matching the locator; skip it.
-            if Some(&item.block_id) == locator.first() && block_height <= our_height {
+            if locator.contains(&item.block_id) {
                 continue;
             }
 
@@ -504,7 +514,7 @@ impl SyncEngine {
             }
 
             // Remove pending sends that confirmed in this block.
-            self.confirm_pending(&item.tx_prefixes);
+            self.confirm_pending(&item.tx_prefixes, block_height)?;
 
             let wallet = self.wallet.lock().unwrap();
             wallet.set_height(block_height);
@@ -518,6 +528,7 @@ impl SyncEngine {
             // index (covers outputs spent before a seed restore).
             self.reconcile_spent(our_height).await;
             self.persist_state();
+            self.save_checkpoint()?;
         }
 
         Ok(scanned)
@@ -577,6 +588,7 @@ impl SyncEngine {
             *self.top.lock().unwrap() = None;
             let _ = self.db.remove(KEY_TOP_HASH);
         }
+        self.clear_checkpoints();
         self.persist_state();
         let _ = self.db.remove(KEY_RESCAN);
         let _ = self.db.flush();
@@ -619,17 +631,23 @@ impl SyncEngine {
     }
 
     /// Remove pending entries whose transaction is now in a scanned block.
-    fn confirm_pending(&self, prefixes: &[fuego_sdk::serialization::TxPrefixInfo]) {
-        let mut pending = self.pending();
-        if pending.is_empty() {
-            return;
+    fn confirm_pending(
+        &self,
+        prefixes: &[fuego_sdk::serialization::TxPrefixInfo],
+        block_height: u64,
+    ) -> std::result::Result<(), String> {
+        let (mined, pending): (Vec<_>, Vec<_>) = self
+            .pending()
+            .into_iter()
+            .partition(|p| prefixes.iter().any(|prefix| prefix.tx_hash == p.tx_hash));
+        if mined.is_empty() {
+            return Ok(());
         }
-        let confirmed: Vec<[u8; 32]> = prefixes.iter().map(|p| p.tx_hash).collect();
-        let before = pending.len();
-        pending.retain(|p| !confirmed.contains(&p.tx_hash));
-        if pending.len() != before {
-            self.store_pending(&pending);
+        for sent in &mined {
+            self.remember_mined_send(sent, block_height)?;
         }
+        self.store_pending(&pending);
+        Ok(())
     }
 
     /// Ask the daemon whether any of our unspent outputs' key images are
@@ -882,7 +900,7 @@ impl WalletService {
             return Ok((None, 0));
         }
         selected.sort_by(|a, b| b.amount.cmp(&a.amount));
-        let remaining = selected.len().saturating_sub(MAX_SWEEP_INPUTS);
+        let owned = selected.len();
         selected.truncate(MAX_SWEEP_INPUTS);
         let found = self.fetch_decoys(&selected, RING_MIXIN).await?;
         let amounts = selected.iter().map(|u| u.amount).collect();
@@ -891,6 +909,7 @@ impl WalletService {
         if selected.is_empty() {
             return Err(too_few_decoys(&amounts));
         }
+        let remaining = owned - selected.len();
         let total: u64 = selected.iter().map(|u| u.amount).sum();
         let fee = MINIMUM_FEE;
         if total <= fee {
@@ -2342,7 +2361,7 @@ mod hearth_tests {
     use crate::mock_fuegod::MockFuegod;
     use serde_json::json;
 
-    fn service(url: &str, dir: &tempfile::TempDir) -> WalletService {
+    pub(super) fn service(url: &str, dir: &tempfile::TempDir) -> WalletService {
         WalletService::new([7u8; 32], url, dir.path().to_path_buf(), false).unwrap()
     }
 
@@ -2626,12 +2645,12 @@ mod hearth_tests {
         prefix.inputs.iter().map(ring).collect()
     }
 
-    fn payment_to(
+    pub(super) fn payment_to(
         wallet: &WalletService,
         amounts: &[u64],
     ) -> (Vec<fuego_sdk::serialization::TxOutput>, Vec<u8>) {
         let keys = wallet.wallet.lock().unwrap().wallet_keys();
-        let tx_secret = fuego_crypto::ring::hash_to_scalar(b"coinbase key");
+        let tx_secret = fuego_crypto::ring::hash_to_scalar(format!("coinbase {amounts:?}").as_bytes());
         let tx_public = fuego_crypto::ring::secret_key_to_public_key(&tx_secret);
         let derivation = fuego_crypto::generate_key_derivation(
             &fuego_crypto::PublicKey(keys.view_public),
@@ -2654,7 +2673,7 @@ mod hearth_tests {
     }
 
     /// A version 1 block whose miner transaction holds these outputs.
-    fn block_paying(
+    pub(super) fn block_paying(
         outputs: Vec<fuego_sdk::serialization::TxOutput>,
         extra: Vec<u8>,
         unlock_time: u8,
@@ -2673,7 +2692,14 @@ mod hearth_tests {
         [&[1][..], &header[..38], &[1, unlock_time, 1, 0xff, 1], &after_inputs].concat()
     }
 
-    fn sync_reply(target: &str, body: &serde_json::Value, block: &[u8], top: u64) -> Option<serde_json::Value> {
+    /// A node with `height` blocks that answers a sync request with these ones.
+    pub(super) fn chain_reply(
+        target: &str,
+        body: &serde_json::Value,
+        start: u64,
+        blocks: &[([u8; 32], Vec<u8>)],
+        height: u64,
+    ) -> Option<serde_json::Value> {
         const HEADER: [u8; 9] = [0x01, 0x11, 0x01, 0x01, 0x01, 0x01, 0x02, 0x01, 0x01];
         let number = |name: &str, value: u64| {
             [&[name.len() as u8][..], name.as_bytes(), &[5], &value.to_le_bytes()].concat()
@@ -2684,7 +2710,7 @@ mod hearth_tests {
         let kv = match target {
             "/getinfo" => {
                 return Some(json!({
-                    "height": top + 1, "difficulty": 1, "tx_count": 0, "tx_pool_size": 0,
+                    "height": height, "difficulty": 1, "tx_count": 0, "tx_pool_size": 0,
                     "incoming_connections_count": 0, "outgoing_connections_count": 0,
                     "last_block_timestamp": 0, "last_block_reward": 0, "top_block_hash": "",
                     "status": "OK", "version": "",
@@ -2693,19 +2719,24 @@ mod hearth_tests {
             "/json_rpc" if body["method"] == "on_getblockhash" => {
                 return Some(json!({ "result": hex::encode([0u8; 32]) }))
             }
-            "/queryblockslite.bin" => [
-                &HEADER[..],
-                &[5 << 2],
-                &kv_string("status", b"OK"),
-                &number("startHeight", top),
-                &number("currentHeight", top),
-                &number("fullOffset", 0),
-                &array("items", 12, 1),
-                &[2 << 2],
-                &kv_string("blockId", &[7; 32]),
-                &kv_string("block", block),
-            ]
-            .concat(),
+            "/queryblockslite.bin" => {
+                let mut kv = [
+                    &HEADER[..],
+                    &[5 << 2],
+                    &kv_string("status", b"OK"),
+                    &number("startHeight", start),
+                    &number("currentHeight", height - 1),
+                    &number("fullOffset", 0),
+                    &array("items", 12, blocks.len() as u8),
+                ]
+                .concat();
+                for (id, block) in blocks {
+                    kv.push(2 << 2);
+                    kv.extend(kv_string("blockId", id));
+                    kv.extend(kv_string("block", block));
+                }
+                kv
+            }
             "/get_o_indexes.bin" => [
                 &HEADER[..],
                 &[2 << 2],
@@ -2727,7 +2758,10 @@ mod hearth_tests {
             payment_to(&service("http://127.0.0.1:1", &dir), &[2 * COIN, 3 * COIN]);
         let block = block_paying(outputs, extra, unlock_time);
         let fuegod =
-            MockFuegod::start(move |target, body| sync_reply(target, body, &block, 50)).await;
+            MockFuegod::start(move |target, body| {
+                chain_reply(target, body, 50, &[([7; 32], block.clone())], 51)
+            })
+            .await;
         let dir = tempfile::tempdir().unwrap();
         let wallet = service(&fuegod.url, &dir);
         wallet.sync_once().await.unwrap();
@@ -2781,7 +2815,19 @@ mod hearth_tests {
         assert!(asked.contains(&scarce) && !asked.contains(&odd), "{asked:?}");
 
         let refused = wallet.send_transaction(&[(own, COIN)], MINIMUM_FEE, 0).await.unwrap_err();
-        assert!(refused.contains(&odd.to_string()), "{refused}");
+        assert!(refused.contains("1.3710001"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn a_sweep_reports_the_outputs_it_could_not_move() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wallet, fuegod) =
+            funded_wallet_at(1_200_000, &[2_000_000, 2 * COIN, 20 * COIN], &[], &dir).await;
+        let own = wallet.primary_address_string();
+        let (tx, remaining) = wallet.sweep_all_to(&own).await.unwrap();
+        assert!(tx.is_some());
+        assert_eq!(broadcast_prefix(&fuegod).inputs.len(), 2);
+        assert_eq!(remaining, 1);
     }
 
     #[tokio::test]
@@ -2859,7 +2905,7 @@ mod hearth_tests {
 
         let own = wallet.primary_address_string();
         let refused = wallet.send_heat(&own, COIN).await.unwrap_err();
-        assert!(refused.contains(&format!("[{COIN}]")), "{refused}");
+        assert!(refused.ends_with(": 1.0000000"), "{refused}");
     }
 
     #[tokio::test]

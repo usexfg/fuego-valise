@@ -17,6 +17,8 @@
 | WALLET-5a | XFG in a transaction that is not mined yet, and immature XFG, count in the total but not as spendable. | claude | 2026-12-28 | DONE |
 | WALLET-6 | One output whose amount fewer than 8 others share no longer blocks a payment. XFG and HEAT selection pass over it and use other outputs, and name the amounts if nothing else covers the payment. Found on testnet: mined coins contain such amounts and selection starts with the small ones. | claude | 2026-12-28 | DONE |
 | WALLET-6a | Two inputs of the same amount got the same 8 decoys, so the two rings differed only in the real outputs and named them. Each input now gets its own draw. The newest decoy was also always the one dropped, which made the real output look newest; the one dropped is now random. | claude | 2026-12-28 | DONE |
+| WALLET-6b | A sweep moves what it can and counts the outputs it had to leave behind as remaining. | claude | 2026-12-29 | DONE |
+| WALLET-7 | walletd survives a chain reorganisation. It used to scan the replacement blocks on top of the old state, so coins from replaced blocks stayed in the balance, coins spent in them stayed gone, and one stale output index made every later send fail. It now returns to a checkpoint the node still knows, at most a few hundred blocks back, and sends mined in replaced blocks are pending again. Found when the test node lost its newest block in a crash; the same wallet recovered with this fix. | claude | 2026-12-29 | DONE |
 
 ## [2026-12-25] Hearth trading works end to end
 
