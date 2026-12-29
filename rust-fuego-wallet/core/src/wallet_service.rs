@@ -1919,7 +1919,7 @@ impl WalletService {
                 scarce.insert(entry.amount);
                 continue;
             }
-            found += entry.amount;
+            found = found.checked_add(entry.amount).ok_or("amount overflow")?;
             selection.selected.push(entry);
             selection.decoys.push(decoys);
         }
@@ -2003,15 +2003,16 @@ impl WalletService {
     /// HEAT and LP shares owned by this wallet, in atomic units.
     pub async fn hearth_balances(&self) -> HearthBalances {
         let wallet = self.wallet.lock().unwrap();
-        let owned = wallet.commitments();
-        let total_except = |excluded: &[u32]| -> u64 {
-            owned.iter().filter(|c| !excluded.contains(&c.term)).map(|c| c.amount).sum()
+        let total = |entries: Vec<fuego_sdk::scanner::CommitmentEntry>| -> u64 {
+            entries.iter().fold(0, |sum, entry| sum.saturating_add(entry.amount))
         };
-        let heat_unlocked = wallet.heat_outputs().iter().map(|c| c.amount).sum();
+        let (lp, heat): (Vec<_>, Vec<_>) =
+            wallet.commitments().into_iter().partition(|c| c.term == DEPOSIT_TERM_LP);
+        let heat_unlocked = total(wallet.heat_outputs());
         HearthBalances {
             heat_unlocked,
-            heat_locked: total_except(&[DEPOSIT_TERM_LP]) - heat_unlocked,
-            lp_shares: total_except(&[]) - total_except(&[DEPOSIT_TERM_LP]),
+            heat_locked: total(heat) - heat_unlocked,
+            lp_shares: total(lp),
         }
     }
 
@@ -2816,6 +2817,15 @@ mod hearth_tests {
 
         let refused = wallet.send_transaction(&[(own, COIN)], MINIMUM_FEE, 0).await.unwrap_err();
         assert!(refused.contains("1.3710001"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn absurd_amounts_from_a_node_do_not_wrap_the_balance() {
+        let dir = tempfile::tempdir().unwrap();
+        let huge = [u64::MAX, COIN];
+        let (wallet, _fuegod) = funded_wallet_at(1_200_000, &huge, &huge, &dir).await;
+        assert_eq!(wallet.balance_full().await.confirmed, u64::MAX);
+        assert_eq!(wallet.hearth_balances().await.heat_unlocked, u64::MAX);
     }
 
     #[tokio::test]

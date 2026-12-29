@@ -19,6 +19,18 @@
 | WALLET-6a | Two inputs of the same amount got the same 8 decoys, so the two rings differed only in the real outputs and named them. Each input now gets its own draw. The newest decoy was also always the one dropped, which made the real output look newest; the one dropped is now random. | claude | 2026-12-28 | DONE |
 | WALLET-6b | A sweep moves what it can and counts the outputs it had to leave behind as remaining. | claude | 2026-12-29 | DONE |
 | WALLET-7 | walletd survives a chain reorganisation. It used to scan the replacement blocks on top of the old state, so coins from replaced blocks stayed in the balance, coins spent in them stayed gone, and one stale output index made every later send fail. It now returns to a checkpoint the node still knows, at most a few hundred blocks back, and sends mined in replaced blocks are pending again. Found when the test node lost its newest block in a crash; the same wallet recovered with this fix. | claude | 2026-12-29 | DONE |
+| WALLET-7a | A node that serves absurd amounts can no longer make the XFG, HEAT or LP totals wrap around. | claude | 2026-12-29 | DONE |
+
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | 0 errors / 0 warnings |
+| `dart format --set-exit-if-changed` (changed files) | clean |
+| `flutter test` | 233/233 passed |
+| `cargo test --workspace` | 177 passed, 1 failed (`a_configured_token_gates_every_call`, fails at the base commit too), 3 ignored |
+| Mutation check | each task's deliberate breaks failed its tests |
+| Testnet end to end | ordinary send, HEAT send and receive, a send larger than the old build could see, recovery after the node lost a block |
+| Guardian review | the 2 open findings below remain; branch not ready to push |
+| Sign-off | claude |
 
 ## [2026-12-25] Hearth trading works end to end
 

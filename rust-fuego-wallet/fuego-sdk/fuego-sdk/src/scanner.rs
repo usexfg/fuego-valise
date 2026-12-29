@@ -452,7 +452,7 @@ impl UtxoScanner {
             } else {
                 &mut balance.immature
             };
-            *bucket += u.amount;
+            *bucket = bucket.saturating_add(u.amount);
         }
         balance
     }
