@@ -53,6 +53,7 @@ pub struct WalletSlot {
     root: PathBuf,
     daemon_url: String,
     testnet: bool,
+    check_nodes: Vec<String>,
     state: Mutex<SlotState>,
 }
 
@@ -67,8 +68,14 @@ impl WalletSlot {
             root,
             daemon_url: daemon_url.to_string(),
             testnet,
+            check_nodes: Vec::new(),
             state: Mutex::new(SlotState::default()),
         }
+    }
+
+    pub fn with_check_nodes(mut self, check_nodes: Vec<String>) -> Self {
+        self.check_nodes = check_nodes;
+        self
     }
 
     /// The open wallet, if any.
@@ -108,7 +115,9 @@ impl WalletSlot {
             }
         };
         let service =
-            WalletService::open(*seed, &self.daemon_url, db, self.testnet).map_err(|e| e.to_string())?;
+            WalletService::open(*seed, &self.daemon_url, db, self.testnet)
+                .map_err(|e| e.to_string())?
+                .with_check_nodes(self.check_nodes.clone());
         st.open = Some(Loaded::start(service));
         Ok(id)
     }
@@ -131,7 +140,9 @@ impl WalletSlot {
                 }
             };
             let service =
-                WalletService::open(seed, &self.daemon_url, db, self.testnet).map_err(|e| e.to_string())?;
+                WalletService::open(seed, &self.daemon_url, db, self.testnet)
+                .map_err(|e| e.to_string())?
+                .with_check_nodes(self.check_nodes.clone());
             let loaded = Some(Loaded::start(service));
             if as_legacy {
                 st.legacy = loaded;

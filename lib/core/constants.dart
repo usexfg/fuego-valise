@@ -28,6 +28,10 @@ const int decimalPlaces = 7;
 /// Average block time in seconds.
 const int avgBlockTime = 480;
 
+/// walletd waits up to a minute for its node. Giving up sooner would report a
+/// transaction that was sent as failed.
+const Duration walletdSpendTimeout = Duration(minutes: 2);
+
 /// Default transaction fee in atomic units.
 const int txFee = 8000;
 

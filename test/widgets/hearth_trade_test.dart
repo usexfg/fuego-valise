@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuego/bloc/hearth/hearth_cubit.dart';
 import 'package:fuego/bloc/wallet/wallet_cubit.dart';
+import 'package:fuego/models/hearth_estimate.dart';
 import 'package:fuego/models/hearth_orders.dart';
 import 'package:fuego/models/heat_amm.dart';
 import 'package:fuego/screens/fuego/hearth/hearth_screen.dart';
@@ -21,6 +22,50 @@ class _Daemon extends FuegoDaemonClient {
   final swaps = <(bool, int, int)>[];
   List<UnminedTransaction> unmined = const [];
   final released = <String>[];
+  HearthEstimate shares = const HearthEstimate(
+    amount: 28284271,
+    otherNodes: 2,
+    singleNode: false,
+  );
+  final consents = <bool>[];
+  final withdrawals = <(int, int, int, bool)>[];
+  final deposits = <(int, int, int, bool)>[];
+
+  @override
+  Future<HearthEstimate> estimateRemoveLiquidity(int shares) async =>
+      this.shares;
+
+  @override
+  Future<Map<String, dynamic>> removeLiquidity({
+    required int shares,
+    required int minXfg,
+    required int minHeat,
+    required bool acceptSingleNode,
+  }) async {
+    withdrawals.add((shares, minXfg, minHeat, acceptSingleNode));
+    return {'txHash': 'out123'};
+  }
+
+  @override
+  Future<HearthEstimate> estimateAddLiquidity({
+    required int xfgAmount,
+    required int heatAmount,
+  }) async => shares;
+
+  @override
+  Future<Map<String, dynamic>> addLiquidity({
+    required int xfgAmount,
+    required int heatAmount,
+    required HearthEstimate confirmed,
+  }) async {
+    deposits.add((
+      xfgAmount,
+      heatAmount,
+      confirmed.amount,
+      confirmed.singleNode,
+    ));
+    return {'txHash': 'lp123'};
+  }
 
   @override
   Future<PoolInfo> getPoolInfo() async => PoolInfo.fromJson(const {
@@ -67,7 +112,11 @@ class _Daemon extends FuegoDaemonClient {
     return HearthQuote(
       sellXfg: sellXfg,
       input: amount,
-      output: 12359550,
+      checked: HearthEstimate(
+        amount: 12359550,
+        otherNodes: shares.otherNodes,
+        singleNode: shares.singleNode,
+      ),
       fee: 1,
       priceImpactBps: 1,
       fetchedAt: quoteTime,
@@ -79,7 +128,9 @@ class _Daemon extends FuegoDaemonClient {
     required bool sellXfg,
     required int inputAmount,
     required int minOutput,
+    required bool acceptSingleNode,
   }) async {
+    consents.add(acceptSingleNode);
     swaps.add((sellXfg, inputAmount, minOutput));
     await swapGate.future;
     return {'txHash': 'abc123'};
@@ -249,6 +300,94 @@ void main() {
     expect(find.text('8'), findsOneWidget);
   });
 
+  Future<void> reviewDeposit(WidgetTester tester, _Daemon daemon) async {
+    await _show(tester, daemon);
+    await tester.tap(find.text('Liquidity'));
+    await _settle(tester);
+    await tester.tap(find.text('Add Liquidity'));
+    await _settle(tester);
+    final fields = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.first, '8');
+    await tester.enterText(fields.last, '1');
+    await tester.tap(_button('Add'));
+    await _settle(tester);
+  }
+
+  testWidgets('a deposit is sent for the shares the user confirmed', (
+    tester,
+  ) async {
+    final daemon = _Daemon();
+    await reviewDeposit(tester, daemon);
+    expect(find.text('2.8284271'), findsOneWidget);
+    expect(find.text('0.00%'), findsOneWidget);
+    expect(find.text('2 other nodes'), findsOneWidget);
+    expect(daemon.deposits, isEmpty);
+    await tester.tap(_button('Confirm'));
+    await _settle(tester);
+    expect(daemon.deposits, [(80000000, 10000000, 28284271, false)]);
+  });
+
+  testWidgets('a deposit only one node vouches for says so first', (
+    tester,
+  ) async {
+    final daemon = _Daemon()
+      ..shares = const HearthEstimate(
+        amount: 14142135,
+        otherNodes: 0,
+        singleNode: true,
+      );
+    await reviewDeposit(tester, daemon);
+    expect(find.textContaining('Nobody. Only the node'), findsOneWidget);
+    expect(find.text('100.00%'), findsOneWidget);
+    await tester.tap(_button('Confirm'));
+    await _settle(tester);
+    expect(daemon.deposits.single.$4, isTrue);
+  });
+
+  testWidgets('a swap and a withdrawal say when only one node answered', (
+    tester,
+  ) async {
+    final daemon = _Daemon()
+      ..shares = const HearthEstimate(
+        amount: 80000000,
+        otherNodes: 0,
+        singleNode: true,
+      );
+    await _show(tester, daemon);
+    await _quote(tester, '10');
+    await tester.ensureVisible(_button('Confirm Swap'));
+    await _settle(tester);
+    await tester.tap(_button('Confirm Swap'));
+    await _settle(tester);
+    expect(find.textContaining('Nobody. Only the node'), findsNWidgets(2));
+    await tester.tap(_button('Confirm'));
+    await _settle(tester);
+    expect(daemon.consents, [true]);
+    await tester.tap(find.text('Close'));
+    await _settle(tester);
+
+    await tester.tap(find.text('Liquidity'));
+    await _settle(tester);
+    await tester.tap(find.text('Withdraw Earnings'));
+    await _settle(tester);
+    final fields = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(fields.at(0), '1');
+    await tester.enterText(fields.at(1), '2');
+    await tester.enterText(fields.at(2), '3');
+    await tester.tap(_button('Withdraw'));
+    await _settle(tester);
+    expect(find.textContaining('Nobody. Only the node'), findsOneWidget);
+    await tester.tap(_button('Confirm'));
+    await _settle(tester);
+    expect(daemon.withdrawals, [(10000000, 20000000, 30000000, true)]);
+  });
+
   testWidgets('a waiting transaction is released only once it may be', (
     tester,
   ) async {
@@ -283,7 +422,11 @@ void main() {
     final stale = HearthQuote(
       sellXfg: true,
       input: 1,
-      output: 100,
+      checked: const HearthEstimate(
+        amount: 100,
+        otherNodes: 1,
+        singleNode: false,
+      ),
       fee: 0,
       priceImpactBps: 0,
       fetchedAt: DateTime.now().subtract(const Duration(seconds: 30)),

@@ -1,4 +1,5 @@
 import '../utils/hearth_amount.dart';
+import 'hearth_estimate.dart';
 import 'heat_amm.dart';
 
 int _required(Map<String, dynamic> json, String field) {
@@ -11,7 +12,7 @@ int _required(Map<String, dynamic> json, String field) {
 class HearthQuote {
   final bool sellXfg;
   final int input;
-  final int output;
+  final HearthEstimate checked;
   final int fee;
   final int priceImpactBps;
   final DateTime fetchedAt;
@@ -21,7 +22,7 @@ class HearthQuote {
   const HearthQuote({
     required this.sellXfg,
     required this.input,
-    required this.output,
+    required this.checked,
     required this.fee,
     required this.priceImpactBps,
     required this.fetchedAt,
@@ -31,16 +32,18 @@ class HearthQuote {
     Map<String, dynamic> json, {
     required bool sellXfg,
     required int input,
+    required HearthEstimate checked,
     required DateTime fetchedAt,
   }) => HearthQuote(
     sellXfg: sellXfg,
     input: input,
-    output: _required(json, 'expected_output'),
+    checked: checked,
     fee: _required(json, 'fee'),
     priceImpactBps: _required(json, 'price_impact_bps'),
     fetchedAt: fetchedAt,
   );
 
+  int get output => checked.amount;
   int get minOutput => lessSlippage(output);
 }
 

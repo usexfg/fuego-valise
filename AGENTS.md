@@ -205,6 +205,14 @@ Located at: `rust-fuego-wallet/fuego-sdk/fuego-sdk/src/`
 - `wallet_service/reorg.rs` keeps up to 4 checkpoints, 50 blocks or more apart. If the node no longer has the last scanned block, the wallet returns to the newest checkpoint it does have, or rescans from genesis. Sends mined in replaced blocks are pending again.
 - `getBalance` reports `unlockedHeatBalance`, `lockedHeatBalance` and `lpShares`. The app shows a missing one as unread, never as zero.
 
+## Hearth figures from a remote node
+
+- `wallet_service/cross_check.rs`: with a remote node, walletd also asks the check nodes (suite's SEED_NODES on the RPC port, or `--check-node host:port`, repeatable) and uses the highest answer. Consensus lets a transaction take less than it earns and refuses more, so one honest node is enough.
+- Nodes whose last block is over 2 hours old, or that missed V11, are ignored. The wallet's own node never counts as a check. A local node asks nobody.
+- `estimate_mint_heat`, `estimate_add_liq`, `estimate_swap` and `estimate_remove_liq` return `amount`, `otherNodes` and `singleNode`. `mint_heat` needs `min_heat` and `add_liq` needs `min_shares`.
+- When no other node answers, `mint_heat`, `add_liq`, `swap` and `remove_liq` refuse unless `accept_single_node` is true. The app sends it only after showing the warning.
+- Not covered: RPC is plain HTTP, so whoever controls the network path can fake every node. No one has checked that the seed nodes serve public RPC.
+
 ## CryptoNight / keys
 
 - `fuego-ffi/build.rs` compiles suite's `slow-hash.c` with two fixes to the portable path, which every Android ABI uses:

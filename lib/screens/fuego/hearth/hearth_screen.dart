@@ -1126,6 +1126,12 @@ class _HearthScreenState extends State<HearthScreen>
           '${_outputUnit(quote)}',
     ),
     ('1% slippage allowance', 'Stays with the pool. Expect the minimum.'),
+    (
+      'Checked by',
+      quote.checked.checkedBy(
+        ifItLies: 'you get a worse price than the pool offers',
+      ),
+    ),
     _feeDetail,
   ];
 

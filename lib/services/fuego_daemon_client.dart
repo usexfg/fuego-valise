@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import '../models/network_config.dart';
 import '../models/heat_amm.dart';
+import '../core/constants.dart';
+import '../models/hearth_estimate.dart';
 import '../models/hearth_orders.dart';
 import '../models/portfolio.dart' show FuegoPrice;
 import 'walletd_auth.dart';
@@ -43,11 +45,6 @@ class FuegoDaemonClient {
     return HeatMetrics.fromJson(result);
   }
 
-  /// Mint ΗΞΔŦ by burning XFG. Amount in atomic units.
-  Future<Map<String, dynamic>> mintHeat(int xfgAmount) async {
-    return _walletRpc('mint_heat', {'amount': xfgAmount});
-  }
-
   // ── Hearth AMM ──
 
   /// Get a swap quote from the Hearth AMM
@@ -55,6 +52,12 @@ class FuegoDaemonClient {
     required bool sellXfg,
     required int amount,
   }) async {
+    final checked = HearthEstimate.fromReply(
+      await _walletRpc('estimate_swap', {
+        'sells_xfg': sellXfg,
+        'input_amount': amount,
+      }),
+    );
     final reply = await _walletPost('/amm_quote', {
       'input_amount': amount,
       'direction': sellXfg ? 0 : 1,
@@ -68,6 +71,7 @@ class FuegoDaemonClient {
       reply,
       sellXfg: sellXfg,
       input: amount,
+      checked: checked,
       fetchedAt: DateTime.now(),
     );
   }
@@ -89,30 +93,54 @@ class FuegoDaemonClient {
     required bool sellXfg,
     required int inputAmount,
     required int minOutput,
+    required bool acceptSingleNode,
   }) => _walletRpc('swap', {
     'direction': sellXfg ? 'xfg_to_heat' : 'heat_to_xfg',
     'input_amount': inputAmount,
     'min_output': minOutput,
+    'accept_single_node': acceptSingleNode,
   });
 
-  /// Add liquidity to the Hearth AMM pool
+  /// LP shares the deposit earns now, checked against other nodes.
+  Future<HearthEstimate> estimateAddLiquidity({
+    required int xfgAmount,
+    required int heatAmount,
+  }) async => HearthEstimate.fromReply(
+    await _walletRpc('estimate_add_liq', {
+      'xfg_amount': xfgAmount,
+      'heat_amount': heatAmount,
+    }),
+  );
+
+  /// Add liquidity to the Hearth AMM pool for at least the [confirmed] shares.
   Future<Map<String, dynamic>> addLiquidity({
     required int xfgAmount,
     required int heatAmount,
+    required HearthEstimate confirmed,
   }) => _walletRpc('add_liq', {
     'xfg_amount': xfgAmount,
     'heat_amount': heatAmount,
+    'min_shares': confirmed.amount,
+    'accept_single_node': confirmed.singleNode,
   });
+
+  /// XFG that [shares] withdraw now, before the fee, checked against other nodes.
+  Future<HearthEstimate> estimateRemoveLiquidity(int shares) async =>
+      HearthEstimate.fromReply(
+        await _walletRpc('estimate_remove_liq', {'shares': shares}),
+      );
 
   /// Remove liquidity from the Hearth AMM pool
   Future<Map<String, dynamic>> removeLiquidity({
     required int shares,
     required int minXfg,
     required int minHeat,
+    required bool acceptSingleNode,
   }) => _walletRpc('remove_liq', {
     'shares': shares,
     'min_xfg': minXfg,
     'min_heat': minHeat,
+    'accept_single_node': acceptSingleNode,
   });
 
   /// Escrow XFG in a sell order; [price] is the typed decimal HEAT per XFG.
@@ -190,7 +218,7 @@ class FuegoDaemonClient {
       'id': DateTime.now().millisecondsSinceEpoch,
       'method': method,
       'params': params,
-    });
+    }, receiveTimeout: walletdSpendTimeout);
     final error = data['error'];
     if (error != null) {
       throw DaemonException(
@@ -207,8 +235,9 @@ class FuegoDaemonClient {
   /// POSTs to the local walletd, the only place the bearer token may go.
   Future<Map<String, dynamic>> _walletPost(
     String path,
-    Map<String, dynamic> body,
-  ) async {
+    Map<String, dynamic> body, {
+    Duration? receiveTimeout,
+  }) async {
     try {
       final response = await _dio.post(
         'http://127.0.0.1:$walletPort$path',
@@ -216,6 +245,7 @@ class FuegoDaemonClient {
         options: Options(
           headers: WalletdAuth.headers(),
           followRedirects: false,
+          receiveTimeout: receiveTimeout,
         ),
       );
       return response.data as Map<String, dynamic>;

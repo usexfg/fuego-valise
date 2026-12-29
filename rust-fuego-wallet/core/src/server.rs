@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
-use crate::wallet_service::WalletService;
+use crate::wallet_service::{Confirmed, WalletService};
 use crate::wallet_slot::WalletSlot;
 use fuego_sdk::chain::{BitcoinChain, ChainSpv, ChainType, EvmChain, PaymentProof};
 use fuego_sdk::Wallet;
@@ -29,6 +29,21 @@ pub struct AppState {
 /// --await-wallet and the GUI has not sent open_wallet yet, or the vault is locked).
 pub const NO_WALLET_OPEN: &str = "no wallet open";
 const NO_WALLET_OPEN_CODE: i32 = -32001;
+
+/// The figure the user confirmed, under `minimum_field`.
+fn confirmed_figure(params: &serde_json::Value, minimum_field: &str) -> Result<Confirmed, String> {
+    Ok(Confirmed {
+        minimum: params
+            .get(minimum_field)
+            .and_then(|v| v.as_u64())
+            .ok_or(format!("missing {minimum_field}"))?,
+        accept_single_node: accepts_single_node(params),
+    })
+}
+
+fn accepts_single_node(params: &serde_json::Value) -> bool {
+    params.get("accept_single_node").and_then(|v| v.as_bool()).unwrap_or(false)
+}
 
 fn need(wallet: Option<&Mutex<WalletService>>) -> Result<&Mutex<WalletService>, String> {
     wallet.ok_or_else(|| NO_WALLET_OPEN.to_string())
@@ -596,13 +611,38 @@ async fn handle_wallet_method(
                 .map_err(|e| format!("get_tx_proof failed: {}", e))?;
             Ok(serde_json::json!({ "signature": proof }))
         }
+        "estimate_mint_heat" => {
+            let xfg_burned = params.get("xfg_burned").and_then(|v| v.as_u64()).ok_or("missing xfg_burned")?;
+            let estimate = need(wallet)?.lock().await.estimate_minted_heat(xfg_burned).await?;
+            Ok(serde_json::json!(estimate))
+        }
+        "estimate_add_liq" => {
+            let atomic = |name: &str| {
+                params.get(name).and_then(|v| v.as_u64()).ok_or(format!("missing {name}"))
+            };
+            let (xfg, heat) = (atomic("xfg_amount")?, atomic("heat_amount")?);
+            let estimate = need(wallet)?.lock().await.estimate_lp_shares(xfg, heat).await?;
+            Ok(serde_json::json!(estimate))
+        }
+        "estimate_swap" => {
+            let sells_xfg = params.get("sells_xfg").and_then(|v| v.as_bool()).ok_or("missing sells_xfg")?;
+            let input = params.get("input_amount").and_then(|v| v.as_u64()).ok_or("missing input_amount")?;
+            let estimate = need(wallet)?.lock().await.estimate_swap(sells_xfg, input).await?;
+            Ok(serde_json::json!(estimate))
+        }
+        "estimate_remove_liq" => {
+            let shares = params.get("shares").and_then(|v| v.as_u64()).ok_or("missing shares")?;
+            let estimate = need(wallet)?.lock().await.estimate_withdrawal(shares).await?;
+            Ok(serde_json::json!(estimate))
+        }
         "mint_heat" => {
             let xfg_burned = params.get("xfg_burned")
                 .and_then(|a| a.as_u64())
                 .or_else(|| params.get("amount").and_then(|a| a.as_u64()))
                 .ok_or("missing xfg_burned")?;
+            let confirmed = confirmed_figure(params, "min_heat")?;
             let wallet = need(wallet)?.lock().await;
-            let tx_hash = wallet.mint_heat(xfg_burned).await
+            let tx_hash = wallet.mint_heat(xfg_burned, confirmed).await
                 .map_err(|e| format!("mint_heat failed: {}", e))?;
             Ok(serde_json::json!({
                 "transactionHash": tx_hash,
@@ -638,7 +678,7 @@ async fn handle_wallet_method(
                 .or_else(|| params.get("min_output").and_then(|v| v.as_u64()))
                 .unwrap_or(0);
             let wallet = need(wallet)?.lock().await;
-            let tx_hash = wallet.amm_swap(direction, input_amount, min_output).await
+            let tx_hash = wallet.amm_swap(direction, input_amount, min_output, accepts_single_node(params)).await
                 .map_err(|e| format!("swap failed: {}", e))?;
             Ok(serde_json::json!({
                 "transactionHash": tx_hash,
@@ -656,8 +696,9 @@ async fn handle_wallet_method(
                 .and_then(|s| s.parse::<u64>().ok())
                 .or_else(|| params.get("heat_amount").and_then(|v| v.as_u64()))
                 .ok_or("missing heat_amount")?;
+            let confirmed = confirmed_figure(params, "min_shares")?;
             let wallet = need(wallet)?.lock().await;
-            let tx_hash = wallet.lp_add(xfg_amount, heat_amount).await
+            let tx_hash = wallet.lp_add(xfg_amount, heat_amount, confirmed).await
                 .map_err(|e| format!("add_liq failed: {}", e))?;
             Ok(serde_json::json!({
                 "transactionHash": tx_hash,
@@ -681,7 +722,7 @@ async fn handle_wallet_method(
                 .or_else(|| params.get("min_heat").and_then(|v| v.as_u64()))
                 .unwrap_or(0);
             let wallet = need(wallet)?.lock().await;
-            let tx_hash = wallet.lp_remove(shares, min_xfg, min_heat).await
+            let tx_hash = wallet.lp_remove(shares, min_xfg, min_heat, accepts_single_node(params)).await
                 .map_err(|e| format!("remove_liq failed: {}", e))?;
             Ok(serde_json::json!({
                 "transactionHash": tx_hash,
@@ -1577,6 +1618,19 @@ mod dispatch_tests {
 
     async fn call(wallet: &Mutex<WalletService>, method: &str, params: serde_json::Value) -> Result<serde_json::Value, String> {
         handle_wallet_method(Some(wallet), "http://127.0.0.1:1", method, &params).await
+    }
+
+    #[tokio::test]
+    async fn a_mint_or_deposit_without_a_confirmed_figure_is_refused() {
+        for (method, params, missing) in [
+            ("mint_heat", serde_json::json!({ "xfg_burned": 1 }), "missing min_heat"),
+            ("add_liq", serde_json::json!({ "xfg_amount": 1, "heat_amount": 1 }), "missing min_shares"),
+        ] {
+            let refusal = handle_wallet_method(None, "http://127.0.0.1:1", method, &params).await;
+            assert_eq!(refusal.unwrap_err(), missing);
+        }
+        let confirmed = confirmed_figure(&serde_json::json!({ "min_heat": 7 }), "min_heat").unwrap();
+        assert!(confirmed.minimum == 7 && !confirmed.accept_single_node);
     }
 
     #[tokio::test]

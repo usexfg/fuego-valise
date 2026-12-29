@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../core/constants.dart';
+import '../../models/hearth_estimate.dart';
 import '../../models/hearth_orders.dart';
 import '../../models/heat_amm.dart';
 import '../../models/network_config.dart';
@@ -207,6 +208,7 @@ class HearthCubit extends Cubit<HearthState> {
         sellXfg: quote.sellXfg,
         inputAmount: quote.input,
         minOutput: quote.minOutput,
+        acceptSingleNode: quote.checked.singleNode,
       ),
     );
   }
@@ -223,18 +225,41 @@ class HearthCubit extends Cubit<HearthState> {
   Future<String> releaseTransaction(String txHash) =>
       _send(_daemon.releaseTransaction(txHash));
 
+  Future<HearthEstimate> estimateAddLiquidity({
+    required int xfgAmount,
+    required int heatAmount,
+  }) => _daemon.estimateAddLiquidity(
+    xfgAmount: xfgAmount,
+    heatAmount: heatAmount,
+  );
+
   Future<String> addLiquidity({
     required int xfgAmount,
     required int heatAmount,
-  }) =>
-      _send(_daemon.addLiquidity(xfgAmount: xfgAmount, heatAmount: heatAmount));
+    required HearthEstimate confirmed,
+  }) => _send(
+    _daemon.addLiquidity(
+      xfgAmount: xfgAmount,
+      heatAmount: heatAmount,
+      confirmed: confirmed,
+    ),
+  );
+
+  Future<HearthEstimate> estimateRemoveLiquidity(int shares) =>
+      _daemon.estimateRemoveLiquidity(shares);
 
   Future<String> removeLiquidity({
     required int shares,
     required int minXfg,
     required int minHeat,
+    required bool acceptSingleNode,
   }) => _send(
-    _daemon.removeLiquidity(shares: shares, minXfg: minXfg, minHeat: minHeat),
+    _daemon.removeLiquidity(
+      shares: shares,
+      minXfg: minXfg,
+      minHeat: minHeat,
+      acceptSingleNode: acceptSingleNode,
+    ),
   );
 
   /// The transaction id of a sent action.

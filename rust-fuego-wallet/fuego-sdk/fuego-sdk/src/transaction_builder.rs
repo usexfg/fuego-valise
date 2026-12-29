@@ -309,7 +309,7 @@ fn janus_filler(tx_secret: &[u8; 32]) -> [u8; 32] {
     secret_key_to_public_key(&hash_to_scalar(&preimage))
 }
 
-const MAINNET_V11_HEIGHT: u64 = 1_111_111;
+pub const MAINNET_V11_HEIGHT: u64 = 1_111_111;
 const TESTNET_V11_HEIGHT: u64 = 30;
 
 /// Whether a transaction entering the block at `next_height` carries a janus

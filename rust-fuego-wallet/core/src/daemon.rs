@@ -5,7 +5,11 @@ use serde::{Deserialize, Serialize};
 pub struct DaemonClient {
     pub base_url: String,
     client: Client,
+    max_reply_bytes: usize,
 }
+
+/// Largest reply read from a node asked only for a pool or price figure.
+const CROSS_CHECK_REPLY_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Deserialize)]
 pub struct DaemonInfo {
@@ -116,15 +120,44 @@ impl DaemonClient {
         Self {
             base_url: base_url.trim_end_matches('/').to_string(),
             client,
+            max_reply_bytes: usize::MAX,
         }
+    }
+
+    /// A client for a node trusted with nothing: it cannot redirect the request to
+    /// another host, and its reply is cut off past a small size.
+    pub fn for_cross_check(base_url: &str) -> Self {
+        let client = Client::builder()
+            .timeout(std::time::Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("build reqwest client");
+        Self {
+            base_url: base_url.to_string(),
+            client,
+            max_reply_bytes: CROSS_CHECK_REPLY_BYTES,
+        }
+    }
+
+    async fn read_json<T: serde::de::DeserializeOwned>(
+        &self,
+        mut resp: reqwest::Response,
+    ) -> Result<T, String> {
+        let mut body = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|e| format!("HTTP: {}", e))? {
+            if body.len() + chunk.len() > self.max_reply_bytes {
+                return Err("daemon reply is too large".into());
+            }
+            body.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&body).map_err(|e| format!("JSON: {}", e))
     }
 
     pub async fn get_info(&self) -> Result<DaemonInfo, String> {
         let url = format!("{}/getinfo", self.base_url);
         let resp = self.client.get(&url).send().await
             .map_err(|e| format!("HTTP: {}", e))?;
-        resp.json::<DaemonInfo>().await
-            .map_err(|e| format!("JSON: {}", e))
+        self.read_json(resp).await
     }
 
     /// Owner addresses of every registered alias.
@@ -237,8 +270,7 @@ impl DaemonClient {
         if !resp.status().is_success() {
             return Err(format!("HTTP {} from {}", resp.status(), path));
         }
-        let val: serde_json::Value = resp.json().await
-            .map_err(|e| format!("JSON: {}", e))?;
+        let val: serde_json::Value = self.read_json(resp).await?;
         match val.get("status").and_then(|s| s.as_str()) {
             Some("OK") => Ok(val),
             other => Err(format!("{} status: {}", path, other.unwrap_or("missing"))),

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import '../models/hearth_estimate.dart';
 import '../models/portfolio.dart';
 import 'constants.dart';
 import 'network_info.dart';
@@ -74,6 +75,7 @@ class FuegoDaemonClient {
     String path,
     Map<String, dynamic> body, {
     bool useWallet = false,
+    Duration timeout = const Duration(seconds: 10),
   }) async {
     final uri = _rest(path, useWallet: useWallet);
     _log('[daemon] POST $uri');
@@ -86,7 +88,7 @@ class FuegoDaemonClient {
           },
           body: jsonEncode(body),
         )
-        .timeout(const Duration(seconds: 10));
+        .timeout(timeout);
     if (resp.statusCode != 200) {
       throw FuegoRpcException('HTTP ${resp.statusCode}');
     }
@@ -161,13 +163,19 @@ class FuegoDaemonClient {
   Future<Map<String, dynamic>> _walletRpc(
     String method, [
     Map<String, dynamic> params = const {},
+    Duration timeout = const Duration(seconds: 10),
   ]) async {
-    final r = await _post('/json_rpc', {
-      'jsonrpc': '2.0',
-      'id': 'fuego_core',
-      'method': method,
-      'params': params,
-    }, useWallet: true);
+    final r = await _post(
+      '/json_rpc',
+      {
+        'jsonrpc': '2.0',
+        'id': 'fuego_core',
+        'method': method,
+        'params': params,
+      },
+      useWallet: true,
+      timeout: timeout,
+    );
     return r['result'] as Map<String, dynamic>? ?? const {};
   }
 
@@ -376,6 +384,26 @@ class FuegoDaemonClient {
   /// yield) from the daemon's `/heat_metrics` endpoint.
   Future<Map<String, dynamic>> getHeatMetricsRaw() async {
     return await _get('/heat_metrics');
+  }
+
+  /// ΗΞΔŦ that burning [xfgBurned] mints now, checked against other nodes.
+  Future<HearthEstimate> estimateMintHeat(int xfgBurned) async =>
+      HearthEstimate.fromReply(
+        await _walletRpc('estimate_mint_heat', {'xfg_burned': xfgBurned}),
+      );
+
+  /// Burns [xfgBurned] for at least the [confirmed] ΗΞΔŦ. Returns the
+  /// transaction id.
+  Future<String> mintHeat({
+    required int xfgBurned,
+    required HearthEstimate confirmed,
+  }) async {
+    final reply = await _walletRpc('mint_heat', {
+      'xfg_burned': xfgBurned,
+      'min_heat': confirmed.amount,
+      'accept_single_node': confirmed.singleNode,
+    }, walletdSpendTimeout);
+    return reply['txHash'] as String;
   }
 
   /// Combined XFG/ΗΞΔŦ price snapshot from the daemon's `/get_fuego_price`

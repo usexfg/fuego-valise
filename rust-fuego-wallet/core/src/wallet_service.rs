@@ -1,3 +1,4 @@
+mod cross_check;
 mod limit_orders;
 mod reorg;
 mod unmined;
@@ -5,6 +6,7 @@ pub use limit_orders::parse_order_price;
 
 use crate::amm::{amm_swap_net_output, swap_exceeds_price_band};
 use crate::daemon::DaemonClient;
+pub use cross_check::{default_check_nodes, Confirmed};
 use unmined::unix_now;
 use fuego_sdk::limit_order::{is_own_limit_order, OrderDeposit};
 
@@ -150,6 +152,8 @@ pub struct WalletService {
     /// disk only together with the scan state, so the two never disagree on disk.
     top: Arc<Mutex<Option<[u8; 32]>>>,
     testnet: bool,
+    /// host:port of nodes asked to confirm Hearth figures of a remote node.
+    check_nodes: Vec<String>,
     /// AFK adaptor secrets, keyed by lock id. In-memory only (like the C++
     /// WalletLegacy m_afkLockSecrets) — never persisted plaintext to sled.
     afk_secrets: Arc<Mutex<HashMap<String, AfkLockSecret>>>,
@@ -259,6 +263,7 @@ impl WalletService {
             db,
             top: Arc::new(Mutex::new(None)),
             testnet,
+            check_nodes: Vec::new(),
             afk_secrets: Arc::new(Mutex::new(HashMap::new())),
         };
         service.sync_engine().load_state();
@@ -1132,28 +1137,13 @@ impl WalletService {
         ))
     }
 
-    /// HEAT consensus allows for burning `xfg_burned`: its value at the oracle
-    /// price less the value of the mint premium. Both come from `/amm_quote`;
-    /// the pool spot price is not the price a mint is checked against.
-    async fn mintable_heat(&self, xfg_burned: u64) -> std::result::Result<u64, String> {
-        let burn_value = self.daemon.amm_quote(xfg_burned, 0).await?.mint_output;
-        if burn_value == 0 {
-            return Err("no oracle price available".into());
-        }
-        let premium_xfg =
-            (xfg_burned as u128 * HEAT_MINT_PREMIUM_BPS as u128 / 10_000) as u64;
-        let premium_value = self.daemon.amm_quote(premium_xfg, 0).await?.mint_output;
-        burn_value
-            .checked_sub(premium_value)
-            .ok_or_else(|| "mint premium exceeds the burn".into())
-    }
-
     /// mint_heat: burn XFG, mint HEAT at the Hearth oracle price.
-    pub async fn mint_heat(&self, xfg_burned: u64) -> std::result::Result<String, String> {
-        if xfg_burned == 0 {
-            return Err("xfg_burned must be > 0".into());
-        }
-        let heat_minted = self.mintable_heat(xfg_burned).await?;
+    pub async fn mint_heat(
+        &self,
+        xfg_burned: u64,
+        confirmed: Confirmed,
+    ) -> std::result::Result<String, String> {
+        let heat_minted = self.estimate_minted_heat(xfg_burned).await?.accepted(confirmed)?;
         if heat_minted < HEAT_MINT_MIN_HEAT {
             return Err(format!(
                 "minted HEAT {} below minimum {}",
@@ -1196,6 +1186,7 @@ impl WalletService {
         direction: u8,
         input_amount: u64,
         min_output: u64,
+        accept_single_node: bool,
     ) -> std::result::Result<u64, String> {
         if input_amount == 0 {
             return Err("input_amount must be > 0".into());
@@ -1206,14 +1197,9 @@ impl WalletService {
         if min_output == 0 {
             return Err("min_output must be > 0".into());
         }
-        let (reserve_xfg, reserve_heat, _spot) = self.daemon.amm_pool_info().await?;
         let sells_xfg = direction == 0;
-        let (reserve_in, reserve_out) = if sells_xfg {
-            (reserve_xfg, reserve_heat)
-        } else {
-            (reserve_heat, reserve_xfg)
-        };
-        let curve_output = amm_swap_net_output(input_amount, reserve_in, reserve_out);
+        let (curve_output, reserve_xfg, reserve_heat) =
+            self.best_swap(sells_xfg, input_amount, accept_single_node).await?;
         if curve_output == 0 {
             return Err("the pool cannot price this swap".into());
         }
@@ -1235,8 +1221,9 @@ impl WalletService {
         direction: u8,
         input_amount: u64,
         min_output: u64,
+        accept_single_node: bool,
     ) -> std::result::Result<String, String> {
-        let output = self.priced_swap(direction, input_amount, min_output).await?;
+        let output = self.priced_swap(direction, input_amount, min_output, accept_single_node).await?;
         let fee = MINIMUM_FEE;
         let mixin = RING_MIXIN;
 
@@ -1310,29 +1297,9 @@ impl WalletService {
         &self,
         amount_xfg: u64,
         amount_heat: u64,
+        confirmed: Confirmed,
     ) -> std::result::Result<String, String> {
-        if amount_xfg == 0 || amount_heat == 0 {
-            return Err("both xfg_amount and heat_amount must be > 0".into());
-        }
-        let (reserve_xfg, reserve_heat, total_lp_shares, _spot) =
-            self.daemon.amm_pool_full().await?;
-        if total_lp_shares > 0 && (reserve_xfg == 0 || reserve_heat == 0) {
-            return Err("pool has shares but empty reserves — invalid state".into());
-        }
-
-        let shares = if total_lp_shares == 0 {
-            // First deposit: isqrt(amountXfg * amountHeat) - MIN_LIQUIDITY.
-            let product = amount_xfg as u128 * amount_heat as u128;
-            let root = isqrt128(product);
-            root.saturating_sub(1000)
-        } else {
-            let sa = (amount_xfg as u128 * total_lp_shares as u128 / reserve_xfg as u128) as u64;
-            let sb = (amount_heat as u128 * total_lp_shares as u128 / reserve_heat as u128) as u64;
-            sa.min(sb)
-        };
-        if shares == 0 {
-            return Err("computed LP shares are zero — amounts below pool ratio tick".into());
-        }
+        let shares = self.estimate_lp_shares(amount_xfg, amount_heat).await?.accepted(confirmed)?;
         self.ensure_lp_withdrawable(shares).await?;
 
         let fee = MINIMUM_FEE;
@@ -1420,18 +1387,12 @@ impl WalletService {
         lp_shares: u64,
         min_xfg: u64,
         min_heat: u64,
+        accept_single_node: bool,
     ) -> std::result::Result<(u64, u64), String> {
         if lp_shares == 0 {
             return Err("shares must be > 0".into());
         }
-        let (reserve_xfg, reserve_heat, total_lp_shares, _spot) =
-            self.daemon.amm_pool_full().await?;
-        if lp_shares > total_lp_shares {
-            return Err("shares exceed the pool's share supply".into());
-        }
-        let share_of =
-            |reserve: u64| (lp_shares as u128 * reserve as u128 / total_lp_shares as u128) as u64;
-        let (pool_xfg, pool_heat) = (share_of(reserve_xfg), share_of(reserve_heat));
+        let (pool_xfg, pool_heat) = self.best_withdrawal(lp_shares, accept_single_node).await?;
         if pool_xfg < min_xfg || pool_heat < min_heat {
             return Err(format!("withdrawal below minimum: {pool_xfg} XFG / {pool_heat} HEAT"));
         }
@@ -1449,9 +1410,10 @@ impl WalletService {
         lp_shares: u64,
         min_xfg: u64,
         min_heat: u64,
+        accept_single_node: bool,
     ) -> std::result::Result<String, String> {
         let (payout_xfg, payout_heat) =
-            self.lp_remove_payout(lp_shares, min_xfg, min_heat).await?;
+            self.lp_remove_payout(lp_shares, min_xfg, min_heat, accept_single_node).await?;
 
         let fee = MINIMUM_FEE;
         let mixin = RING_MIXIN;
@@ -2383,7 +2345,10 @@ mod hearth_tests {
         let dir = tempfile::tempdir().unwrap();
         let wallet = service(&fuegod.url, &dir);
 
-        assert_eq!(wallet.mintable_heat(1_000 * COIN).await.unwrap(), 7_920 * COIN);
+        assert_eq!(
+            wallet.estimate_minted_heat(1_000 * COIN).await.unwrap().amount,
+            7_920 * COIN
+        );
     }
 
     /// 8000 XFG / 1000 HEAT: selling 10 XFG nets 12_359_550 on the curve.
@@ -2402,11 +2367,11 @@ mod hearth_tests {
         let input = 10 * COIN;
         let net = amm_swap_net_output(input, 8_000 * COIN, 1_000 * COIN);
 
-        assert_eq!(wallet.priced_swap(0, input, net).await.unwrap(), net);
-        assert_eq!(wallet.priced_swap(0, input, 1).await.unwrap(), net * 99 / 100);
-        assert!(wallet.priced_swap(0, input, net + 1).await.unwrap_err().contains("below min_output"));
-        assert!(wallet.priced_swap(0, input, 0).await.unwrap_err().contains("min_output must be"));
-        assert!(wallet.priced_swap(0, 3_500 * COIN, 1).await.unwrap_err().contains("per-block limit"));
+        assert_eq!(wallet.priced_swap(0, input, net, false).await.unwrap(), net);
+        assert_eq!(wallet.priced_swap(0, input, 1, false).await.unwrap(), net * 99 / 100);
+        assert!(wallet.priced_swap(0, input, net + 1, false).await.unwrap_err().contains("below min_output"));
+        assert!(wallet.priced_swap(0, input, 0, false).await.unwrap_err().contains("min_output must be"));
+        assert!(wallet.priced_swap(0, 3_500 * COIN, 1, false).await.unwrap_err().contains("per-block limit"));
     }
 
     #[tokio::test]
@@ -2420,15 +2385,15 @@ mod hearth_tests {
         let wallet = service(&fuegod.url, &dir);
 
         assert_eq!(
-            wallet.lp_remove_payout(100, 1, 1).await.unwrap(),
+            wallet.lp_remove_payout(100, 1, 1, false).await.unwrap(),
             (792 * COIN / 10, 99 * COIN / 10)
         );
         assert_eq!(
-            wallet.lp_remove_payout(100, 80 * COIN, 1).await.unwrap(),
+            wallet.lp_remove_payout(100, 80 * COIN, 1, false).await.unwrap(),
             (80 * COIN, 99 * COIN / 10)
         );
-        assert!(wallet.lp_remove_payout(100, 80 * COIN + 1, 0).await.unwrap_err().contains("below minimum"));
-        assert!(wallet.lp_remove_payout(1_001, 0, 0).await.unwrap_err().contains("share supply"));
+        assert!(wallet.lp_remove_payout(100, 80 * COIN + 1, 0, false).await.unwrap_err().contains("below minimum"));
+        assert!(wallet.lp_remove_payout(1_001, 0, 0, false).await.unwrap_err().contains("share supply"));
     }
 
     fn heat_output(key_image: [u8; 32]) -> fuego_sdk::scanner::CommitmentEntry {
@@ -3017,8 +2982,8 @@ mod hearth_tests {
             guard.restore_state(&snapshot);
         }
 
-        let _ = wallet.amm_swap(0, 10 * COIN, 1).await;
-        let _ = wallet.amm_swap(1, 5 * COIN, 1).await;
+        let _ = wallet.amm_swap(0, 10 * COIN, 1, false).await;
+        let _ = wallet.amm_swap(1, 5 * COIN, 1, false).await;
 
         let sent = fuegod.requests();
         let body_of = |target: &str| sent.iter().find(|r| r.target == target).map(|r| r.raw.clone());

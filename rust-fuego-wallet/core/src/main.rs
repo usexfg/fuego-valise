@@ -19,6 +19,7 @@ mod walletd;
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use crate::wallet_service::default_check_nodes;
 use crate::wallet_slot::WalletSlot;
 
 fn default_wallet_dir() -> PathBuf {
@@ -54,6 +55,11 @@ enum Commands {
 
         #[arg(long)]
         testnet: bool,
+
+        /// host:port of a node that confirms Hearth figures when the daemon is remote.
+        /// Repeatable; replaces the built-in seed nodes.
+        #[arg(long = "check-node")]
+        check_nodes: Vec<String>,
 
         #[arg(long)]
         local: bool,
@@ -123,7 +129,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&wallet_dir)?;
 
     match cli.command.unwrap_or(Commands::Status) {
-        Commands::Serve { daemon_host, daemon_port, testnet, local, swapd_config, no_swapd, await_wallet, auth_token_file } => {
+        Commands::Serve { daemon_host, daemon_port, testnet, check_nodes, local, swapd_config, no_swapd, await_wallet, auth_token_file } => {
             let (actual_host, actual_port, _daemon_guard) = if local {
                 log::info!("--local: starting embedded fuegod...");
                 let data_dir = wallet_dir.join("fuegod");
@@ -149,7 +155,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
             // 2. Wallet. Its state lives in the wallet dir root for the headless
             // --seed / master_seed.bin wallet (as before), under wallets/<id>/ otherwise.
-            let slot = Arc::new(WalletSlot::new(wallet_dir.clone(), &daemon_url, testnet));
+            let check_nodes =
+                if check_nodes.is_empty() { default_check_nodes(testnet) } else { check_nodes };
+            let slot = Arc::new(
+                WalletSlot::new(wallet_dir.clone(), &daemon_url, testnet)
+                    .with_check_nodes(check_nodes),
+            );
             if await_wallet {
                 if cli.seed.is_some() {
                     return Err("--seed cannot be combined with --await-wallet".into());

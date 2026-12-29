@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fuego/models/hearth_estimate.dart';
 import 'package:fuego/models/network_config.dart';
 import 'package:fuego/services/fuego_daemon_client.dart';
 import 'package:fuego/services/walletd_auth.dart';
@@ -26,7 +27,13 @@ class _Server {
           'fee': 0,
           'price_impact_bps': 0,
           'orders': <Object>[],
-          'result': {'orders': <Object>[], 'transactions': <Object>[]},
+          'result': {
+            'amount': 1,
+            'otherNodes': 0,
+            'singleNode': true,
+            'orders': <Object>[],
+            'transactions': <Object>[],
+          },
         }),
       );
       await request.response.close();
@@ -58,27 +65,64 @@ void main() {
 
     await client.getAmmQuote(sellXfg: true, amount: 70000000);
     await client.getOrderbookState();
-    await client.swap(sellXfg: true, inputAmount: 70000000, minOutput: 9);
+    await client.swap(
+      sellXfg: true,
+      inputAmount: 70000000,
+      minOutput: 9,
+      acceptSingleNode: true,
+    );
     await client.placeSellOrder(amount: 7, price: '0.125');
-    await client.addLiquidity(xfgAmount: 1, heatAmount: 2);
-    await client.removeLiquidity(shares: 1, minXfg: 2, minHeat: 3);
+    await client.addLiquidity(
+      xfgAmount: 1,
+      heatAmount: 2,
+      confirmed: const HearthEstimate(
+        amount: 3,
+        otherNodes: 0,
+        singleNode: true,
+      ),
+    );
+    await client.removeLiquidity(
+      shares: 1,
+      minXfg: 2,
+      minHeat: 3,
+      acceptSingleNode: true,
+    );
     await client.cancelLimitOrder('ab');
     await client.withdrawLimitOrder('ab');
     await client.getMyLimitOrders();
-    await client.mintHeat(5);
     await client.getUnminedTransactions();
     await client.releaseTransaction('cd');
 
     expect(chain.requests, isEmpty);
     expect(walletd.requests.map((r) => r.path), [
+      '/json_rpc',
       '/amm_quote',
       '/get_limit_orders',
-      ...List.filled(10, '/json_rpc'),
+      ...List.filled(9, '/json_rpc'),
     ]);
     for (final request in walletd.requests) {
       expect(request.authorization, 'Bearer ${WalletdAuth.token}');
     }
-    expect(jsonDecode(walletd.requests.first.body), {
+    final calls = {
+      for (final request in walletd.requests)
+        if (request.path == '/json_rpc')
+          (jsonDecode(request.body) as Map)['method']:
+              (jsonDecode(request.body) as Map)['params'] as Map,
+    };
+    for (final method in ['swap', 'add_liq', 'remove_liq']) {
+      expect(calls[method]!['accept_single_node'], isTrue, reason: method);
+    }
+    expect(calls['estimate_swap'], {
+      'sells_xfg': true,
+      'input_amount': 70000000,
+    });
+    expect(calls['add_liq'], {
+      'xfg_amount': 1,
+      'heat_amount': 2,
+      'min_shares': 3,
+      'accept_single_node': true,
+    });
+    expect(jsonDecode(walletd.requests[1].body), {
       'input_amount': 70000000,
       'direction': 0,
     });

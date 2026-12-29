@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/core.dart';
+import '../../models/hearth_estimate.dart';
 import '../../models/heat_amm.dart';
 import '../../models/subaddress.dart';
 import '../../services/fuego_rpc_service.dart';
@@ -625,37 +626,31 @@ class WalletCubit extends Cubit<WalletState> {
     return txHash;
   }
 
-  /// Mint ΗΞΔŦ by burning XFG. Amount in display units.
-  Future<Map<String, dynamic>> mintHeat({
-    required double xfgAmount,
+  Future<HearthEstimate> estimateMintHeat(int xfgBurned) =>
+      _daemon.estimateMintHeat(xfgBurned);
+
+  /// Burns [xfgBurned] atomic XFG for at least the [confirmed] ΗΞΔŦ. Returns
+  /// the transaction id.
+  Future<String> mintHeat({
+    required int xfgBurned,
+    required HearthEstimate confirmed,
     required String pin,
   }) async {
     if (!state.isUnlocked && !(_vault?.isUnlocked ?? false)) {
       throw StateError('Wallet is locked');
     }
-    final pinOk = await _security.verifyPIN(pin);
-    if (!pinOk) {
+    if (!await _security.verifyPIN(pin)) {
       throw StateError('Invalid PIN');
     }
-    if (xfgAmount <= 0) {
-      throw ArgumentError('Amount must be positive');
-    }
-    final totalAtomic = (xfgAmount * atomicPerCoin).round();
-    if (totalAtomic > state.unlockedBalance) {
+    if (xfgBurned + txFee > state.unlockedBalance) {
       throw StateError('Insufficient unlocked XFG balance');
     }
-    if (_rpcService == null) {
-      throw StateError('Wallet RPC service not available');
-    }
-    // heat_minted = xfg_burned (1:1 at launch, server validates ratio)
-    final result = await _rpcService!.heatMint(
-      xfgBurned: totalAtomic,
-      heatMinted: totalAtomic,
-      fee: 0,
-      mixin: defaultMixin,
+    final txHash = await _daemon.mintHeat(
+      xfgBurned: xfgBurned,
+      confirmed: confirmed,
     );
     unawaited(refreshWallet());
-    return result;
+    return txHash;
   }
 
   /// Fetch ΗΞΔŦ metrics: supply, redemption price (TWAP), treasury, CD yield

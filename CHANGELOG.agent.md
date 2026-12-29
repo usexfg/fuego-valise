@@ -20,16 +20,19 @@
 | WALLET-6b | A sweep moves what it can and counts the outputs it had to leave behind as remaining. | claude | 2026-12-29 | DONE |
 | WALLET-7 | walletd survives a chain reorganisation. It used to scan the replacement blocks on top of the old state, so coins from replaced blocks stayed in the balance, coins spent in them stayed gone, and one stale output index made every later send fail. It now returns to a checkpoint the node still knows, at most a few hundred blocks back, and sends mined in replaced blocks are pending again. Found when the test node lost its newest block in a crash; the same wallet recovered with this fix. | claude | 2026-12-29 | DONE |
 | WALLET-7a | A node that serves absurd amounts can no longer make the XFG, HEAT or LP totals wrap around. | claude | 2026-12-29 | DONE |
+| WALLET-8 | A remote node that lies about the pool or the HEAT price can no longer cost the user money on its own. walletd asks the suite seed nodes as well (`--check-node host:port` replaces the list) and uses the highest answer: consensus refuses a figure that is too high and accepts one that is too low. It covers mint, LP add, swaps and LP removal. If no other node answers, the send is refused until the user agrees to rely on one node. A local node is not cross-checked. | claude | 2026-12-29 | DONE |
+| WALLET-8a | `mint_heat` needs `min_heat` and `add_liq` needs `min_shares`, taken from the new `estimate_mint_heat` and `estimate_add_liq`. `estimate_swap` and `estimate_remove_liq` do the same for swaps and withdrawals. The confirm steps show the figure and how many nodes checked it. | claude | 2026-12-29 | DONE |
+| WALLET-8b | Minting from the app never worked: it called `heat_mint`, which walletd does not have, and showed 1 HEAT per XFG. It now calls `mint_heat` with the exact amount, shows the real figure and the real 0.0008 XFG fee, and waits 2 minutes so that a sent mint is not reported as failed. A crash after the PIN dialog closed is fixed. | claude | 2026-12-29 | DONE |
 
 | Check | Result |
 |-------|--------|
 | `flutter analyze` | 0 errors / 0 warnings |
 | `dart format --set-exit-if-changed` (changed files) | clean |
-| `flutter test` | 233/233 passed |
-| `cargo test --workspace` | 177 passed, 1 failed (`a_configured_token_gates_every_call`, fails at the base commit too), 3 ignored |
+| `flutter test` | 241/241 passed |
+| `cargo test --workspace` | 191 passed, 1 failed (`a_configured_token_gates_every_call`, fails at the base commit too), 3 ignored |
 | Mutation check | each task's deliberate breaks failed its tests |
-| Testnet end to end | ordinary send, HEAT send and receive, a send larger than the old build could see, recovery after the node lost a block |
-| Guardian review | the 2 open findings below remain; branch not ready to push |
+| Testnet end to end | ordinary send, HEAT send and receive, a send larger than the old build could see, recovery after the node lost a block; deposit, mint, swap and full withdrawal through a node that halved the pool figures; deposit and mint credited the exact true amount, swap and withdrawal the true amount less the 1% slippage allowance |
+| Guardian review | no open finding. Limits: nobody has checked that the four seed nodes serve public RPC, the project runs all four, and RPC is plain HTTP, so whoever controls the network path can fake every answer |
 | Sign-off | claude |
 
 ## [2026-12-25] Hearth trading works end to end
@@ -93,10 +96,10 @@ real 12 hour wait was not sat through.
 | `cargo test --workspace` | 159 passed, 1 failed (`a_configured_token_gates_every_call`, fails at the base commit too), 3 ignored |
 | Mutation check | each task's deliberate breaks failed its tests |
 | Testnet end to end | the runs above |
-| Guardian review | 2 open findings, below; branch not ready to push |
+| Guardian review | 2 findings, below; fixed on 2026-12-29 by WALLET-8 |
 
-Open, both only against a dishonest node (remote mode, the mobile default), and
-both reachable only because of this branch:
+Fixed by WALLET-8, both only against a dishonest node (remote mode, the mobile
+default), and both reachable only because of this branch:
 - Liquidity add declares the share count computed from the node's pool figures,
   and consensus accepts fewer shares than the deposit earns. A node that
   understates the share supply leaves the deposit to the other providers.

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../bloc/hearth/hearth_cubit.dart';
 import '../../../core/constants.dart';
+import '../../../models/hearth_estimate.dart';
 import '../../../models/heat_amm.dart';
 import '../../../utils/hearth_amount.dart';
 import '../../../utils/hearth_theme.dart';
@@ -18,6 +19,7 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
   final _xfgController = TextEditingController();
   final _heatController = TextEditingController();
   String? _problem;
+  bool _checking = false;
 
   @override
   void dispose() {
@@ -63,7 +65,7 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
           ),
         ),
         ElevatedButton(
-          onPressed: _submit,
+          onPressed: _checking ? null : _submit,
           style: ElevatedButton.styleFrom(
             backgroundColor: HearthTheme.bidPrimary,
             foregroundColor: HearthTheme.textWhite,
@@ -71,7 +73,7 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
               borderRadius: BorderRadius.circular(6),
             ),
           ),
-          child: const Text('Add'),
+          child: Text(_checking ? 'Checking…' : 'Add'),
         ),
       ],
     );
@@ -111,15 +113,52 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
     }
     final cubit = context.read<HearthCubit>();
     final navigator = Navigator.of(context);
+    setState(() {
+      _problem = null;
+      _checking = true;
+    });
+    final HearthEstimate estimate;
+    try {
+      estimate = await cubit.estimateAddLiquidity(
+        xfgAmount: xfg,
+        heatAmount: heat,
+      );
+    } catch (e) {
+      if (mounted) setState(() => _problem = '$e');
+      return;
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+    if (!mounted) return;
+    final feesPerShare = feesPerSharePercent(
+      xfg: xfg,
+      heat: heat,
+      shares: estimate.amount,
+    );
     final sent = await confirmHearthAction(
       context,
       title: 'Add Liquidity',
       details: [
         ('XFG in', formatHearthAmount(xfg)),
         ('HΞ∆T in', formatHearthAmount(heat)),
+        ('LP shares you get, at least', formatHearthAmount(estimate.amount)),
+        (
+          'Fees each share has earned since launch',
+          '${feesPerShare.toStringAsFixed(2)}%',
+        ),
+        (
+          'Checked by',
+          estimate.checkedBy(
+            ifItLies: 'part of your deposit goes to other liquidity providers',
+          ),
+        ),
         ('Network fee', '${formatHearthAmount(txFee)} XFG'),
       ],
-      send: () => cubit.addLiquidity(xfgAmount: xfg, heatAmount: heat),
+      send: () => cubit.addLiquidity(
+        xfgAmount: xfg,
+        heatAmount: heat,
+        confirmed: estimate,
+      ),
     );
     if (sent) navigator.pop();
   }
@@ -141,6 +180,7 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
   final _minXfgController = TextEditingController();
   final _minHeatController = TextEditingController();
   String? _problem;
+  bool _checking = false;
 
   @override
   void dispose() {
@@ -200,7 +240,7 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
           ),
         ),
         ElevatedButton(
-          onPressed: _submit,
+          onPressed: _checking ? null : _submit,
           style: ElevatedButton.styleFrom(
             backgroundColor: HearthTheme.askPrimary,
             foregroundColor: HearthTheme.textWhite,
@@ -208,7 +248,7 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
               borderRadius: BorderRadius.circular(6),
             ),
           ),
-          child: const Text('Withdraw'),
+          child: Text(_checking ? 'Checking…' : 'Withdraw'),
         ),
       ],
     );
@@ -274,19 +314,42 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
     }
     final cubit = context.read<HearthCubit>();
     final navigator = Navigator.of(context);
+    setState(() {
+      _problem = null;
+      _checking = true;
+    });
+    final HearthEstimate estimate;
+    try {
+      estimate = await cubit.estimateRemoveLiquidity(shares);
+    } catch (e) {
+      if (mounted) setState(() => _problem = '$e');
+      return;
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+    if (!mounted) return;
     final sent = await confirmHearthAction(
       context,
       title: 'Withdraw Liquidity',
       details: [
         ('LP shares burned', formatHearthAmount(shares)),
+        (
+          'Pool pays now, XFG (before fee)',
+          formatHearthAmount(estimate.amount),
+        ),
         ('At least XFG (before fee)', formatHearthAmount(minXfg)),
         ('At least HΞ∆T', formatHearthAmount(minHeat)),
+        (
+          'Checked by',
+          estimate.checkedBy(ifItLies: 'you withdraw less than your share'),
+        ),
         ('Network fee', '${formatHearthAmount(txFee)} XFG'),
       ],
       send: () => cubit.removeLiquidity(
         shares: shares,
         minXfg: minXfg,
         minHeat: minHeat,
+        acceptSingleNode: estimate.singleNode,
       ),
     );
     if (sent) navigator.pop();

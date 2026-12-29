@@ -1,8 +1,13 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../bloc/wallet/wallet_cubit.dart';
+import '../../core/constants.dart';
+import '../../models/hearth_estimate.dart';
 import '../../models/heat_amm.dart';
+import '../../utils/hearth_amount.dart';
 import '../../utils/theme.dart';
 import '../../utils/xfg_ticker.dart' as xt;
 
@@ -65,39 +70,25 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
     return double.tryParse(_metrics!.redemptionPrice) ?? 0;
   }
 
-  double get _estimatedHeat {
-    final xfg = double.tryParse(_amountController.text) ?? 0;
-    return xfg * _twapRate;
-  }
-
-  void _onAmountChanged() {
-    setState(() {}); // Rebuild to update estimated ΗΞΔŦ
-  }
-
-  void _showConfirmDialog() {
+  Future<void> _reviewMint() async {
     if (!_formKey.currentState!.validate()) return;
-
+    final xfgBurned = parseHearthAmount(_amountController.text);
     final cubit = context.read<WalletCubit>();
-    final amountStr = _amountController.text.trim();
-    final xfgAmount = double.tryParse(amountStr) ?? 0;
-    final estimatedHeat = _estimatedHeat;
-
-    if (xfgAmount <= 0) {
-      setState(() => _errorMessage = 'Amount must be positive');
-      return;
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
+    try {
+      final estimate = await cubit.estimateMintHeat(xfgBurned);
+      if (mounted) _showConfirmDialog(xfgBurned, estimate);
+    } catch (e) {
+      if (mounted) setState(() => _errorMessage = '$e');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
     }
+  }
 
-    const fee = 0.008; // XFG network fee for burn transaction
-    final totalXfg = xfgAmount + fee;
-
-    if (totalXfg > cubit.state.unlockedBalanceXfg) {
-      setState(() {
-        _errorMessage =
-            'Insufficient XFG balance (need ${totalXfg.toStringAsFixed(7)} XFG including fee)';
-      });
-      return;
-    }
-
+  void _showConfirmDialog(int xfgBurned, HearthEstimate estimate) {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -111,13 +102,13 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _confirmRow('You burn', '${xfgAmount.toStringAsFixed(7)} XFG'),
+              _confirmRow('You burn', '${formatHearthAmount(xfgBurned)} XFG'),
               const SizedBox(height: 8),
-              _confirmRow('Network fee', '${fee.toStringAsFixed(7)} XFG'),
+              _confirmRow('Network fee', '${formatHearthAmount(txFee)} XFG'),
               const Divider(color: AppTheme.textMuted),
               _confirmRow(
                 'Total XFG',
-                '${totalXfg.toStringAsFixed(7)} XFG',
+                '${formatHearthAmount(xfgBurned + txFee)} XFG',
                 bold: true,
               ),
               const SizedBox(height: 16),
@@ -132,7 +123,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      'You will receive',
+                      'You will receive at least',
                       style: TextStyle(
                         color: AppTheme.textSecondary,
                         fontSize: 13,
@@ -140,7 +131,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      '${estimatedHeat.toStringAsFixed(7)} ΗΞΔŦ',
+                      '${formatHearthAmount(estimate.amount)} ΗΞΔŦ',
                       style: TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w600,
@@ -150,9 +141,11 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Rate: 1 XFG = ${_twapRate.toStringAsFixed(4)} ΗΞΔŦ (TWAP)',
-                      style: const TextStyle(
-                        color: AppTheme.textMuted,
+                      'Checked by: ${estimate.checkedBy(ifItLies: 'you get less ΗΞΔŦ for your XFG')}',
+                      style: TextStyle(
+                        color: estimate.singleNode
+                            ? AppTheme.errorColor
+                            : AppTheme.textMuted,
                         fontSize: 12,
                       ),
                     ),
@@ -173,7 +166,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
           ElevatedButton(
             onPressed: () {
               Navigator.of(ctx).pop();
-              _promptPinAndMint();
+              _promptPinAndMint(xfgBurned, estimate);
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.primaryColor,
@@ -185,8 +178,8 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
     );
   }
 
-  Future<void> _promptPinAndMint() async {
-    final pinController = TextEditingController();
+  Future<void> _promptPinAndMint(int xfgBurned, HearthEstimate estimate) async {
+    var typedPin = '';
     final pin = await showDialog<String?>(
       context: context,
       barrierDismissible: false,
@@ -198,7 +191,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
             style: TextStyle(color: AppTheme.textPrimary),
           ),
           content: TextField(
-            controller: pinController,
+            onChanged: (value) => typedPin = value,
             obscureText: true,
             keyboardType: TextInputType.number,
             maxLength: 12,
@@ -214,16 +207,15 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
               child: const Text('Cancel'),
             ),
             ElevatedButton(
-              onPressed: () => Navigator.of(ctx).pop(pinController.text),
+              onPressed: () => Navigator.of(ctx).pop(typedPin),
               child: const Text('Authorize'),
             ),
           ],
         );
       },
     );
-    pinController.dispose();
     if (pin == null || pin.isEmpty) return;
-    await _mintHeat(pin);
+    await _mintHeat(xfgBurned, estimate, pin);
   }
 
   Widget _confirmRow(String label, String value, {bool bold = false}) {
@@ -249,25 +241,23 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
     );
   }
 
-  Future<void> _mintHeat(String pin) async {
-    if (!_formKey.currentState!.validate()) return;
-
+  Future<void> _mintHeat(
+    int xfgBurned,
+    HearthEstimate estimate,
+    String pin,
+  ) async {
     setState(() {
       _isLoading = true;
       _errorMessage = null;
     });
 
     try {
-      final cubit = context.read<WalletCubit>();
-      final amountStr = _amountController.text.trim();
-      final xfgAmount = double.tryParse(amountStr) ?? 0;
-
-      final result = await cubit.mintHeat(xfgAmount: xfgAmount, pin: pin);
-
-      if (mounted) {
-        final txHash = result['tx_hash'] as String? ?? '';
-        _showSuccessDialog(txHash, xfgAmount);
-      }
+      final txHash = await context.read<WalletCubit>().mintHeat(
+        xfgBurned: xfgBurned,
+        confirmed: estimate,
+        pin: pin,
+      );
+      if (mounted) _showSuccessDialog(txHash, xfgBurned, estimate.amount);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -282,8 +272,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
     }
   }
 
-  void _showSuccessDialog(String txHash, double xfgAmount) {
-    final estimatedHeat = _estimatedHeat;
+  void _showSuccessDialog(String txHash, int xfgBurned, int minimumHeat) {
     showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -294,10 +283,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
             children: [
               Icon(Icons.check_circle, color: AppTheme.successColor),
               SizedBox(width: 8),
-              Text(
-                'ΗΞΔŦ Minted',
-                style: TextStyle(color: AppTheme.textPrimary),
-              ),
+              Text('Mint sent', style: TextStyle(color: AppTheme.textPrimary)),
             ],
           ),
           content: SingleChildScrollView(
@@ -306,7 +292,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 xt.xfgAmount(
-                  '${xfgAmount.toStringAsFixed(7)}',
+                  formatHearthAmount(xfgBurned),
                   plainTail: ' XFG burned',
                   style: TextStyle(
                     color: AppTheme.textPrimary,
@@ -316,7 +302,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '+${estimatedHeat.toStringAsFixed(7)} ΗΞΔŦ received',
+                  'At least ${formatHearthAmount(minimumHeat)} ΗΞΔŦ once a block includes it',
                   style: TextStyle(
                     color: AppTheme.successColor,
                     fontSize: 16,
@@ -395,11 +381,9 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
 
   void _setMaxAmount() {
     final state = context.read<WalletCubit>().state;
-    final available = state.unlockedBalanceXfg;
-    // Reserve 0.008 XFG for network fee
-    final maxAmount = (available - 0.008).clamp(0.0, available);
-    _amountController.text = maxAmount.toStringAsFixed(7);
-    setState(() {}); // Update estimated ΗΞΔŦ
+    _amountController.text = formatHearthAmount(
+      max(0, state.unlockedBalance - txFee),
+    );
   }
 
   @override
@@ -561,7 +545,6 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                     controller: _amountController,
                     focusNode: _amountFocusNode,
                     keyboardType: TextInputType.number,
-                    onChanged: (_) => _onAmountChanged(),
                     decoration: InputDecoration(
                       hintText: '0.0000000',
                       prefixText: xt.XfgTicker.isGlyph
@@ -585,12 +568,13 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                       if (value == null || value.trim().isEmpty) {
                         return 'Please enter amount';
                       }
-                      final amount = double.tryParse(value);
-                      if (amount == null || amount <= 0) {
+                      final amount = tryParseHearthAmount(value);
+                      if (amount == null) {
                         return 'Please enter a valid amount';
                       }
-                      if (amount + 0.008 > availableXfg) {
-                        return 'Insufficient XFG balance (incl. 0.008 fee)';
+                      if (amount + txFee > state.unlockedBalance) {
+                        return 'Insufficient XFG balance (incl. '
+                            '${formatHearthAmount(txFee)} fee)';
                       }
                       return null;
                     },
@@ -602,42 +586,6 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                   ),
                   const SizedBox(height: 16),
 
-                  // Estimated ΗΞΔŦ output
-                  if (_twapRate > 0 && _amountController.text.isNotEmpty) ...[
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: AppTheme.primaryColor.withOpacity(0.1),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                          color: AppTheme.primaryColor.withOpacity(0.3),
-                        ),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Estimated ΗΞΔŦ to receive',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: AppTheme.textSecondary,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            '${_estimatedHeat.toStringAsFixed(7)} ΗΞΔŦ',
-                            style: TextStyle(
-                              fontSize: 22,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.textPrimary,
-                              fontFamily: AppTheme.numberFontFamily,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
                   const SizedBox(height: 32),
 
                   // Error message
@@ -682,7 +630,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
                       onPressed:
                           _isLoading || availableXfg <= 0 || _twapRate <= 0
                           ? null
-                          : _showConfirmDialog,
+                          : _reviewMint,
                       style: ElevatedButton.styleFrom(
                         backgroundColor: AppTheme.accentColor,
                         foregroundColor: Colors.black,
