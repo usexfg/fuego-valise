@@ -137,7 +137,11 @@ class _Daemon extends FuegoDaemonClient {
   }
 }
 
-Future<HearthCubit> _show(WidgetTester tester, _Daemon daemon) async {
+Future<HearthCubit> _show(
+  WidgetTester tester,
+  _Daemon daemon, [
+  WalletState wallet = const WalletState(),
+]) async {
   tester.view.physicalSize = const Size(900, 1800);
   tester.view.devicePixelRatio = 1.0;
   addTearDown(tester.view.reset);
@@ -148,7 +152,7 @@ Future<HearthCubit> _show(WidgetTester tester, _Daemon daemon) async {
       home: MultiBlocProvider(
         providers: [
           BlocProvider<HearthCubit>.value(value: cubit),
-          BlocProvider<WalletCubit>(create: (_) => FixedWalletCubit()),
+          BlocProvider<WalletCubit>(create: (_) => FixedWalletCubit(wallet)),
         ],
         child: const HearthScreen(),
       ),
@@ -235,6 +239,65 @@ void main() {
     await _quote(tester, '10');
     await tester.pump(const Duration(seconds: 30));
     expect(cubit.state.quote, isNull);
+  });
+
+  String typedAmount(WidgetTester tester) =>
+      tester.widget<TextField>(find.byType(TextField).first).controller!.text;
+
+  testWidgets('percent buttons fill whole notes of the spendable balance', (
+    tester,
+  ) async {
+    final cubit = await _show(
+      tester,
+      _Daemon(),
+      const WalletState(
+        balance: 990000000,
+        unlockedBalance: 100309999,
+        unlockedHeatBalance: 30350000,
+        heatBalanceAvailable: true,
+      ),
+    );
+    for (final (label, amount) in [
+      ('25%', '2.5002000'),
+      ('50%', '5.0004000'),
+      ('75%', '7.5007000'),
+      ('100%', '10.0009000'),
+    ]) {
+      await tester.tap(find.text(label));
+      await tester.pump();
+      expect(typedAmount(tester), amount, reason: label);
+    }
+
+    await _quote(tester, '10');
+    await tester.tap(find.text('50%'));
+    await tester.pump();
+    expect(cubit.state.quote, isNull);
+
+    await tester.tap(find.text('Buy XFG'));
+    await tester.pump();
+    await tester.tap(find.text('50%'));
+    await tester.pump();
+    expect(typedAmount(tester), '1.5100000');
+    await tester.tap(find.text('100%'));
+    await tester.pump();
+    expect(typedAmount(tester), '3.0300000');
+  });
+
+  testWidgets('percent buttons say why there is nothing to sell', (
+    tester,
+  ) async {
+    await _show(tester, _Daemon(), const WalletState(unlockedBalance: 300999));
+    await tester.tap(find.text('100%'));
+    await tester.pump();
+    expect(typedAmount(tester), isEmpty);
+    expect(find.textContaining('No XFG to sell'), findsOneWidget);
+
+    await tester.tap(find.text('Buy XFG'));
+    await tester.pump();
+    await tester.tap(find.text('100%'));
+    await tester.pump();
+    expect(typedAmount(tester), isEmpty);
+    expect(find.textContaining('has not been read yet'), findsOneWidget);
   });
 
   testWidgets('a reply for an edited amount is discarded', (tester) async {

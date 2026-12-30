@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../bloc/hearth/hearth_cubit.dart';
@@ -968,14 +970,38 @@ class _HearthScreenState extends State<HearthScreen>
     );
   }
 
+  void _fillShareOfBalance(int percent) {
+    final wallet = context.read<WalletCubit>().state;
+    final balance = _sellXfg
+        ? max(0, wallet.unlockedBalance - networkFeeReserve)
+        : wallet.unlockedHeatBalance;
+    final amount = wholeNotes(
+      mulDiv(balance, percent, 100),
+      _sellXfg ? smallestXfgNote : smallestHeatNote,
+    );
+    if (amount == 0) {
+      setState(() => _problem = _nothingToSell(wallet));
+      return;
+    }
+    _amountController.text = formatHearthAmount(amount);
+  }
+
+  String _nothingToSell(WalletState wallet) {
+    if (_sellXfg) {
+      return 'No XFG to sell once ${formatHearthAmount(networkFeeReserve)} XFG '
+          'is kept back for the fee.';
+    }
+    return wallet.heatBalanceAvailable
+        ? 'No HΞ∆T to sell in this wallet.'
+        : 'Your HΞ∆T balance has not been read yet.';
+  }
+
   Widget _percentShortcuts() {
     return Row(
       children: [25, 50, 75, 100].map((pct) {
         return Expanded(
           child: GestureDetector(
-            onTap: () {
-              // percentage of available balance — placeholder for now
-            },
+            onTap: () => _fillShareOfBalance(pct),
             child: Container(
               margin: const EdgeInsets.symmetric(horizontal: 2),
               padding: const EdgeInsets.symmetric(vertical: 4),

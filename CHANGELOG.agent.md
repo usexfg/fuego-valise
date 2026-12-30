@@ -1,5 +1,21 @@
 # CHANGELOG.agent.md
 
+## [2026-12-30] Hearth percent buttons work
+
+Built on `feat/v11-package-format`; merges after it.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| PCT-1 | The 25, 50, 75 and 100% buttons on the Hearth trade form did nothing. They now fill that share of the spendable XFG, less 0.03 XFG for the fee, or of the spendable HEAT, in whole notes. A filled amount drops an older quote. With nothing to sell, or an unread HEAT balance, the form says so. | fuego-agent | 2026-12-30 | DONE |
+
+| Check | Result |
+|-------|--------|
+| `flutter test` | 246/246 passed |
+| `flutter analyze` | 0 errors / 0 warnings |
+| Mutation check | fee reserve removed, locked balance used, note rounding removed: each fails a test |
+| Guardian review | no open finding. Not run against a live wallet |
+| Sign-off | fuego-agent |
+
 ## [2026-12-29] Wallet speaks the V11 package format
 
 Built against suite `claude/v11-pq-package` at `a07c9a0`. The submodule pin is unchanged, so this must not merge before the pin holds the package: a node without it refuses these transactions.
