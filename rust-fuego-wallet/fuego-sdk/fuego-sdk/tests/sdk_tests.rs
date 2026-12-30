@@ -375,7 +375,7 @@ fn test_wallet_transaction_history_empty() {
 #[test]
 fn test_wallet_insufficient_funds() {
     let wallet = Wallet::generate().unwrap();
-    let result = wallet.select_for_send(1000, &Default::default(), &mut rand::thread_rng());
+    let result = wallet.select_for_send(1000, &Default::default(), fuego_sdk::notes::OutputRules::Notes, &mut rand::thread_rng());
     assert!(matches!(result, Err(SdkError::InsufficientFunds { .. })));
 }
 

@@ -6,6 +6,7 @@
 
 use fuego_crypto::ref10::{ge_p3_tobytes, ge_scalarmult_base, random_scalar, GeP3};
 use fuego_crypto::ring::{hash_to_scalar, secret_key_to_public_key};
+use fuego_sdk::notes::OutputRules;
 use fuego_sdk::serialization::{parse_extra_pubkey, serialize_inputs, serialize_tx, TxInput};
 use fuego_sdk::transaction_builder::{
     build_transaction, recover_tx_secret, select_inputs, BuildDestination, DecoyEntry, SpendableOutput, ViewSecretKey,
@@ -146,26 +147,16 @@ fn full_transaction_build() {
     let recv_view = view_pub; // same view key for the recipient in this test
 
     let change = found - amount - fee;
-    let (change_chunks, dust) = fuego_sdk::transaction_builder::decompose_change(
-        change,
-        DEFAULT_DUST_THRESHOLD,
-    );
+    let change_amounts = OutputRules::Digits.payment(change).unwrap();
 
     let mut dests = vec![BuildDestination {
         amount,
         spend_pub: recv_spend,
         view_pub: recv_view,
     }];
-    for chunk in change_chunks {
+    for chunk in change_amounts {
         dests.push(BuildDestination {
             amount: chunk,
-            spend_pub,
-            view_pub,
-        });
-    }
-    if dust > 0 {
-        dests.push(BuildDestination {
-            amount: dust,
             spend_pub,
             view_pub,
         });
@@ -207,7 +198,7 @@ fn full_transaction_build() {
     // cross-language harness (parse + check_ring_signature). Pin the hash.
     assert_eq!(
         hex::encode(built.tx_hash),
-        "d8dee9c29622066025ffa15bfa2f738d93ad7a166ad948a2e1a72826f40f0e96"
+        "7690847da930fd5e771d920c04b0b4a7d0445f89dcad60e107498bb5f4fbfdf8"
     );
 
     println!("TXHEX {}", hex::encode(&built.serialized));
@@ -217,6 +208,7 @@ fn full_transaction_build() {
         let (offsets, image) = match input {
             fuego_sdk::serialization::TxInput::Key(k) => (&k.offsets, &k.key_image),
             fuego_sdk::serialization::TxInput::CommitmentSpend(c) => (&c.offsets, &c.key_image),
+            fuego_sdk::serialization::TxInput::Unsupported(tag) => panic!("input tag {tag}"),
         };
         // reconstruct the ring order used at signing time: decoys + real sorted by index
         let mut ring: Vec<(u32, [u8; 32])> = decoys[i]

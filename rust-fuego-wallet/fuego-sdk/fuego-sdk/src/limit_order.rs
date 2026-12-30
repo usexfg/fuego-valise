@@ -9,13 +9,12 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::error::{Result, SdkError};
 use crate::serialization::{
-    read_varint, serialize_prefix, TransactionPrefix, TxOutput, HEAT_TERM, TX_EXTRA_LIMIT_DEPOSIT,
+    read_varint, serialize_prefix, TransactionPrefix, TxOutput, TX_EXTRA_LIMIT_DEPOSIT,
     TX_EXTRA_TAG_PUBKEY,
 };
 use crate::transaction_builder::{
-    assemble_outputs_with_extra, decompose_change, decompose_heat_into_bills,
-    key_inputs_with_signers, BuildCommitmentDestination, BuildDestination, BuiltTransaction,
-    DecoyEntry, SpendableOutput, ViewSecretKey, DEFAULT_DUST_THRESHOLD,
+    assemble_outputs_with_extra, heat_payout, key_inputs_with_signers, xfg_change_outputs,
+    xfg_total, BuiltTransaction, DecoyEntry, OwnerKeys, SpendableOutput, ViewSecretKey,
 };
 
 pub const TX_EXTRA_ORDER_CANCEL: u8 = 0x0F;
@@ -181,29 +180,12 @@ pub struct OrderSpend<'a> {
     pub fee_inputs: &'a [SpendableOutput],
     pub fee_decoys: &'a [Vec<DecoyEntry>],
     pub fee: u64,
+    pub largest_heat_note: u64,
 }
 
 impl OrderSpend<'_> {
-    fn fee_change(&self) -> Result<u64> {
-        let found: u64 = self.fee_inputs.iter().map(|u| u.amount).sum();
-        found
-            .checked_sub(self.fee)
-            .ok_or(SdkError::InsufficientFunds { need: self.fee, have: found })
-    }
-
-    fn pay_self(&self, amounts: &[u64]) -> Vec<BuildDestination> {
-        amounts
-            .iter()
-            .flat_map(|amount| {
-                let (chunks, dust) = decompose_change(*amount, DEFAULT_DUST_THRESHOLD);
-                chunks.into_iter().chain((dust > 0).then_some(dust))
-            })
-            .map(|amount| BuildDestination {
-                amount,
-                spend_pub: *self.wallet_spend_public,
-                view_pub: *self.wallet_view_public,
-            })
-            .collect()
+    fn owner(&self) -> OwnerKeys<'_> {
+        (self.wallet_spend_public, self.wallet_view_public)
     }
 
     /// Stops the order filling; escrow and proceeds wait for the withdraw.
@@ -216,7 +198,7 @@ impl OrderSpend<'_> {
             &wire_inputs,
             &signers,
             &[],
-            &self.pay_self(&[self.fee_change()?]),
+            &xfg_change_outputs(xfg_total(self.fee_inputs)?, 0, self.fee, self.owner())?,
             &[],
             self.wallet_view_secret,
             |_, _| Ok(extra),
@@ -225,7 +207,8 @@ impl OrderSpend<'_> {
     }
 
     /// Takes the remaining escrow and every fill's proceeds. `xfg` and `heat`
-    /// must equal what the chain holds for the order.
+    /// must equal what the chain holds for the order. HEAT below the smallest
+    /// note goes to the AuntPoLHearth reserve, XFG below it to the fee.
     pub fn withdraw(
         &self,
         xfg: u64,
@@ -234,24 +217,15 @@ impl OrderSpend<'_> {
     ) -> Result<BuiltTransaction> {
         let keys = derive_limit_order_keys(self.wallet_spend_secret, self.order_id);
         let (wire_inputs, signers) = key_inputs_with_signers(self.fee_inputs, self.fee_decoys)?;
-        let heat_bills: Vec<BuildCommitmentDestination> = if heat == 0 {
-            Vec::new()
-        } else {
-            decompose_heat_into_bills(heat)
-                .into_iter()
-                .map(|amount| BuildCommitmentDestination {
-                    amount,
-                    term: HEAT_TERM,
-                    spend_pub: *self.wallet_spend_public,
-                    view_pub: *self.wallet_view_public,
-                })
-                .collect()
-        };
+        let (heat_notes, heat_dust) = heat_payout(heat, self.largest_heat_note, self.owner())?;
+        let available = xfg_total(self.fee_inputs)?
+            .checked_add(xfg)
+            .ok_or_else(|| SdkError::Serialization("amount overflow".into()))?;
         assemble_outputs_with_extra(
             &wire_inputs,
             &signers,
-            &heat_bills,
-            &self.pay_self(&[self.fee_change()?, xfg]),
+            &heat_notes,
+            &xfg_change_outputs(available, heat_notes.len(), self.fee, self.owner())?,
             &[],
             self.wallet_view_secret,
             |outputs, rng| {
@@ -259,7 +233,9 @@ impl OrderSpend<'_> {
                 let auth_hash =
                     limit_withdraw_auth_hash(self.order_id, &keys.address_hash, &outputs_hash);
                 let proof = sign_as_order(&keys, &auth_hash, rng)?;
-                Ok(limit_withdraw_extra(self.order_id, &keys, &outputs_hash, &proof))
+                let mut extra = limit_withdraw_extra(self.order_id, &keys, &outputs_hash, &proof);
+                extra.extend_from_slice(&heat_dust);
+                Ok(extra)
             },
             rng,
         )

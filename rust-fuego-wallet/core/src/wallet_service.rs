@@ -1,4 +1,5 @@
 mod cross_check;
+mod heat_notes;
 mod limit_orders;
 mod reorg;
 mod unmined;
@@ -7,15 +8,16 @@ pub use limit_orders::parse_order_price;
 use crate::amm::{amm_swap_net_output, swap_exceeds_price_band};
 use crate::daemon::DaemonClient;
 pub use cross_check::{default_check_nodes, Confirmed};
+use heat_notes::ensure_heat_is_payable;
 use unmined::unix_now;
 use fuego_sdk::limit_order::{is_own_limit_order, OrderDeposit};
 
 use fuego_sdk::*;
+use fuego_sdk::notes::{exact_heat_notes, payable_payout, OutputRules, SendRules, SMALLEST_HEAT_NOTE, SMALLEST_XFG_NOTE};
 use fuego_sdk::serialization::{add_treasury_fund_extra, DEPOSIT_TERM_LP, HEAT_TERM};
 use fuego_sdk::transaction_builder::{
     build_commitment_spend_transaction, build_commitment_spend_xfg_fee_transaction,
-    decompose_change, decompose_heat_into_bills, takes_janus_base, BuildCommitmentDestination,
-    BuildDestination, CommitmentDeposit, DecoyEntry, DEFAULT_DUST_THRESHOLD, HEAT_BILL_DENOMINATIONS, MINIMUM_FEE,
+    BuildCommitmentDestination, BuildDestination, CommitmentDeposit, DecoyEntry, MINIMUM_FEE,
 };
 use rand::seq::SliceRandom;
 use serde::{Deserialize, Serialize};
@@ -48,9 +50,12 @@ const HEAT_MINT_PREMIUM_BPS: u64 = 100;
 /// pool gives, so declaring the full figure dies to any trade mined first.
 const PAYOUT_HEADROOM_PERCENT: u128 = 1;
 
-fn declared_payout(current: u64, floor: u64) -> u64 {
+/// What to declare of a payout the pool prices at `current`: whole notes, `floor`
+/// or more, and with headroom where that leaves room for it.
+fn declared_payout(current: u64, floor: u64, smallest_note: u64) -> std::result::Result<u64, String> {
     let with_headroom = (current as u128 * (100 - PAYOUT_HEADROOM_PERCENT) / 100) as u64;
-    floor.max(with_headroom)
+    payable_payout(floor.max(with_headroom), floor, current, smallest_note)
+        .ok_or_else(|| format!("the pool pays {current}, which no whole notes match (smallest: {smallest_note})"))
 }
 
 /// Every amount passed over for want of decoys shows the node one more amount this
@@ -87,12 +92,37 @@ pub struct HearthBalances {
     pub lp_shares: u64,
 }
 
-/// `amount` HEAT as bills owned by the (spend, view) keys.
-fn heat_bills(amount: u64, (spend_pub, view_pub): ([u8; 32], [u8; 32])) -> Vec<BuildCommitmentDestination> {
-    decompose_heat_into_bills(amount)
-        .into_iter()
-        .map(|amount| BuildCommitmentDestination { amount, term: HEAT_TERM, spend_pub, view_pub })
-        .collect()
+/// `amount` HEAT as notes owned by the (spend, view) keys.
+fn heat_notes_for(
+    amount: u64,
+    largest: u64,
+    (spend_pub, view_pub): ([u8; 32], [u8; 32]),
+) -> std::result::Result<Vec<BuildCommitmentDestination>, String> {
+    let notes = exact_heat_notes(amount, largest).map_err(|e| e.to_string())?;
+    let note = |amount| BuildCommitmentDestination { amount, term: HEAT_TERM, spend_pub, view_pub };
+    Ok(notes.into_iter().map(note).collect())
+}
+
+/// What an XFG selection has to cover besides the fee, and how the outputs that
+/// are already known weigh on that fee.
+struct XfgNeed {
+    spent: u64,
+    other_outputs: usize,
+    requested_fee: u64,
+}
+
+impl XfgNeed {
+    fn hearth(spent: u64, other_outputs: usize) -> Self {
+        Self { spent, other_outputs, requested_fee: MINIMUM_FEE }
+    }
+
+    /// Totals to try in turn: with room for any change, then the bare minimum.
+    fn totals(&self, rules: OutputRules) -> std::result::Result<[u64; 2], String> {
+        let with_change = rules.fee_to_reserve(self.other_outputs, self.requested_fee);
+        let without_change = rules.minimum_fee(self.other_outputs).max(self.requested_fee);
+        let total = |fee| self.spent.checked_add(fee).ok_or("amount overflow");
+        Ok([total(with_change)?, total(without_change)?])
+    }
 }
 
 /// Integer square root (AmmPool.cpp isqrt128).
@@ -699,13 +729,15 @@ impl WalletService {
         fee: u64,
         anonymity: u32,
     ) -> std::result::Result<String, String> {
-        let fee = fee.max(MINIMUM_FEE);
         let mixin = self.send_mixin(anonymity);
+        let rules = self.send_rules().await?;
 
-        let total: u64 = destinations.iter().map(|(_, a)| *a).sum::<u64>().checked_add(fee).ok_or("amount overflow")?;
-
-        let XfgSelection { selected, decoys } = self.select_xfg(total, mixin).await?;
-        let janus_base = self.next_block_takes_janus_base().await?;
+        let mut need = XfgNeed { spent: 0, other_outputs: 0, requested_fee: fee.max(MINIMUM_FEE) };
+        for (_, amount) in destinations {
+            need.spent = need.spent.checked_add(*amount).ok_or("amount overflow")?;
+            need.other_outputs += rules.outputs.payment(*amount).map_err(|e| e.to_string())?.len();
+        }
+        let XfgSelection { selected, decoys } = self.select_xfg(&need, mixin, rules.outputs).await?;
 
         let dests: Vec<(fuego_sdk::Address, u64)> = destinations
             .iter()
@@ -715,7 +747,7 @@ impl WalletService {
         let built = {
             let wallet = self.wallet.lock().unwrap();
             wallet
-                .build_with_selection(&selected, &dests, fee, mixin, &decoys, janus_base, &mut rand::thread_rng())
+                .build_with_selection(&selected, &dests, need.requested_fee, mixin, &decoys, rules, &mut rand::thread_rng())
                 .map_err(|e| format!("build: {e}"))?
         };
 
@@ -723,13 +755,12 @@ impl WalletService {
         self.broadcast_built(built, key_images).await
     }
 
-    async fn next_block_takes_janus_base(&self) -> std::result::Result<bool, String> {
-        let next_height = self.daemon.next_block_height().await?;
-        Ok(takes_janus_base(next_height, self.testnet))
+    async fn send_rules(&self) -> std::result::Result<SendRules, String> {
+        Ok(SendRules::at(self.daemon.next_block_height().await?, self.testnet))
     }
 
-    /// Only testnet accepts rings below the minimum, so only there is a smaller
-    /// request honoured.
+    /// Mainnet rings never go below the default. A smaller request is honoured on
+    /// testnet alone, where consensus still refuses it once an amount has eight outputs.
     fn send_mixin(&self, requested: u32) -> usize {
         let requested = (requested as usize).min(fuego_sdk::transaction_builder::MAX_MIXIN);
         match requested {
@@ -739,24 +770,31 @@ impl WalletService {
         }
     }
 
-    /// XFG outputs covering `needed`, each with `mixin` decoys. Outputs whose
+    /// XFG outputs covering `need` and its fee, each with `mixin` decoys. Outputs whose
     /// amount too few others share are passed over.
     async fn select_xfg(
         &self,
-        needed: u64,
+        need: &XfgNeed,
         mixin: usize,
+        rules: OutputRules,
     ) -> std::result::Result<XfgSelection, String> {
+        let [mut needed, least] = need.totals(rules)?;
         let mut scarce = std::collections::HashSet::new();
         while scarce.len() < MAX_SCARCE_AMOUNTS {
             let selected = self
                 .wallet
                 .lock()
                 .unwrap()
-                .select_for_send(needed, &scarce, &mut rand::thread_rng())
-                .map_err(|e| match scarce.len() {
-                    0 => format!("coin selection: {e}"),
-                    _ => format!("coin selection: {e}. {}", too_few_decoys(&scarce)),
-                })?;
+                .select_for_send(needed, &scarce, rules, &mut rand::thread_rng());
+            let selected = match selected {
+                Ok(selected) => selected,
+                Err(_) if needed > least => {
+                    needed = least;
+                    continue;
+                }
+                Err(e) if scarce.is_empty() => return Err(format!("coin selection: {e}")),
+                Err(e) => return Err(format!("coin selection: {e}. {}", too_few_decoys(&scarce))),
+            };
             let found = self.fetch_decoys(&selected, mixin).await?;
             let short = selected.iter().zip(&found).filter(|(_, d)| d.is_none());
             let short: Vec<u64> = short.map(|(u, _)| u.amount).collect();
@@ -916,16 +954,20 @@ impl WalletService {
         }
         let remaining = owned - selected.len();
         let total: u64 = selected.iter().map(|u| u.amount).sum();
-        let fee = MINIMUM_FEE;
-        if total <= fee {
-            return Err(format!("balance {total} does not cover the fee {fee}"));
+        let rules = self.send_rules().await?;
+        let swept = rules
+            .outputs
+            .settle_change(total, 0, MINIMUM_FEE)
+            .map_err(|_| format!("balance {total} does not cover the fee"))?;
+        let payment: u64 = swept.amounts.iter().sum();
+        if payment == 0 {
+            return Err(format!("balance {total} does not cover the fee"));
         }
-        let janus_base = self.next_block_takes_janus_base().await?;
         let to = fuego_sdk::Address(address.to_string());
         let built = {
             let wallet = self.wallet.lock().unwrap();
             wallet
-                .build_with_selection(&selected, &[(to, total.checked_sub(fee).ok_or("amount underflow")?)], fee, RING_MIXIN, &decoys, janus_base, &mut rand::thread_rng())
+                .build_with_selection(&selected, &[(to, payment)], swept.fee, RING_MIXIN, &decoys, rules, &mut rand::thread_rng())
                 .map_err(|e| format!("build: {e}"))?
         };
         let key_images: Vec<[u8; 32]> = selected.iter().map(|u| u.key_image).collect();
@@ -1002,23 +1044,13 @@ impl WalletService {
         deposit: &fuego_sdk::scanner::CommitmentEntry,
         mixin: usize,
     ) -> std::result::Result<Vec<(u32, [u8; 32])>, String> {
-        self.commitment_ring_decoys(deposit, mixin, mixin).await
-    }
-
-    /// Up to `wanted` decoys for one deposit, and at least `required`.
-    async fn commitment_ring_decoys(
-        &self,
-        deposit: &fuego_sdk::scanner::CommitmentEntry,
-        wanted: usize,
-        required: usize,
-    ) -> std::result::Result<Vec<(u32, [u8; 32])>, String> {
-        let decoys = self.available_commitment_decoys(deposit, wanted).await?;
-        if decoys.len() < required {
+        let decoys = self.available_commitment_decoys(deposit, mixin).await?;
+        if decoys.len() < mixin {
             return Err(format!(
                 "MIXIN_COUNT_TOO_BIG: only {} commitment decoys available for amount {} (requested {})",
                 decoys.len(),
                 deposit.amount,
-                required
+                mixin
             ));
         }
         Ok(decoys)
@@ -1062,11 +1094,12 @@ impl WalletService {
 
         // 1% taker fee folded into the locked amount.
         let fee_bob = amount * SWAP_FEE_RATE_BPS / SWAP_FEE_RATE_DIVISOR;
-        let total = amount.checked_add(fee_bob).ok_or("amount overflow")?;
-        // Network minimum fee for block major version >= 10 is 8000
-        // (CryptoNoteConfig.h MINIMUM_FEE_8KH). 1000-fee lock txs are
-        // rejected and never propagate.
-        let fee = MINIMUM_FEE;
+        let owed = amount.checked_add(fee_bob).ok_or("amount overflow")?;
+        let rules = self.send_rules().await?;
+        let total = match rules.outputs {
+            OutputRules::Digits => owed,
+            OutputRules::Notes => owed.checked_next_multiple_of(SMALLEST_XFG_NOTE).ok_or("amount overflow")?,
+        };
         let unlock_time = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|e| e.to_string())?
@@ -1074,20 +1107,20 @@ impl WalletService {
             + (timeout_hours as u64) * 3600;
 
         let own_address = self.primary_address_string();
-        let needed = total.checked_add(fee).ok_or("amount overflow")?;
-        let XfgSelection { selected, decoys } = self.select_xfg(needed, RING_MIXIN).await?;
-        let janus_base = self.next_block_takes_janus_base().await?;
+        let payment = rules.outputs.payment(total).map_err(|e| e.to_string())?;
+        let need = XfgNeed { spent: total, other_outputs: payment.len(), requested_fee: MINIMUM_FEE };
+        let XfgSelection { selected, decoys } = self.select_xfg(&need, RING_MIXIN, rules.outputs).await?;
         let built = {
             let wallet = self.wallet.lock().unwrap();
             wallet
                 .build_with_selection_ext(
                     &selected,
                     &[(fuego_sdk::Address(own_address.clone()), total)],
-                    fee,
+                    need.requested_fee,
                     RING_MIXIN,
                     &decoys,
                     unlock_time,
-                    janus_base,
+                    rules,
                     &mut rand::thread_rng(),
                 )
                 .map_err(|e| format!("build: {e}"))?
@@ -1151,12 +1184,10 @@ impl WalletService {
             ));
         }
 
-        let fee = MINIMUM_FEE;
+        let heat_notes = self.mint_notes(heat_minted).await?;
         let keys = self.wallet.lock().unwrap().wallet_keys();
-        let needed = xfg_burned.checked_add(fee).ok_or("amount overflow")?;
-        let XfgSelection { selected, decoys } = self.select_xfg(needed, RING_MIXIN).await?;
-        let found: u64 = selected.iter().map(|u| u.amount).sum();
-        let change = found.checked_sub(xfg_burned).and_then(|v| v.checked_sub(fee)).ok_or("amount underflow")?;
+        let need = XfgNeed::hearth(xfg_burned, heat_notes.len());
+        let XfgSelection { selected, decoys } = self.select_xfg(&need, RING_MIXIN, OutputRules::Notes).await?;
 
         let mixin = RING_MIXIN;
         let inputs: Vec<fuego_sdk::transaction_builder::SpendableOutput> =
@@ -1166,11 +1197,10 @@ impl WalletService {
             &decoys,
             mixin,
             xfg_burned,
-            heat_minted,
-            change,
+            &heat_notes,
             &keys.view_secret,
             (&keys.spend_public, &keys.view_public),
-            fee,
+            need.requested_fee,
             &mut rand::thread_rng(),
         )
         .map_err(|e| format!("build: {e}"))?;
@@ -1198,6 +1228,9 @@ impl WalletService {
             return Err("min_output must be > 0".into());
         }
         let sells_xfg = direction == 0;
+        if !sells_xfg {
+            ensure_heat_is_payable(input_amount)?;
+        }
         let (curve_output, reserve_xfg, reserve_heat) =
             self.best_swap(sells_xfg, input_amount, accept_single_node).await?;
         if curve_output == 0 {
@@ -1206,7 +1239,8 @@ impl WalletService {
         if curve_output < min_output {
             return Err(format!("output {} is below min_output {}", curve_output, min_output));
         }
-        let output = declared_payout(curve_output, min_output);
+        let smallest_note = if sells_xfg { SMALLEST_HEAT_NOTE } else { SMALLEST_XFG_NOTE };
+        let output = declared_payout(curve_output, min_output, smallest_note)?;
         if swap_exceeds_price_band(sells_xfg, input_amount, output, reserve_xfg, reserve_heat) {
             return Err("swap would move the pool price past the per-block limit".into());
         }
@@ -1224,13 +1258,14 @@ impl WalletService {
         accept_single_node: bool,
     ) -> std::result::Result<String, String> {
         let output = self.priced_swap(direction, input_amount, min_output, accept_single_node).await?;
-        let fee = MINIMUM_FEE;
+        let largest_heat_note = self.largest_open_heat_note().await?;
         let mixin = RING_MIXIN;
 
         if direction == 0 {
             let keys = self.wallet.lock().unwrap().wallet_keys();
-            let needed = input_amount.checked_add(fee).ok_or("amount overflow")?;
-            let XfgSelection { selected, decoys } = self.select_xfg(needed, mixin).await?;
+            let heat_notes = exact_heat_notes(output, largest_heat_note).map_err(|e| e.to_string())?;
+            let need = XfgNeed::hearth(input_amount, heat_notes.len());
+            let XfgSelection { selected, decoys } = self.select_xfg(&need, mixin, OutputRules::Notes).await?;
             let inputs: Vec<fuego_sdk::transaction_builder::SpendableOutput> =
                 selected.iter().map(|u| u.into()).collect();
             let built = fuego_sdk::transaction_builder::build_swap_xfg_to_heat_transaction(
@@ -1238,11 +1273,11 @@ impl WalletService {
                 &decoys,
                 mixin,
                 input_amount,
-                output,
+                &heat_notes,
                 min_output,
                 (&keys.spend_public, &keys.view_public),
                 &keys.view_secret,
-                fee,
+                need.requested_fee,
                 &mut rand::thread_rng(),
             )
             .map_err(|e| format!("build: {e}"))?;
@@ -1251,14 +1286,12 @@ impl WalletService {
             return self.broadcast_built(built, key_images).await;
         }
 
-        if output <= fee {
+        if output <= MINIMUM_FEE {
             return Err("swap output does not cover the XFG fee".into());
         }
 
         let keys = self.wallet.lock().unwrap().wallet_keys();
         let HeatSelection { selected, decoys } = self.select_heat(input_amount).await?;
-        let found: u64 = selected.iter().map(|d| d.amount).sum();
-        let heat_change = found.checked_sub(input_amount).ok_or("amount underflow")?;
         let spends: Vec<CommitmentDeposit> = selected
             .iter()
             .map(|d| CommitmentDeposit {
@@ -1279,9 +1312,9 @@ impl WalletService {
             output,
             min_output,
             (&keys.spend_public, &keys.view_public),
-            heat_change,
+            largest_heat_note,
             &keys.view_secret,
-            fee,
+            MINIMUM_FEE,
             &mut rand::thread_rng(),
         )
         .map_err(|e| format!("build: {e}"))?;
@@ -1299,23 +1332,20 @@ impl WalletService {
         amount_heat: u64,
         confirmed: Confirmed,
     ) -> std::result::Result<String, String> {
+        ensure_heat_is_payable(amount_heat)?;
         let shares = self.estimate_lp_shares(amount_xfg, amount_heat).await?.accepted(confirmed)?;
-        self.ensure_lp_withdrawable(shares).await?;
-
-        let fee = MINIMUM_FEE;
-        let mixin = RING_MIXIN;
+        let largest_heat_note = self.largest_open_heat_note().await?;
         let keys = self.wallet.lock().unwrap().wallet_keys();
-
-        let needed_xfg = amount_xfg.checked_add(fee).ok_or("amount overflow")?;
-        let XfgSelection { selected: selected_xfg, decoys: xfg_decoys } =
-            self.select_xfg(needed_xfg, mixin).await?;
-        let found_xfg: u64 = selected_xfg.iter().map(|u| u.amount).sum();
-        let xfg_change = found_xfg.checked_sub(amount_xfg).and_then(|v| v.checked_sub(fee)).ok_or("amount underflow")?;
 
         let HeatSelection { selected: selected_heat, decoys: heat_decoys } =
             self.select_heat(amount_heat).await?;
         let found_heat: u64 = selected_heat.iter().map(|d| d.amount).sum();
-        let heat_change = found_heat - amount_heat;
+        let heat_change = exact_heat_notes(found_heat - amount_heat, largest_heat_note).map_err(|e| e.to_string())?;
+
+        let lp_output = 1;
+        let need = XfgNeed::hearth(amount_xfg, lp_output + heat_change.len());
+        let XfgSelection { selected: selected_xfg, decoys: xfg_decoys } =
+            self.select_xfg(&need, RING_MIXIN, OutputRules::Notes).await?;
 
         let xfg_inputs: Vec<fuego_sdk::transaction_builder::SpendableOutput> =
             selected_xfg.iter().map(|u| u.into()).collect();
@@ -1336,15 +1366,13 @@ impl WalletService {
             &xfg_decoys,
             &heat_deposits,
             &heat_decoys,
-            mixin,
             amount_xfg,
             amount_heat,
             shares,
-            xfg_change,
-            heat_change,
+            largest_heat_note,
             &keys.view_secret,
             (&keys.spend_public, &keys.view_public),
-            fee,
+            need.requested_fee,
             &mut rand::thread_rng(),
         )
         .map_err(|e| format!("build: {e}"))?;
@@ -1352,32 +1380,6 @@ impl WalletService {
         let mut key_images: Vec<[u8; 32]> = selected_xfg.iter().map(|u| u.key_image).collect();
         key_images.extend(selected_heat.iter().map(|d| d.key_image));
         self.broadcast_built(built, key_images).await
-    }
-
-    /// suite's mempool minimum (Currency::minMixin): none on testnet.
-    fn minimum_lp_decoys(&self) -> usize {
-        if self.testnet { 0 } else { RING_MIXIN }
-    }
-
-    /// Removing LP spends a commitment of exactly `shares`, so its ring needs
-    /// other outputs of that exact amount. Without them the deposit is stuck.
-    async fn ensure_lp_withdrawable(&self, shares: u64) -> std::result::Result<(), String> {
-        let required = self.minimum_lp_decoys();
-        if required == 0 {
-            return Ok(());
-        }
-        let others = self
-            .daemon
-            .get_random_commitment_outs(shares, required as u64, 0, DEPOSIT_TERM_LP)
-            .await?
-            .len();
-        if others < required {
-            return Err(format!(
-                "not adding liquidity: it could not be withdrawn. The network needs {required} \
-                 other outputs of exactly {shares} shares for the removal's ring; there are {others}"
-            ));
-        }
-        Ok(())
     }
 
     /// What the pool pays for `lp_shares` now (ammGetWithdrawalAmounts). The
@@ -1396,8 +1398,9 @@ impl WalletService {
         if pool_xfg < min_xfg || pool_heat < min_heat {
             return Err(format!("withdrawal below minimum: {pool_xfg} XFG / {pool_heat} HEAT"));
         }
-        let (xfg, heat) = (declared_payout(pool_xfg, min_xfg), declared_payout(pool_heat, min_heat));
-        if xfg <= MINIMUM_FEE || heat == 0 {
+        let xfg = declared_payout(pool_xfg, min_xfg, SMALLEST_XFG_NOTE)?;
+        let heat = declared_payout(pool_heat, min_heat, SMALLEST_HEAT_NOTE)?;
+        if xfg <= MINIMUM_FEE {
             return Err("withdrawal does not cover the XFG fee".into());
         }
         Ok((xfg, heat))
@@ -1415,8 +1418,7 @@ impl WalletService {
         let (payout_xfg, payout_heat) =
             self.lp_remove_payout(lp_shares, min_xfg, min_heat, accept_single_node).await?;
 
-        let fee = MINIMUM_FEE;
-        let mixin = RING_MIXIN;
+        let largest_heat_note = self.largest_open_heat_note().await?;
         let keys = self.wallet.lock().unwrap().wallet_keys();
 
         let lp: Vec<fuego_sdk::scanner::CommitmentEntry> = self
@@ -1453,9 +1455,9 @@ impl WalletService {
 
         let mut decoys = Vec::with_capacity(selected.len());
         for deposit in &selected {
-            decoys.push(
-                self.commitment_ring_decoys(deposit, mixin, self.minimum_lp_decoys()).await?,
-            );
+            // Consensus asks for no more ring members than the exact share count has
+            // outputs, so a lone position can still be withdrawn.
+            decoys.push(self.available_commitment_decoys(deposit, RING_MIXIN).await?);
         }
         let spends: Vec<CommitmentDeposit> = selected
             .iter()
@@ -1472,13 +1474,13 @@ impl WalletService {
         let built = fuego_sdk::transaction_builder::build_lp_remove_transaction(
             &spends,
             &decoys,
-            mixin,
-            lp_shares,
+            RING_MIXIN,
             payout_xfg,
             payout_heat,
+            largest_heat_note,
             &keys.view_secret,
             (&keys.spend_public, &keys.view_public),
-            fee,
+            MINIMUM_FEE,
             &mut rand::thread_rng(),
         )
         .map_err(|e| format!("build: {e}"))?;
@@ -1649,7 +1651,6 @@ impl WalletService {
         if total <= fee {
             return Err("deposit total below fee".into());
         }
-        let payout = total.checked_sub(fee).ok_or("amount underflow")?;
 
         let mixin = RING_MIXIN;
         let mut decoys = Vec::with_capacity(deposits.len());
@@ -1658,22 +1659,16 @@ impl WalletService {
         }
 
         let keys = self.wallet.lock().unwrap().wallet_keys();
-        let (chunks, dust) = decompose_change(payout, DEFAULT_DUST_THRESHOLD);
-        let mut key_dests: Vec<BuildDestination> = Vec::with_capacity(chunks.len() + 1);
-        for chunk in chunks {
-            key_dests.push(BuildDestination {
-                amount: chunk,
+        let payout = OutputRules::Notes.settle_change(total, 0, fee).map_err(|e| e.to_string())?;
+        let key_dests: Vec<BuildDestination> = payout
+            .amounts
+            .iter()
+            .map(|amount| BuildDestination {
+                amount: *amount,
                 spend_pub: keys.spend_public,
                 view_pub: keys.view_public,
-            });
-        }
-        if dust > 0 {
-            key_dests.push(BuildDestination {
-                amount: dust,
-                spend_pub: keys.spend_public,
-                view_pub: keys.view_public,
-            });
-        }
+            })
+            .collect();
 
         let spends: Vec<CommitmentDeposit> = deposits
             .iter()
@@ -1809,19 +1804,21 @@ impl WalletService {
         if amount == 0 {
             return Err("amount must be > 0".into());
         }
+        ensure_heat_is_payable(amount)?;
         let recipient = fuego_crypto::parse_address(address)
             .ok_or_else(|| format!("invalid destination address: {}", address))?;
 
         let HeatSelection { selected, decoys } = self.select_heat(amount).await?;
         let found: u64 = selected.iter().map(|d| d.amount).sum();
+        let largest_heat_note = self.largest_open_heat_note().await?;
+        let keys = self.wallet.lock().unwrap().wallet_keys();
+        let own = (keys.spend_public, keys.view_public);
+        let mut commitment_dests = heat_notes_for(amount, largest_heat_note, recipient)?;
+        commitment_dests.extend(heat_notes_for(found - amount, largest_heat_note, own)?);
         let fee_inputs = self
-            .xfg_inputs(MINIMUM_FEE)
+            .xfg_inputs(&XfgNeed::hearth(0, commitment_dests.len()))
             .await
             .map_err(|e| format!("the network fee is paid in XFG: {e}"))?;
-
-        let keys = self.wallet.lock().unwrap().wallet_keys();
-        let mut commitment_dests = heat_bills(amount, recipient);
-        commitment_dests.extend(heat_bills(found - amount, (keys.spend_public, keys.view_public)));
 
         let mut extra = Vec::new();
         fuego_sdk::serialization::add_heat_send_auth_extra(&mut extra, amount);
@@ -1864,7 +1861,7 @@ impl WalletService {
     ) -> std::result::Result<HeatSelection, String> {
         let mut spendable = self.wallet.lock().unwrap().heat_outputs();
         spendable.retain(|entry| entry.has_global_index());
-        spendable.sort_by_key(|entry| !HEAT_BILL_DENOMINATIONS.contains(&entry.amount));
+        spendable.sort_by_key(|entry| std::cmp::Reverse(entry.amount));
 
         let mut scarce = std::collections::HashSet::new();
         let mut selection = HeatSelection::default();
@@ -2321,6 +2318,7 @@ mod subaddress_service_tests {
 #[cfg(test)]
 mod hearth_tests {
     use super::*;
+    use fuego_sdk::notes::{HEAT_NOTES, XFG_NOTES};
     use crate::mock_fuegod::MockFuegod;
     use serde_json::json;
 
@@ -2366,9 +2364,13 @@ mod hearth_tests {
         let wallet = service(&fuegod.url, &dir);
         let input = 10 * COIN;
         let net = amm_swap_net_output(input, 8_000 * COIN, 1_000 * COIN);
+        assert_eq!(net, 12_359_550);
 
-        assert_eq!(wallet.priced_swap(0, input, net, false).await.unwrap(), net);
-        assert_eq!(wallet.priced_swap(0, input, 1, false).await.unwrap(), net * 99 / 100);
+        assert_eq!(wallet.priced_swap(0, input, 12_300_000, false).await.unwrap(), 12_300_000);
+        assert_eq!(wallet.priced_swap(0, input, 1, false).await.unwrap(), 12_200_000);
+        assert_eq!(wallet.estimate_swap(true, input).await.unwrap().amount, 12_300_000);
+        assert!(wallet.priced_swap(0, input, net, false).await.unwrap_err().contains("no whole notes"));
+        assert!(wallet.priced_swap(1, COIN + 1, 1, false).await.unwrap_err().contains("0.01 HEAT"));
         assert!(wallet.priced_swap(0, input, net + 1, false).await.unwrap_err().contains("below min_output"));
         assert!(wallet.priced_swap(0, input, 0, false).await.unwrap_err().contains("min_output must be"));
         assert!(wallet.priced_swap(0, 3_500 * COIN, 1, false).await.unwrap_err().contains("per-block limit"));
@@ -2607,6 +2609,7 @@ mod hearth_tests {
         let ring = |input: &TxInput| match input {
             TxInput::Key(k) => k.offsets.len(),
             TxInput::CommitmentSpend(c) => c.offsets.len(),
+            TxInput::Unsupported(tag) => panic!("input tag {tag}"),
         };
         prefix.inputs.iter().map(ring).collect()
     }
@@ -2741,7 +2744,7 @@ mod hearth_tests {
         let guard = wallet.wallet.lock().unwrap();
         let indices: Vec<u32> = guard.utxos().iter().map(|u| u.global_index).collect();
         assert_eq!(indices, [0, 9]);
-        let selected = guard.select_for_send(5 * COIN, &Default::default(), &mut rand::thread_rng()).unwrap();
+        let selected = guard.select_for_send(5 * COIN, &Default::default(), OutputRules::Notes, &mut rand::thread_rng()).unwrap();
         assert_eq!(selected.len(), 2, "both outputs, index 0 included");
         guard.reserve_pending(&[selected[0].key_image]);
         let balance = guard.balance();
@@ -2755,7 +2758,7 @@ mod hearth_tests {
         let balance = wallet.balance_full().await;
         assert_eq!((balance.confirmed, balance.immature), (0, 5 * COIN));
         let guard = wallet.wallet.lock().unwrap();
-        assert!(guard.select_for_send(COIN, &Default::default(), &mut rand::thread_rng()).is_err());
+        assert!(guard.select_for_send(COIN, &Default::default(), OutputRules::Notes, &mut rand::thread_rng()).is_err());
         assert!(guard.spendable_utxos().is_empty(), "a sweep must not pick them either");
     }
 
@@ -2855,11 +2858,10 @@ mod hearth_tests {
     }
 
     #[tokio::test]
-    async fn a_heat_send_moves_whole_bills_and_pays_its_fee_in_xfg() {
-        use fuego_sdk::serialization::{OutputTarget, TxInput};
+    async fn a_heat_send_moves_notes_and_pays_its_fee_in_xfg() {
+        use fuego_sdk::serialization::TxInput;
         let dir = tempfile::tempdir().unwrap();
-        let odd = 4_321;
-        let (wallet, fuegod) = funded_wallet(&[odd, COIN, 10 * COIN], &dir).await;
+        let (wallet, fuegod) = funded_wallet(&[COIN, 10 * COIN], &dir).await;
 
         wallet.send_heat(&wallet.primary_address_string(), 7 * COIN + 5 * COIN / 10).await.unwrap();
 
@@ -2869,18 +2871,22 @@ mod hearth_tests {
             let wanted = |i: &&TxInput| matches!(i, TxInput::CommitmentSpend(_)) == heat;
             prefix.inputs.iter().filter(wanted).map(|i| i.amount()).sum()
         };
-        let outputs = |heat: bool| -> Vec<u64> {
-            let is_heat = |t: &OutputTarget| matches!(t, OutputTarget::Commitment(_));
-            prefix.outputs.iter().filter(|o| is_heat(&o.target) == heat).map(|o| o.amount).collect()
-        };
-        assert_eq!(amount_in(true), 10 * COIN, "the odd amount and the scarce bill stay");
-        assert_eq!(outputs(true).iter().sum::<u64>(), 10 * COIN);
-        assert!(outputs(true).iter().all(|a| HEAT_BILL_DENOMINATIONS.contains(a)));
-        assert_eq!(amount_in(false) - outputs(false).iter().sum::<u64>(), MINIMUM_FEE);
+        assert_eq!(amount_in(true), 10 * COIN, "the scarce note stays");
+        assert_eq!(heat_out(&prefix).iter().sum::<u64>(), 10 * COIN);
+        assert_v11_shape(&prefix, 0);
 
         let own = wallet.primary_address_string();
         let refused = wallet.send_heat(&own, COIN).await.unwrap_err();
         assert!(refused.ends_with(": 1.0000000"), "{refused}");
+    }
+
+    #[tokio::test]
+    async fn a_heat_send_joins_as_few_notes_as_it_can() {
+        let dir = tempfile::tempdir().unwrap();
+        let held: Vec<u64> = [vec![3_000_000; 9], vec![30_000_000]].concat();
+        let (wallet, fuegod) = funded_wallet(&held, &dir).await;
+        wallet.send_heat(&wallet.primary_address_string(), 27_000_000).await.unwrap();
+        assert_eq!(ring_sizes(&broadcast_prefix(&fuegod)), [9, 9], "one HEAT note and one for the fee");
     }
 
     #[tokio::test]
@@ -2918,7 +2924,7 @@ mod hearth_tests {
             wallet.send_transaction(&[(own, COIN)], MINIMUM_FEE, 0).await.unwrap();
             assert_eq!(carries_janus_base(&broadcast_prefix(&fuegod)), expected, "{next_height}");
         }
-        assert!(takes_janus_base(31, true) && !takes_janus_base(30, true));
+        assert!(SendRules::at(31, true).janus_base && !SendRules::at(30, true).janus_base);
     }
 
     #[tokio::test]
@@ -2942,7 +2948,7 @@ mod hearth_tests {
                     MINIMUM_FEE,
                     0,
                     &[Vec::new()],
-                    false,
+                    SendRules { outputs: OutputRules::Notes, janus_base: false },
                     &mut rand::thread_rng(),
                 )
                 .unwrap()
@@ -2971,30 +2977,30 @@ mod hearth_tests {
 
     #[tokio::test]
     async fn hearth_rings_meet_the_mainnet_minimum() {
-        let fuegod = MockFuegod::start(pool_replies).await;
+        let fuegod = MockFuegod::start(|target, body| pool_replies(target, body).or_else(|| decoy_replies(target, body))).await;
         let dir = tempfile::tempdir().unwrap();
         let wallet = service(&fuegod.url, &dir);
         {
             let guard = wallet.wallet.lock().unwrap();
             let mut snapshot = guard.snapshot_state();
             snapshot.utxos.push(key_output(20 * COIN));
-            snapshot.commitments.push(heat_output([8; 32]));
+            snapshot.commitments.push(fuego_sdk::scanner::CommitmentEntry { amount: 3 * COIN, ..heat_output([8; 32]) });
             guard.restore_state(&snapshot);
         }
 
         let _ = wallet.amm_swap(0, 10 * COIN, 1, false).await;
-        let _ = wallet.amm_swap(1, 5 * COIN, 1, false).await;
+        let _ = wallet.amm_swap(1, 3 * COIN, 1, false).await;
 
         let sent = fuegod.requests();
-        let body_of = |target: &str| sent.iter().find(|r| r.target == target).map(|r| r.raw.clone());
-        assert_eq!(
-            body_of("/getrandom_outs.bin"),
-            Some(fuego_sdk::serialization::get_random_outs_request(&[20 * COIN], 9))
-        );
-        assert_eq!(
-            body_of("/getrandom_commitment_outs.bin"),
-            Some(fuego_sdk::serialization::get_random_commitment_outs_request(5 * COIN, 9, 0, HEAT_TERM))
-        );
+        let asked = |target: &str, body: Vec<u8>| sent.iter().any(|r| r.target == target && r.raw == body);
+        assert!(asked(
+            "/getrandom_outs.bin",
+            fuego_sdk::serialization::get_random_outs_request(&[20 * COIN], 9)
+        ));
+        assert!(asked(
+            "/getrandom_commitment_outs.bin",
+            fuego_sdk::serialization::get_random_commitment_outs_request(3 * COIN, 9, 0, HEAT_TERM)
+        ));
     }
 
     /// A KV reply carrying `count` commitment outputs.
@@ -3010,21 +3016,186 @@ mod hearth_tests {
         json!({ "kv_hex": hex::encode(kv) })
     }
 
-    async fn lp_add_guard(testnet: bool, others: u8) -> std::result::Result<(), String> {
-        let fuegod = MockFuegod::start(move |target, _| {
-            (target == "/getrandom_commitment_outs.bin").then(|| commitment_outs_reply(others))
+    async fn largest_note_with(outputs_up_to: u64) -> u64 {
+        let fuegod = MockFuegod::start(move |target, request| {
+            let raw = request.as_str().unwrap_or_default().to_string();
+            let known = |note: &u64| *note <= outputs_up_to && raw.contains(&hex::encode(note.to_le_bytes()));
+            (target == "/getrandom_commitment_outs.bin")
+                .then(|| commitment_outs_reply(if HEAT_NOTES.iter().any(known) { 64 } else { 63 }))
         })
         .await;
         let dir = tempfile::tempdir().unwrap();
-        let wallet =
-            WalletService::new([7u8; 32], &fuegod.url, dir.path().to_path_buf(), testnet).unwrap();
-        wallet.ensure_lp_withdrawable(1_234).await
+        service(&fuegod.url, &dir).largest_open_heat_note().await.unwrap()
     }
 
     #[tokio::test]
-    async fn mainnet_refuses_liquidity_that_could_not_be_withdrawn() {
-        assert!(lp_add_guard(false, 7).await.unwrap_err().contains("could not be withdrawn"));
-        assert_eq!(lp_add_guard(false, 8).await, Ok(()));
-        assert_eq!(lp_add_guard(true, 0).await, Ok(()));
+    async fn a_larger_heat_note_opens_once_the_previous_one_has_64_outputs() {
+        assert_eq!(largest_note_with(30_000_000).await, 100_000_000);
+        assert_eq!(largest_note_with(100_000_000).await, 300_000_000);
+        assert_eq!(largest_note_with(HEAT_NOTES[0]).await, HEAT_NOTES[0]);
+    }
+
+    /// Decoys for everything but LP shares, of which the wallet holds the only output.
+    async fn hearth_wallet(dir: &tempfile::TempDir) -> (WalletService, MockFuegod) {
+        let lp_amount = hex::encode(LONE_LP_SHARES.to_le_bytes());
+        let fuegod = MockFuegod::start(move |target, body| match target {
+            "/getheight" => Some(json!({ "status": "OK", "height": 1_200_000 })),
+            "/sendrawtransaction" => Some(json!({ "status": "OK" })),
+            "/amm_pool_info" => Some(json!({
+                "status": "OK", "reserve_xfg": 8_000 * COIN, "reserve_heat": 1_000 * COIN,
+                "total_lp_shares": 1_000 * LONE_LP_SHARES, "spot_price": 9_999_999
+            })),
+            "/getrandom_commitment_outs.bin" if body.as_str().unwrap().contains(&lp_amount) => {
+                Some(commitment_outs_reply(0))
+            }
+            _ => decoy_replies(target, body).or_else(|| oracle_replies(target, body)),
+        })
+        .await;
+        let wallet = service(&fuegod.url, dir);
+        {
+            let guard = wallet.wallet.lock().unwrap();
+            let mut snapshot = guard.snapshot_state();
+            let (output_key, secret_key, key_image) = owned_key(b"xfg");
+            snapshot.utxos.push(fuego_sdk::scanner::UtxoEntry { output_key, secret_key, key_image, ..key_output(30 * COIN) });
+            for (tag, amount, term) in [(b"heat", 10 * COIN, HEAT_TERM), (b"lpsh", LONE_LP_SHARES, DEPOSIT_TERM_LP)] {
+                let (commit_key, key_scalar, key_image) = owned_key(tag);
+                snapshot.commitments.push(fuego_sdk::scanner::CommitmentEntry {
+                    amount,
+                    term,
+                    commit_key,
+                    key_scalar,
+                    ..heat_output(key_image)
+                });
+            }
+            guard.restore_state(&snapshot);
+        }
+        (wallet, fuegod)
+    }
+
+    const LONE_LP_SHARES: u64 = 987_654;
+
+    /// suite's v11 rules for a transaction's own shape: whole notes and enough fee
+    /// for its outputs. `xfg_moved` is the XFG the pool or the burn takes, negative
+    /// where the pool pays it out.
+    fn assert_v11_shape(prefix: &fuego_sdk::serialization::TransactionPrefix, xfg_moved: i64) {
+        use fuego_sdk::serialization::{OutputTarget, TxInput};
+        let xfg_in: u64 =
+            prefix.inputs.iter().filter(|i| matches!(i, TxInput::Key(_))).map(|i| i.amount()).sum();
+        let mut xfg_out = 0;
+        for output in &prefix.outputs {
+            match &output.target {
+                OutputTarget::Key(_) => {
+                    assert!(XFG_NOTES.contains(&output.amount), "{}", output.amount);
+                    xfg_out += output.amount;
+                }
+                OutputTarget::Commitment(c) if c.term == HEAT_TERM => {
+                    assert!(HEAT_NOTES.contains(&output.amount), "{}", output.amount)
+                }
+                _ => {}
+            }
+        }
+        let fee = xfg_in as i64 - xfg_out as i64 - xfg_moved;
+        let least = OutputRules::Notes.minimum_fee(prefix.outputs.len()) as i64;
+        assert!((least..least + 30_000).contains(&fee), "{fee} for {} outputs", prefix.outputs.len());
+    }
+
+    fn heat_out(prefix: &fuego_sdk::serialization::TransactionPrefix) -> Vec<u64> {
+        use fuego_sdk::serialization::OutputTarget;
+        let is_heat = |t: &OutputTarget| matches!(t, OutputTarget::Commitment(c) if c.term == HEAT_TERM);
+        prefix.outputs.iter().filter(|o| is_heat(&o.target)).map(|o| o.amount).collect()
+    }
+
+    #[tokio::test]
+    async fn a_mint_makes_at_least_sixteen_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wallet, fuegod) = hearth_wallet(&dir).await;
+        let burned = 2 * COIN + 1;
+        let heat = wallet.estimate_minted_heat(burned).await.unwrap().amount;
+        assert_eq!(heat, 158_400_000);
+        wallet.mint_heat(burned, Confirmed { minimum: heat, accept_single_node: false }).await.unwrap();
+
+        let prefix = broadcast_prefix(&fuegod);
+        assert_v11_shape(&prefix, burned as i64);
+        assert_eq!(heat_out(&prefix).iter().sum::<u64>(), heat);
+        assert!(heat_out(&prefix).len() >= 16);
+    }
+
+    #[tokio::test]
+    async fn swaps_and_liquidity_pay_out_and_change_in_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wallet, fuegod) = hearth_wallet(&dir).await;
+        wallet.amm_swap(0, 10 * COIN, 12_000_000, false).await.unwrap();
+        assert_v11_shape(&broadcast_prefix(&fuegod), 10 * COIN as i64);
+        assert_eq!(heat_out(&broadcast_prefix(&fuegod)).iter().sum::<u64>(), 12_200_000);
+
+        let dir = tempfile::tempdir().unwrap();
+        let (wallet, fuegod) = hearth_wallet(&dir).await;
+        let paid = wallet.priced_swap(1, COIN, 1, false).await.unwrap();
+        wallet.amm_swap(1, COIN, 1, false).await.unwrap();
+        let prefix = broadcast_prefix(&fuegod);
+
+        assert_v11_shape(&prefix, -(paid as i64));
+        assert_eq!(heat_out(&prefix).iter().sum::<u64>(), 9 * COIN);
+
+        let dir = tempfile::tempdir().unwrap();
+        let (wallet, fuegod) = hearth_wallet(&dir).await;
+        let any = Confirmed { minimum: 1, accept_single_node: false };
+        wallet.lp_add(8 * COIN, COIN, any).await.unwrap();
+        let prefix = broadcast_prefix(&fuegod);
+        assert_v11_shape(&prefix, 8 * COIN as i64);
+        assert_eq!(heat_out(&prefix).iter().sum::<u64>(), 9 * COIN);
+        assert!(wallet.lp_add(8 * COIN, COIN + 1, any).await.unwrap_err().contains("0.01 HEAT"));
+    }
+
+    #[tokio::test]
+    async fn the_only_liquidity_position_of_its_size_can_be_withdrawn_on_mainnet() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wallet, fuegod) = hearth_wallet(&dir).await;
+        let (xfg, heat) = wallet.lp_remove_payout(LONE_LP_SHARES, 1, 1, false).await.unwrap();
+        wallet.lp_remove(LONE_LP_SHARES, 1, 1, false).await.unwrap();
+        let prefix = broadcast_prefix(&fuegod);
+        assert_eq!(ring_sizes(&prefix), [1]);
+        assert_v11_shape(&prefix, -(xfg as i64));
+        assert_eq!(heat_out(&prefix).iter().sum::<u64>(), heat);
+    }
+
+    #[tokio::test]
+    async fn a_send_is_shaped_for_the_rules_of_its_height() {
+        let at = |next_height, amounts: Vec<u64>, sent| async move {
+            let dir = tempfile::tempdir().unwrap();
+            let (wallet, fuegod) = funded_wallet_at(next_height, &amounts, &[], &dir).await;
+            let own = wallet.primary_address_string();
+            let result = wallet.send_transaction(&[(own, sent)], 0, 0).await;
+            result.map(|_| broadcast_prefix(&fuegod))
+        };
+        let digits = at(1_110_931, vec![20 * COIN], 12_345_678).await.unwrap();
+        let out: Vec<u64> = digits.outputs.iter().map(|o| o.amount).collect();
+        assert!(out.contains(&678), "{out:?}");
+        assert_eq!(out.iter().sum::<u64>(), 20 * COIN - MINIMUM_FEE);
+
+        assert_v11_shape(&at(1_110_932, vec![20 * COIN], 12_345_000).await.unwrap(), 0);
+        let refused = at(1_110_932, vec![20 * COIN], 12_345_678).await.unwrap_err();
+        assert!(refused.contains("0.0001 XFG"), "{refused}");
+    }
+
+    #[test]
+    fn the_inputs_for_a_payment_cover_a_fee_for_all_its_outputs() {
+        let [with_change, bare] = XfgNeed::hearth(5 * COIN, 40).totals(OutputRules::Notes).unwrap();
+        assert_eq!(bare, 5 * COIN + 40_000);
+        assert!(with_change > bare);
+        assert_eq!(XfgNeed::hearth(0, 1).totals(OutputRules::Notes).unwrap()[1], MINIMUM_FEE);
+        assert!(XfgNeed::hearth(u64::MAX, 0).totals(OutputRules::Notes).is_err());
+    }
+
+    #[tokio::test]
+    async fn everything_but_the_minimum_fee_can_be_sent() {
+        let dir = tempfile::tempdir().unwrap();
+        let (wallet, fuegod) = funded_wallet_at(1_200_000, &[20 * COIN], &[], &dir).await;
+        let own = wallet.primary_address_string();
+        let whole = 20 * COIN - 20_000;
+        wallet.send_transaction(&[(own, whole)], 0, 0).await.unwrap();
+        let prefix = broadcast_prefix(&fuegod);
+        assert_v11_shape(&prefix, 0);
+        assert!(prefix.outputs.iter().map(|o| o.amount).sum::<u64>() >= whole);
     }
 }

@@ -187,7 +187,7 @@ Located at: `rust-fuego-wallet/fuego-sdk/fuego-sdk/src/`
   - `get_tx_proof` tries the secret seed first, then the public seed, for transactions sent before the fix.
 - suite's `pushBlock` (v10+) conserves HEAT and LP exactly in every transaction except declared conversions (mint, Hearth swap, LP add/remove, limit orders). Only XFG leaves as the fee.
   - The mempool checks only the combined sum, so a HEAT-paid fee is accepted there and then invalidates the block.
-  - walletd's HEAT send pays MINIMUM_FEE in XFG through `build_commitment_spend_xfg_fee_transaction`. CD create, claim and rollover still take the fee out of HEAT, which v12 settlement refuses. They must move to the XFG fee before CDs open.
+  - walletd's HEAT send pays its fee in XFG through `build_commitment_spend_xfg_fee_transaction`. CD create, claim and rollover still take the fee out of HEAT, which v12 settlement refuses. They must move to the XFG fee before CDs open.
   - Fees are XFG only. Settlement refuses a HEAT-paid fee, and a visible fee asset would reveal the transaction type. No shielded pool is planned for v12, so do not design around one.
 - CD terms are DEPOSIT_MIN_TERM..=DEPOSIT_MAX_TERM (6 to 72 epochs). suite has no auto-roll (disabled until v13). 8 HEAT is the minimum amount.
 - Open in suite (keyderiv Part 2, not started):
@@ -195,11 +195,24 @@ Located at: `rust-fuego-wallet/fuego-sdk/fuego-sdk/src/`
   - `fee_summary` pays the combined-asset fee to the miner as XFG.
 - walletd accepts any local caller; its only check is the `Host` header. Step 1 of the iOS scope doc adds token auth on all platforms.
 
+## V11 package wire format
+
+- Source: suite branch `claude/v11-pq-package`. `fuego-sdk` writes only this form: HEAT, LP, pool and CD outputs are tag `0x8` with a signature-scheme byte (1 = Ed25519). A node without the package, the pinned submodule included, refuses them, so this code cannot be released before the pin moves.
+- `fuego-sdk/src/notes.rs` holds the note tables and fee rules. XFG key outputs and HEAT outputs are notes (1 or 3 times a power of ten); LP shares, pool escrow and CD terms keep exact amounts.
+- XFG moves in steps of 0.0001 and HEAT in steps of 0.01. walletd refuses anything finer. HEAT below the smallest note leaves an order withdrawal through extra tag `0x10`; XFG below it joins the fee.
+- Fee: `max(8000, 1000 per output)` atoms. The builders settle change and fee together, so the fee passed to them is a floor.
+- `SendRules::at` switches ordinary sends to notes 180 blocks before the mainnet fork (testnet: always). Hearth transactions always use notes.
+- A mint makes 16 notes or more, favouring the amounts the chain has least of. HEAT notes above 10 open one at a time, once the node returns 64 spendable outputs of the size below (`wallet_service/heat_notes.rs`). A payment that would need over 200 notes of the largest open size uses larger ones.
+- Not implemented: holding a HEAT send until its amounts have 32 mature notes from 8 transactions. No RPC reports the transaction count.
+- LP and limit-order outputs change again when suite wires its positions. CDs do not exist before v12; their code only compiles against this format.
+- Reply fields renamed in the package (`treasury_*` to `auntpol_*`, `swf_*` to `pwr_*`, `epoch_swap_fees` to `epoch_auntpol_fees`) are read under both names.
+
 ## walletd coin selection and sync
 
-- Every ring has 8 decoys (`RING_MIXIN`), the mainnet mempool minimum. Testnet alone honours a smaller request.
+- Every ring has 8 decoys (`RING_MIXIN`). Testnet alone honours a smaller request, and from v11 consensus refuses it there too once the amount has enough outputs.
+- LP withdrawal is the exception: it uses up to 8 decoys and accepts none. Consensus asks for no more members than the exact share count has outputs, so a lone position can be withdrawn with a ring of 1, which hides nothing about which deposit it was.
 - Selection passes over outputs whose amount fewer than 8 others share and uses other outputs. If nothing else covers the payment, the error names the amounts.
-- HEAT is paid in bills (`HEAT_BILL_DENOMINATIONS`). What is below the smallest bill is an output of its own and is hard to spend on mainnet.
+- HEAT selection takes the largest notes first, so that a send joins few of them.
 - Ordinary sends carry a janus base from the first block that accepts it (`takes_janus_base`).
 - The scan covers miner transactions and records unlock times. Global index 0 is valid; `UNKNOWN_GLOBAL_INDEX` marks a missing one.
 - `wallet_service/reorg.rs` keeps up to 4 checkpoints, 50 blocks or more apart. If the node no longer has the last scanned block, the wallet returns to the newest checkpoint it does have, or rescans from genesis. Sends mined in replaced blocks are pending again.

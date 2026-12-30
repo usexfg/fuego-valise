@@ -3,9 +3,9 @@
 
 use fuego_crypto::ring::{check_signature, hash_to_scalar, secret_key_to_public_key};
 use fuego_sdk::limit_order::*;
+use fuego_sdk::notes::{OutputRules, LARGEST_HEAT_NOTE_AT_LAUNCH};
 use fuego_sdk::serialization::{
-    add_limit_deposit_extra, CommitmentOutputTarget, OutputTarget, TxOutput, AMOUNT_PROOF_LEN,
-    HEAT_TERM,
+    add_limit_deposit_extra, CommitmentOutputTarget, OutputTarget, TxOutput, TX_EXTRA_HEAT_DUST, HEAT_TERM,
 };
 use fuego_sdk::transaction_builder::{
     BuiltTransaction, DecoyEntry, SpendableOutput, ViewSecretKey, MINIMUM_FEE,
@@ -20,10 +20,10 @@ const SPEND_SECRET: &str = "2caefe4f2c6f96f779fd8ea2a93ab2f228234cddc4fe9cb75527
 const VIEW_PUBLIC: &str = "2347d43b44e4c1d538a9cadb1edcde52dd66d48264d44316a5d94c322ecaf8dc";
 const ADDRESS_HASH: &str = "71be58642b5fed1930fb4d4d12aafdd34795b804b53412d73237a9076bcb4c17";
 const CANCEL_AUTH: &str = "af0d3332345412f496ddc835a3a4ce3a5eb04c50f2c7c5f7c9b8659439ff6ee3";
-const OUTPUTS_HASH: &str = "e26ece219e149953f7996c8ddcf57a72e63b2ee5f479b8b2be4e547e7f8ee9a5";
-const WITHDRAW_AUTH: &str = "5e07fa78fd377275f51339b2866656fc8d22fd2dc2072f1c4e0237146d57c5d4";
+const OUTPUTS_HASH: &str = "b729cf709ae9211108510ea561ef96f29a88f1414479a7e19ff8eed61e26cbb8";
+const WITHDRAW_AUTH: &str = "577a6cb99d84345f5354a7cef777b2b6d356b3ba239fc83d5eafe6a0abe3c309";
 const CANCEL_EXTRA: &str = "0fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf543a524fd2f783d3efaee132d893a132dc107a5fb7a77cc65211d74a10ff020a2347d43b44e4c1d538a9cadb1edcde52dd66d48264d44316a5d94c322ecaf8dc000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f";
-const WITHDRAW_EXTRA: &str = "fea0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf543a524fd2f783d3efaee132d893a132dc107a5fb7a77cc65211d74a10ff020a2347d43b44e4c1d538a9cadb1edcde52dd66d48264d44316a5d94c322ecaf8dce26ece219e149953f7996c8ddcf57a72e63b2ee5f479b8b2be4e547e7f8ee9a5000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f";
+const WITHDRAW_EXTRA: &str = "fea0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf543a524fd2f783d3efaee132d893a132dc107a5fb7a77cc65211d74a10ff020a2347d43b44e4c1d538a9cadb1edcde52dd66d48264d44316a5d94c322ecaf8dcb729cf709ae9211108510ea561ef96f29a88f1414479a7e19ff8eed61e26cbb8000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f";
 const DEPOSIT_EXTRA: &str = "fb01b5b8f0fe2dd0a54cb3f243a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf71be58642b5fed1930fb4d4d12aafdd34795b804b53412d73237a9076bcb4c17";
 
 fn wallet_secret() -> [u8; 32] {
@@ -60,8 +60,6 @@ fn keys_hashes_and_extras_match_the_cpp() {
             target: OutputTarget::Commitment(CommitmentOutputTarget {
                 commit_key: [0x22; 32],
                 term: HEAT_TERM,
-                amount_commitment: [0; 32],
-                amount_proof: [0; AMOUNT_PROOF_LEN],
             }),
         },
         TxOutput { amount: 80_000, target: OutputTarget::Key([0x11; 32]) },
@@ -121,6 +119,7 @@ fn built(spend: impl FnOnce(&OrderSpend, &mut StdRng) -> BuiltTransaction) -> Bu
             fee_inputs: &[fee_input()],
             fee_decoys: &decoys,
             fee: MINIMUM_FEE,
+            largest_heat_note: LARGEST_HEAT_NOTE_AT_LAUNCH,
         },
         &mut StdRng::seed_from_u64(5),
     )
@@ -130,7 +129,29 @@ fn totals(tx: &BuiltTransaction) -> (u64, u64) {
     tx.tx.prefix.outputs.iter().fold((0, 0), |(xfg, heat), o| match o.target {
         OutputTarget::Key(_) => (xfg + o.amount, heat),
         OutputTarget::Commitment(_) => (xfg, heat + o.amount),
+        OutputTarget::Unsupported(tag) => panic!("output tag {tag}"),
     })
+}
+
+fn assert_pays(tx: &BuiltTransaction, xfg_before_fee: u64, heat: u64) {
+    let (xfg, heat_out) = totals(tx);
+    let outputs = tx.tx.prefix.outputs.len();
+    let fee = xfg_before_fee - xfg;
+    let least = OutputRules::Notes.minimum_fee(outputs);
+    let most = OutputRules::Notes.fee_to_reserve(outputs, MINIMUM_FEE);
+    assert!((least..=most).contains(&fee), "{fee} for {outputs} outputs");
+    assert_eq!(heat_out, heat);
+}
+
+#[test]
+fn a_withdraw_declares_heat_no_note_can_carry() {
+    let tx = built(|order, rng| order.withdraw(3 * COIN + 345, 7 * COIN + 34_567, rng).unwrap());
+
+    assert_pays(&tx, 4 * COIN + 345, 7 * COIN);
+    let field = order_field(&tx);
+    assert_eq!(field.len(), 193 + 9);
+    assert_eq!(field[193], TX_EXTRA_HEAT_DUST);
+    assert_eq!(field[194..], 34_567u64.to_le_bytes());
 }
 
 /// The order field: between the tx public key and the janus base that ends
@@ -146,7 +167,7 @@ fn order_field(tx: &BuiltTransaction) -> &[u8] {
 fn withdraw_pays_escrow_and_proceeds_and_signs_those_outputs() {
     let tx = built(|order, rng| order.withdraw(3 * COIN, 7 * COIN, rng).unwrap());
 
-    assert_eq!(totals(&tx), (4 * COIN - MINIMUM_FEE, 7 * COIN));
+    assert_pays(&tx, 4 * COIN, 7 * COIN);
     let field = order_field(&tx);
     let outputs_hash = limit_withdraw_outputs_hash(&tx.tx.prefix.outputs);
     assert_eq!(field[0], TX_EXTRA_LIMIT_WITHDRAW);
@@ -154,7 +175,7 @@ fn withdraw_pays_escrow_and_proceeds_and_signs_those_outputs() {
     assert!(check_signature(
         &limit_withdraw_auth_hash(&order_id(), &hex32(ADDRESS_HASH), &outputs_hash),
         &hex32(SPEND_PUBLIC),
-        &field[129..].try_into().unwrap(),
+        &field[129..193].try_into().unwrap(),
     ));
 }
 
@@ -162,7 +183,7 @@ fn withdraw_pays_escrow_and_proceeds_and_signs_those_outputs() {
 fn cancel_moves_only_the_fee() {
     let tx = built(|order, rng| order.cancel(rng).unwrap());
 
-    assert_eq!(totals(&tx), (COIN - MINIMUM_FEE, 0));
+    assert_pays(&tx, COIN, 0);
     let field = order_field(&tx);
     assert_eq!(field[0], TX_EXTRA_ORDER_CANCEL);
     assert!(check_signature(

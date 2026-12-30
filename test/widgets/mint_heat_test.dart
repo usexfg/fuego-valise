@@ -74,7 +74,7 @@ void main() {
     await _review(tester, wallet);
     expect(wallet.estimated, [1000000000]);
     expect(find.text('12.3750000 ΗΞΔŦ'), findsOneWidget);
-    expect(find.text('0.0008000 XFG'), findsOneWidget);
+    expect(find.text('from 0.0008000 XFG'), findsOneWidget);
     expect(find.text('Checked by: 1 other node'), findsOneWidget);
     expect(wallet.mints, isEmpty);
 

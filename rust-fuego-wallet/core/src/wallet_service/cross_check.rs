@@ -7,6 +7,7 @@
 
 use super::{amm_swap_net_output, isqrt128, unix_now, WalletService, COIN, HEAT_MINT_PREMIUM_BPS};
 use crate::daemon::DaemonClient;
+use fuego_sdk::notes::{SMALLEST_HEAT_NOTE, SMALLEST_XFG_NOTE};
 use fuego_sdk::transaction_builder::MAINNET_V11_HEIGHT;
 use serde::Serialize;
 use std::future::Future;
@@ -57,6 +58,11 @@ pub(super) struct NodeAnswers<T> {
 impl<T> NodeAnswers<T> {
     pub(super) fn accepted(self, accept_single_node: bool) -> Result<Self, String> {
         consent_to_single_node(self.single_node, accept_single_node).map(|()| self)
+    }
+
+    /// An estimate of a payout, which comes in whole notes.
+    fn estimate_in_notes(&self, amount: u64, smallest_note: u64) -> HearthEstimate {
+        self.estimate(amount - amount % smallest_note)
     }
 
     fn estimate(&self, amount: u64) -> HearthEstimate {
@@ -256,14 +262,16 @@ impl WalletService {
         let prices = self
             .ask_nodes(|node| async move { Ok(node.amm_quote(COIN, 0).await?.mint_output) })
             .await?;
-        Ok(prices.estimate(prices.best(|price| heat_minted(xfg_burned, *price), |heat| *heat)?))
+        let heat = prices.best(|price| heat_minted(xfg_burned, *price), |heat| *heat)?;
+        Ok(prices.estimate_in_notes(heat, SMALLEST_HEAT_NOTE))
     }
 
     pub async fn estimate_swap(&self, sells_xfg: bool, input: u64) -> Result<HearthEstimate, String> {
         let pools = self.pool_answers().await?;
         let (output, ..) =
             pools.best(|pool| Ok(swap_priced_on(sells_xfg, input, pool)), |(output, ..)| *output)?;
-        Ok(pools.estimate(output))
+        let smallest_note = if sells_xfg { SMALLEST_HEAT_NOTE } else { SMALLEST_XFG_NOTE };
+        Ok(pools.estimate_in_notes(output, smallest_note))
     }
 
     /// The XFG side of what `lp_shares` withdraw, before the network fee.
@@ -273,7 +281,7 @@ impl WalletService {
         }
         let pools = self.pool_answers().await?;
         let (xfg, _heat) = pools.best(|pool| withdrawn_from(lp_shares, pool), withdrawal_worth)?;
-        Ok(pools.estimate(xfg))
+        Ok(pools.estimate_in_notes(xfg, SMALLEST_XFG_NOTE))
     }
 
     /// The best output any pool answer gives, with that pool's reserves.
@@ -454,11 +462,8 @@ mod tests {
         })
         .await;
         let (wallet, _dir) = wallet(&remote(&poor), vec![host_port(&honest)]);
-        assert_eq!(wallet.estimate_swap(true, 10 * COIN).await.unwrap().amount, 12_359_550);
-        assert_eq!(
-            wallet.priced_swap(0, 10 * COIN, 1, false).await.unwrap(),
-            12_359_550 * 99 / 100
-        );
+        assert_eq!(wallet.estimate_swap(true, 10 * COIN).await.unwrap().amount, 12_300_000);
+        assert_eq!(wallet.priced_swap(0, 10 * COIN, 1, false).await.unwrap(), 12_200_000);
         assert_eq!(
             wallet.estimate_withdrawal(HONEST_SHARES).await.unwrap(),
             HearthEstimate { amount: 800 * COIN, other_nodes: 1, single_node: false }

@@ -58,6 +58,7 @@ class HeatMetrics {
     required this.status,
   });
 
+  /// Nodes before the v11 package report the older name of a renamed field.
   factory HeatMetrics.fromJson(Map<String, dynamic> json) {
     return HeatMetrics(
       heatSupply: _u64(json['heat_supply']),
@@ -68,15 +69,24 @@ class HeatMetrics {
       redemptionPriceDenom: _u64(json['redemption_price_denom']),
       redemptionRateNum: _u64(json['redemption_rate_num']),
       redemptionRateDenom: _u64(json['redemption_rate_denom']),
-      treasuryBalance: _u64(json['treasury_balance']),
-      treasuryCounterXfg: _u64(json['treasury_counter_xfg']),
-      swfBurnedXfgPendingHeat: _u64(json['swf_burned_xfg_pending_heat']),
+      treasuryBalance: _u64(
+        json['auntpol_balance'] ?? json['treasury_balance'],
+      ),
+      treasuryCounterXfg: _u64(
+        json['auntpol_hearth_counter_xfg'] ?? json['treasury_counter_xfg'],
+      ),
+      swfBurnedXfgPendingHeat: _u64(
+        json['pwr_burned_xfg_pending_heat'] ??
+            json['swf_burned_xfg_pending_heat'],
+      ),
       swfHeatBalance: _u64(json['swf_heat_balance']),
-      epochSwapFees: _u64(json['epoch_swap_fees']),
+      epochSwapFees: _u64(
+        json['epoch_auntpol_fees'] ?? json['epoch_swap_fees'],
+      ),
       vaultHeatCdFeePool: _u64(json['vault_heat_cd_fee_pool']),
       vaultHeatLpReserve: _u64(json['vault_heat_lp_reserve']),
       vaultHeatGeneral: _u64(json['vault_heat_general']),
-      vaultHeatSwf: _u64(json['vault_heat_swf']),
+      vaultHeatSwf: _u64(json['vault_heat_pwr'] ?? json['vault_heat_swf']),
       vaultXfgCdFeePool: _u64(json['vault_xfg_cd_fee_pool']),
       vaultXfgLpReserve: _u64(json['vault_xfg_lp_reserve']),
       vaultXfgGeneral: _u64(json['vault_xfg_general']),
@@ -254,7 +264,9 @@ class PoolInfo {
       reserveHeat: _u64(json['reserve_heat']),
       totalLpShares: _u64(json['total_lp_shares']),
       spotPrice: _u64(json['spot_price']),
-      epochSwapFees: _u64(json['epoch_swap_fees']),
+      epochSwapFees: _u64(
+        json['epoch_auntpol_fees'] ?? json['epoch_swap_fees'],
+      ),
       hearthTwap: _u64(json['hearth_twap']),
       status: json['status'] as String? ?? '',
     );

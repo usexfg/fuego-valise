@@ -1,5 +1,33 @@
 # CHANGELOG.agent.md
 
+## [2026-12-29] Wallet speaks the V11 package format
+
+Built against suite `claude/v11-pq-package` at `a07c9a0`. The submodule pin is unchanged, so this must not merge before the pin holds the package: a node without it refuses these transactions.
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| V11-1 | HEAT, LP and pool outputs use the package's note output (tag `0x8` with a scheme byte). Kinds the wallet cannot own are skipped in place, so output positions and global indices stay right. Byte vectors come from the package's own C++ serializer, and its parser accepts what the SDK builds. | claude | 2026-12-29 | DONE |
+| V11-2 | XFG and HEAT amounts are paid in notes. Every builder settles change and fee together: 1000 atoms per output, 8000 at least. Ordinary sends switch 180 blocks before the mainnet fork. | claude | 2026-12-29 | DONE |
+| V11-3 | Mints make at least 16 notes and favour amounts the chain lacks. HEAT notes above 10 open one size at a time. | claude | 2026-12-30 | DONE |
+| V11-4 | Swaps, liquidity and mint declare whole notes. Their estimates and the app's figures are rounded the same way. HEAT finer than 0.01 is refused before the PIN. | claude | 2026-12-30 | DONE |
+| V11-5 | Liquidity can be added and withdrawn on mainnet without 8 equal LP outputs (replaces HEARTH-6d): the V11 ring rule accepts a lone output. Such a withdrawal shows which deposit it spends. | claude | 2026-12-30 | DONE |
+| V11-6 | An order withdrawal gives HEAT below the smallest note to the reserve through extra tag `0x10`. | claude | 2026-12-30 | DONE |
+| V11-7 | HEAT sends take the largest notes first. A 3.05 HEAT send joined about 35 notes before. | claude | 2026-12-30 | DONE |
+| V11-8 | The app shows Hearth, mint and HEAT send fees as "from 0.0008 XFG", keeps 0.03 XFG back on Max, labels a HEAT sale's proceeds "before fee", and reads renamed node fields under both names. walletd forwards `/get_auntpol_info`. | claude | 2026-12-30 | DONE |
+
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | 0 errors / 0 warnings |
+| `dart format` (changed files) | clean |
+| `flutter test` | 244/244 passed |
+| `cargo test --workspace` | 213 passed, 1 failed (`a_configured_token_gates_every_call`, failing since `6a81abe`), 3 ignored; those 3 (`fuegod_wire`) pass against the V11 node |
+| Mutation check | 14 deliberate breaks, each fails a test. Two survived at first and got tests |
+| Private testnet, V11 package node | mined: two mints, XFG send, HEAT send, swaps both ways, liquidity add, withdrawal of the only LP output (ring of 1), sell order placed, filled, cancelled and withdrawn. 24,477,909 atoms of HEAT proceeds paid 24,400,000 and left 77,909 through tag `0x10` |
+| Guardian review | 1 finding, fixed: builder totals could wrap on absurd amounts from a node. No open finding |
+| Sign-off | claude |
+
+Open: holding a HEAT send until its amounts are well mixed needs a node RPC that does not exist. LP and limit-order outputs change again when suite wires its positions. A remote node can overstate how many HEAT notes exist and so open larger notes early; that costs privacy, not funds.
+
 ## [2026-12-28] walletd sends privately, spends everything it owns and shows it
 
 | # | Task | Owner | Date | Status |

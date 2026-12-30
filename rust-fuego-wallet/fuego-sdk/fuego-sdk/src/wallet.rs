@@ -1,4 +1,5 @@
 use crate::error::{Result, SdkError};
+use crate::notes::{OutputRules, SendRules};
 use crate::scanner::{
     CommitmentEntry, HistoryEntry, OutputOwner, ScannerStateSnapshot, UtxoEntry, UtxoScanner,
     WalletKeys,
@@ -91,9 +92,10 @@ impl Wallet {
         &self,
         total_needed: u64,
         scarce: &std::collections::HashSet<u64>,
+        rules: OutputRules,
         rng: &mut impl rand::RngCore,
     ) -> Result<Vec<UtxoEntry>> {
-        self.scanner.select_for_send(total_needed, scarce, rng)
+        self.scanner.select_for_send(total_needed, scarce, rules, rng)
     }
 
     pub fn build_with_selection(
@@ -103,11 +105,11 @@ impl Wallet {
         fee: u64,
         mixin: usize,
         decoys: &[Vec<DecoyEntry>],
-        janus_base: bool,
+        rules: SendRules,
         rng: &mut impl rand::RngCore,
     ) -> Result<BuiltTransaction> {
         self.scanner
-            .build_with_selection(selected, destinations, fee, mixin, decoys, janus_base, rng)
+            .build_with_selection(selected, destinations, fee, mixin, decoys, rules, rng)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -119,7 +121,7 @@ impl Wallet {
         mixin: usize,
         decoys: &[Vec<DecoyEntry>],
         unlock_time: u64,
-        janus_base: bool,
+        rules: SendRules,
         rng: &mut impl rand::RngCore,
     ) -> Result<BuiltTransaction> {
         self.scanner.build_with_selection_ext(
@@ -129,7 +131,7 @@ impl Wallet {
             mixin,
             decoys,
             unlock_time,
-            janus_base,
+            rules,
             rng,
         )
     }

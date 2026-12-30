@@ -1,12 +1,12 @@
 use crate::error::{Result, SdkError};
+use crate::notes::{OutputRules, SendRules};
 use crate::serialization::{
     parse_extra_pubkey, CommitmentSpendInput, OutputTarget, TransactionPrefix, TxInput, DEPOSIT_TERM_LP,
     HEAT_TERM,
 };
 use crate::transaction_builder::{
-    build_transaction as build_signed_transaction, compute_change, select_inputs,
+    build_transaction as build_signed_transaction, checked_total, select_inputs,
     BuildDestination, BuiltTransaction, DecoyEntry, SpendableOutput, ViewSecretKey,
-    DEFAULT_DUST_THRESHOLD,
 };
 use crate::types::{Address, Balance};
 use crate::vault::WalletVault;
@@ -545,6 +545,7 @@ impl UtxoScanner {
             let image = match input {
                 TxInput::Key(k) => &k.key_image,
                 TxInput::CommitmentSpend(c) => &c.key_image,
+                TxInput::Unsupported(_) => continue,
             };
             if let Some(idx) = state
                 .utxos
@@ -662,6 +663,7 @@ impl UtxoScanner {
                     });
                     received += output.amount;
                 }
+                OutputTarget::Unsupported(_) => {}
                 OutputTarget::Commitment(commit) => {
                     // Owner-bound only: recover which registered spend key produced
                     // this output, then derive the scalar with that key's secret.
@@ -834,6 +836,7 @@ impl UtxoScanner {
         &self,
         total_needed: u64,
         scarce: &HashSet<u64>,
+        rules: OutputRules,
         rng: &mut impl rand::RngCore,
     ) -> Result<Vec<UtxoEntry>> {
         let state = self.state.read().unwrap();
@@ -847,9 +850,9 @@ impl UtxoScanner {
         let common: Vec<SpendableOutput> =
             spendable.iter().filter(|o| is_common_amount(o.amount)).cloned().collect();
         let (mut selected, mut found) =
-            select_inputs(&common, total_needed, DEFAULT_DUST_THRESHOLD, rng);
+            select_inputs(&common, total_needed, rules.dust_threshold(), rng);
         if found < total_needed {
-            (selected, found) = select_inputs(&spendable, total_needed, DEFAULT_DUST_THRESHOLD, rng);
+            (selected, found) = select_inputs(&spendable, total_needed, rules.dust_threshold(), rng);
         }
         if found < total_needed {
             return Err(SdkError::InsufficientFunds {
@@ -876,10 +879,10 @@ impl UtxoScanner {
         fee: u64,
         mixin: usize,
         decoys: &[Vec<DecoyEntry>],
-        janus_base: bool,
+        rules: SendRules,
         rng: &mut impl rand::RngCore,
     ) -> Result<BuiltTransaction> {
-        self.build_with_selection_ext(selected, destinations, fee, mixin, decoys, 0, janus_base, rng)
+        self.build_with_selection_ext(selected, destinations, fee, mixin, decoys, 0, rules, rng)
     }
 
     /// Like build_with_selection, with an unlock_time.
@@ -892,53 +895,30 @@ impl UtxoScanner {
         mixin: usize,
         decoys: &[Vec<DecoyEntry>],
         unlock_time: u64,
-        janus_base: bool,
+        rules: SendRules,
         rng: &mut impl rand::RngCore,
     ) -> Result<BuiltTransaction> {
         let keys = self.wallet_keys();
 
-        let dests_amount: u64 = destinations.iter().map(|(_, a)| *a).sum();
-        let found: u64 = selected.iter().map(|u| u.amount).sum();
-        let (change_chunks, dust) =
-            compute_change(found, dests_amount, fee, DEFAULT_DUST_THRESHOLD)?;
-
-        // Change returns to the primary wallet keys (same keys regardless of
-        // network prefix).
-        let change_spend = keys.spend_public;
-        let change_view = keys.view_public;
-
-        let mut dests: Vec<BuildDestination> =
-            Vec::with_capacity(destinations.len() + change_chunks.len() + 1);
+        let mut dests = Vec::new();
         for (addr, amount) in destinations {
-            let (spend_pub, view_pub) = match fuego_crypto::parse_address(&addr.0) {
-                Some(k) => k,
-                None => {
-                    return Err(SdkError::Crypto(format!(
-                        "invalid destination address: {}",
-                        addr.0
-                    )))
-                }
-            };
-            dests.push(BuildDestination {
-                amount: *amount,
-                spend_pub,
-                view_pub,
-            });
+            let (spend_pub, view_pub) = fuego_crypto::parse_address(&addr.0).ok_or_else(|| {
+                SdkError::Crypto(format!("invalid destination address: {}", addr.0))
+            })?;
+            let notes = rules.outputs.payment(*amount)?;
+            dests.extend(notes.into_iter().map(|amount| BuildDestination { amount, spend_pub, view_pub }));
         }
-        for chunk in change_chunks {
-            dests.push(BuildDestination {
-                amount: chunk,
-                spend_pub: change_spend,
-                view_pub: change_view,
-            });
-        }
-        if dust > 0 {
-            dests.push(BuildDestination {
-                amount: dust,
-                spend_pub: change_spend,
-                view_pub: change_view,
-            });
-        }
+        let paid = checked_total(dests.iter().map(|d| d.amount))?;
+        let found = checked_total(selected.iter().map(|u| u.amount))?;
+        let available = found
+            .checked_sub(paid)
+            .ok_or(SdkError::InsufficientFunds { need: paid, have: found })?;
+        let change = rules.outputs.settle_change(available, dests.len(), fee)?;
+        dests.extend(change.amounts.into_iter().map(|amount| BuildDestination {
+            amount,
+            spend_pub: keys.spend_public,
+            view_pub: keys.view_public,
+        }));
 
         let inputs: Vec<SpendableOutput> = selected.iter().map(|u| u.into()).collect();
         let inputs = crate::transaction_builder::prepare_inputs(inputs);
@@ -956,11 +936,11 @@ impl UtxoScanner {
             &inputs,
             &dests,
             &keys.view_secret,
-            fee,
+            change.fee,
             mixin,
             &decoys_sorted,
             unlock_time,
-            janus_base,
+            rules.janus_base,
             rng,
         )
     }
@@ -1077,8 +1057,6 @@ mod subaddress_tests {
                 target: OutputTarget::Commitment(crate::serialization::CommitmentOutputTarget {
                     commit_key,
                     term: crate::serialization::HEAT_TERM,
-                    amount_commitment: [0u8; 32],
-                    amount_proof: [0u8; crate::serialization::AMOUNT_PROOF_LEN],
                 }),
             }],
             extra,
@@ -1128,7 +1106,7 @@ mod subaddress_tests {
         s.scan_tx_prefix(&[1; 32], &pay(&keys.spend_public, &keys.view_public, 7, 50_000_000), 10).unwrap();
         s.attach_global_indices(&[1; 32], &[5]);
         let image = s.utxos()[0].key_image;
-        let selectable = || s.select_for_send(50_000_000, &HashSet::new(), &mut rand::thread_rng()).is_ok();
+        let selectable = || s.select_for_send(50_000_000, &HashSet::new(), OutputRules::Notes, &mut rand::thread_rng()).is_ok();
 
         s.reserve_pending(&[image]);
         assert!(!selectable());

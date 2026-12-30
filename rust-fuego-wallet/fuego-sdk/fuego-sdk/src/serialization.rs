@@ -67,11 +67,14 @@ const TX_INPUT_TAG_BASE: u8 = 0xff;
 pub const TX_INPUT_TAG_KEY: u8 = 0x02;
 pub const TX_INPUT_TAG_COMMITMENT_SPEND: u8 = 0x04;
 pub const TX_OUTPUT_TAG_KEY: u8 = 0x02;
-pub const TX_OUTPUT_TAG_COMMITMENT: u8 = 0x04;
+pub const TX_OUTPUT_TAG_NOTE: u8 = 0x08;
+/// CryptoTypes.h SIGNATURE_SCHEME_ED25519, the only output scheme fuegod accepts.
+const SIGNATURE_SCHEME_ED25519: u8 = 1;
 pub const TX_EXTRA_TAG_PADDING: u8 = 0x00;
 pub const TX_EXTRA_TAG_PUBKEY: u8 = 0x01;
 pub const TX_EXTRA_TAG_NONCE: u8 = 0x02;
 const TX_EXTRA_TAG_MERGE_MINING: u8 = 0x03;
+pub const TX_EXTRA_HEAT_DUST: u8 = 0x10;
 pub const TX_EXTRA_HEAT_MINT_AUTH: u8 = 0xF5;
 pub const TX_EXTRA_AMM_SWAP_AUTH: u8 = 0xF6;
 pub const TX_EXTRA_AMM_LP_ADD_AUTH: u8 = 0xF7;
@@ -96,9 +99,6 @@ pub const DEPOSIT_TERM_POOL_XFG: u32 = 0x504F_4C58;
 /// DEPOSIT_TERM_POOL_HEAT (CryptoNoteConfig.h): 'POLH' — pool receives HEAT.
 pub const DEPOSIT_TERM_POOL_HEAT: u32 = 0x504F_4C48;
 
-/// MembershipProof size: FUEGO_MEMBERSHIP_N(4) * 2 scalars * 32 bytes.
-pub const AMOUNT_PROOF_LEN: usize = 256;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyInput {
     pub amount: u64,
@@ -122,6 +122,8 @@ pub struct CommitmentSpendInput {
 pub enum TxInput {
     Key(KeyInput),
     CommitmentSpend(CommitmentSpendInput),
+    /// An input kind no wallet output is spent by, known only by its tag.
+    Unsupported(u8),
 }
 
 impl TxInput {
@@ -129,25 +131,25 @@ impl TxInput {
         match self {
             TxInput::Key(k) => k.amount,
             TxInput::CommitmentSpend(c) => c.amount,
+            TxInput::Unsupported(_) => 0,
         }
     }
 }
 
+/// suite `TransactionOutputNote`: HEAT, LP shares, pool escrow or a CD, by `term`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CommitmentOutputTarget {
     pub commit_key: [u8; 32],
     pub term: u32,
-    /// Pedersen C = amount*H + mask*G. The current wallet scheme leaves this
-    /// zero (the daemon does not validate it); zero-filled deterministically.
-    pub amount_commitment: [u8; 32],
-    /// MembershipProof pod (256 bytes), zero-filled by the wallet.
-    pub amount_proof: [u8; AMOUNT_PROOF_LEN],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OutputTarget {
     Key([u8; 32]),
     Commitment(CommitmentOutputTarget),
+    /// An output kind no wallet owns, known only by its tag. It keeps its place
+    /// because keys and global indices go by position.
+    Unsupported(u8),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -261,6 +263,7 @@ fn serialize_inputs_into(inputs: &[TxInput], out: &mut Vec<u8>) {
                 out.extend_from_slice(&c.key_image);
                 write_varint(c.claimed_interest, out);
             }
+            TxInput::Unsupported(tag) => unreachable!("input tag 0x{tag:02x} is only ever read"),
         }
     }
 }
@@ -275,12 +278,12 @@ fn serialize_outputs_into(outputs: &[TxOutput], out: &mut Vec<u8>) {
                 out.extend_from_slice(key);
             }
             OutputTarget::Commitment(c) => {
-                out.push(TX_OUTPUT_TAG_COMMITMENT);
+                out.push(TX_OUTPUT_TAG_NOTE);
+                out.push(SIGNATURE_SCHEME_ED25519);
                 out.extend_from_slice(&c.commit_key);
                 write_varint(c.term as u64, out);
-                out.extend_from_slice(&c.amount_commitment);
-                out.extend_from_slice(&c.amount_proof);
             }
+            OutputTarget::Unsupported(tag) => unreachable!("output tag 0x{tag:02x} is only ever read"),
         }
     }
 }
@@ -366,21 +369,16 @@ fn read_output_at(data: &[u8], pos: &mut usize) -> Result<TxOutput, Serializatio
             amount,
             target: OutputTarget::Key(read_key(data, pos)?),
         }),
-        TX_OUTPUT_TAG_COMMITMENT => {
+        TX_OUTPUT_TAG_NOTE => {
+            let scheme = read_bytes(data, pos, 1)?[0];
+            if scheme != SIGNATURE_SCHEME_ED25519 {
+                return Err(SerializationError(format!("unknown output scheme {scheme}")));
+            }
             let commit_key = read_key(data, pos)?;
             let term = read_u32_varint(data, pos)?;
-            let mut amount_commitment = [0u8; 32];
-            amount_commitment.copy_from_slice(read_bytes(data, pos, 32)?);
-            let mut amount_proof = [0u8; AMOUNT_PROOF_LEN];
-            amount_proof.copy_from_slice(read_bytes(data, pos, AMOUNT_PROOF_LEN)?);
             Ok(TxOutput {
                 amount,
-                target: OutputTarget::Commitment(CommitmentOutputTarget {
-                    commit_key,
-                    term,
-                    amount_commitment,
-                    amount_proof,
-                }),
+                target: OutputTarget::Commitment(CommitmentOutputTarget { commit_key, term }),
             })
         }
         other => Err(SerializationError(format!(
@@ -391,8 +389,8 @@ fn read_output_at(data: &[u8], pos: &mut usize) -> Result<TxOutput, Serializatio
 }
 
 /// Parse a transaction prefix from its serialized form. Only Key /
-/// CommitmentSpend inputs and Key / Commitment outputs are accepted (the
-/// chain carries no other types today); an unknown tag is an error.
+/// CommitmentSpend inputs and Key / Commitment outputs are accepted; an unknown
+/// tag is an error, since its length is unknown.
 pub fn parse_prefix(data: &[u8]) -> Result<TransactionPrefix, SerializationError> {
     let mut pos = 0usize;
     let prefix = parse_prefix_at(data, &mut pos)?;
@@ -602,6 +600,13 @@ pub fn add_heat_mint_auth_extra(extra: &mut Vec<u8>, xfg_burned: u64, heat_minte
 /// TransactionExtra.cpp addHeatSendAuthToExtra: 0xF9 || heatAmount u64 LE.
 pub fn add_heat_send_auth_extra(extra: &mut Vec<u8>, heat_amount: u64) {
     extra.push(TX_EXTRA_HEAT_SEND_AUTH);
+    extra.extend_from_slice(&heat_amount.to_le_bytes());
+}
+
+/// TransactionExtra.cpp addHeatDustToExtra: 0x10 || amountHeat u64 LE. HEAT below
+/// the smallest note, given to the AuntPoLHearth reserve. Not valid on a mint.
+pub fn add_heat_dust_extra(extra: &mut Vec<u8>, heat_amount: u64) {
+    extra.push(TX_EXTRA_HEAT_DUST);
     extra.extend_from_slice(&heat_amount.to_le_bytes());
 }
 
@@ -912,8 +917,6 @@ fn write_portable_size(value: usize, out: &mut Vec<u8>) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TxPrefixInfo {
     pub tx_hash: [u8; 32],
-    /// Serialized TransactionPrefix blob.
-    pub tx_prefix: Vec<u8>,
     /// Parsed prefix (populated by parse_query_blocks_lite_response).
     pub parsed: TransactionPrefix,
 }
@@ -1216,70 +1219,47 @@ fn kv_offsets(object: &BTreeMap<String, KvValue>) -> Result<Vec<u32>, Serializat
 
 fn parse_kv_input(object: &BTreeMap<String, KvValue>) -> Result<TxInput, SerializationError> {
     let tag = kv_tag(object, &["type"])?;
+    if tag != TX_INPUT_TAG_KEY && tag != TX_INPUT_TAG_COMMITMENT_SPEND {
+        return Ok(TxInput::Unsupported(tag));
+    }
     let value = kv_object(object, &["value"])?;
     let amount = kv_u64(value, &["amount"]).unwrap_or(0);
     let offsets = kv_offsets(value).unwrap_or_default();
-    let key_image = kv_fixed_bytes(value, &["k_image"], 32)
-        .unwrap_or_else(|_| vec![0; 32])
+    let key_image = kv_fixed_bytes(value, &["k_image"], 32)?
         .try_into()
         .map_err(|_| SerializationError("invalid key image".into()))?;
-    match tag {
-        0x02 => Ok(TxInput::Key(KeyInput {
-            amount,
-            offsets,
-            key_image,
-        })),
-        _ => Ok(TxInput::CommitmentSpend(CommitmentSpendInput {
-            amount,
-            offsets,
-            key_image,
-            claimed_interest: kv_u64(value, &["claimed_interest"]).unwrap_or(0),
-        })),
+    if tag == TX_INPUT_TAG_KEY {
+        return Ok(TxInput::Key(KeyInput { amount, offsets, key_image }));
     }
+    Ok(TxInput::CommitmentSpend(CommitmentSpendInput {
+        amount,
+        offsets,
+        key_image,
+        claimed_interest: kv_u64(value, &["claimed_interest"]).unwrap_or(0),
+    }))
 }
 
 fn parse_kv_output(object: &BTreeMap<String, KvValue>) -> Result<TxOutput, SerializationError> {
     let amount = kv_u64(object, &["amount"]).unwrap_or(0);
     let target = kv_object(object, &["target"])?;
-    let data = kv_object(target, &["data"])?;
     let tag = kv_tag(target, &["type"])?;
+    let data = || kv_object(target, &["data"]);
+    let output_key = || -> Result<[u8; 32], SerializationError> {
+        kv_fixed_bytes(data()?, &["key"], 32)?
+            .try_into()
+            .map_err(|_| SerializationError("invalid output key".into()))
+    };
     let target = match tag {
-        0x02 => OutputTarget::Key(
-            kv_fixed_bytes(data, &["key"], 32)?
-                .try_into()
-                .map_err(|_| SerializationError("invalid output key".into()))?,
-        ),
-        0x04 => OutputTarget::Commitment(CommitmentOutputTarget {
-            commit_key: kv_fixed_bytes(data, &["key"], 32)?
-                .try_into()
-                .map_err(|_| SerializationError("invalid commitment key".into()))?,
-            term: kv_u64(data, &["term"]).unwrap_or(0) as u32,
-            amount_commitment: kv_fixed_bytes(data, &["amount_commitment"], 32)
-                .unwrap_or_else(|_| vec![0; 32])
-                .try_into()
-                .map_err(|_| SerializationError("invalid commitment".into()))?,
-            amount_proof: kv_fixed_bytes(data, &["amount_proof"], AMOUNT_PROOF_LEN)
-                .unwrap_or_else(|_| vec![0; AMOUNT_PROOF_LEN])
-                .try_into()
-                .map_err(|_| SerializationError("invalid amount proof".into()))?,
-        }),
-        // Unified outputs carry the same stealth/commitment material needed by
-        // the scanner. Map them to the existing commitment representation.
-        0x05 => OutputTarget::Commitment(CommitmentOutputTarget {
-            commit_key: kv_fixed_bytes(data, &["key"], 32)?
-                .try_into()
-                .map_err(|_| SerializationError("invalid unified key".into()))?,
-            term: kv_u64(data, &["term"]).unwrap_or(0) as u32,
-            amount_commitment: kv_fixed_bytes(data, &["commitment"], 32)
-                .unwrap_or_else(|_| vec![0; 32])
-                .try_into()
-                .map_err(|_| SerializationError("invalid unified commitment".into()))?,
-            amount_proof: kv_fixed_bytes(data, &["proof"], AMOUNT_PROOF_LEN)
-                .unwrap_or_else(|_| vec![0; AMOUNT_PROOF_LEN])
-                .try_into()
-                .map_err(|_| SerializationError("invalid unified proof".into()))?,
-        }),
-        _ => OutputTarget::Key([0; 32]),
+        TX_OUTPUT_TAG_KEY => OutputTarget::Key(output_key()?),
+        TX_OUTPUT_TAG_NOTE if kv_tag(data()?, &["scheme"])? == SIGNATURE_SCHEME_ED25519 => {
+            let term = kv_u64(data()?, &["term"])?;
+            OutputTarget::Commitment(CommitmentOutputTarget {
+                commit_key: output_key()?,
+                term: u32::try_from(term)
+                    .map_err(|_| SerializationError("output term exceeds u32".into()))?,
+            })
+        }
+        _ => OutputTarget::Unsupported(tag),
     };
     Ok(TxOutput { amount, target })
 }
@@ -1358,7 +1338,6 @@ fn parse_kv_query_blocks_lite_response(
                 tx_hash: kv_fixed_bytes(tx_value, &["txHash"], 32)?
                     .try_into()
                     .map_err(|_| SerializationError("invalid transaction hash".into()))?,
-                tx_prefix: serialize_prefix(&parsed),
                 parsed,
             });
         }

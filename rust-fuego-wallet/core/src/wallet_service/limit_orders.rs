@@ -2,6 +2,7 @@
 //! (`fuego_sdk::limit_order`), so the chain never links it to the wallet.
 
 use fuego_sdk::limit_order::{derive_limit_order_keys, is_own_limit_order, OrderDeposit, OrderSpend};
+use fuego_sdk::notes::{split_heat, OutputRules};
 use fuego_sdk::scanner::WalletKeys;
 use fuego_sdk::transaction_builder::{
     build_place_order_transaction, BuiltTransaction, DecoyEntry, SpendableOutput,
@@ -9,7 +10,7 @@ use fuego_sdk::transaction_builder::{
 };
 use rand::{rngs::ThreadRng, RngCore};
 
-use super::{WalletService, XfgSelection, RING_MIXIN};
+use super::{WalletService, XfgNeed, XfgSelection, RING_MIXIN};
 use crate::daemon::LimitOrder;
 
 const COIN: u64 = 10_000_000;
@@ -70,8 +71,8 @@ pub(super) struct FeeInputs {
 }
 
 impl WalletService {
-    pub(super) async fn xfg_inputs(&self, amount: u64) -> Result<FeeInputs, String> {
-        let XfgSelection { selected, decoys } = self.select_xfg(amount, RING_MIXIN).await?;
+    pub(super) async fn xfg_inputs(&self, need: &XfgNeed) -> Result<FeeInputs, String> {
+        let XfgSelection { selected, decoys } = self.select_xfg(need, RING_MIXIN, OutputRules::Notes).await?;
         Ok(FeeInputs {
             decoys,
             key_images: selected.iter().map(|u| u.key_image).collect(),
@@ -97,8 +98,8 @@ impl WalletService {
             return Err("price must be a positive multiple of 0.00001".into());
         }
         let expiry = order_expiry(self.daemon.next_block_height().await?, ttl_blocks)?;
-        let needed = amount.checked_add(MINIMUM_FEE).ok_or("amount overflow")?;
-        let funding = self.xfg_inputs(needed).await?;
+        let escrow_output = 1;
+        let funding = self.xfg_inputs(&XfgNeed::hearth(amount, escrow_output)).await?;
 
         let keys = self.wallet.lock().unwrap().wallet_keys();
         let order_id = new_order_id();
@@ -110,7 +111,6 @@ impl WalletService {
         let built = build_place_order_transaction(
             &funding.inputs,
             &funding.decoys,
-            RING_MIXIN,
             side,
             amount,
             target_price,
@@ -163,9 +163,12 @@ impl WalletService {
     async fn spend_order(
         &self,
         order: &LimitOrder,
+        heat_payout: u64,
         build: impl FnOnce(&OrderSpend, &mut ThreadRng) -> fuego_sdk::Result<BuiltTransaction>,
     ) -> Result<String, String> {
-        let funding = self.xfg_inputs(MINIMUM_FEE).await?;
+        let largest_heat_note = self.largest_open_heat_note().await?;
+        let (heat_notes, _dust) = split_heat(heat_payout, largest_heat_note).map_err(|e| e.to_string())?;
+        let funding = self.xfg_inputs(&XfgNeed::hearth(0, heat_notes.len())).await?;
         let keys: WalletKeys = self.wallet.lock().unwrap().wallet_keys();
         let built = build(
             &OrderSpend {
@@ -177,6 +180,7 @@ impl WalletService {
                 fee_inputs: &funding.inputs,
                 fee_decoys: &funding.decoys,
                 fee: MINIMUM_FEE,
+                largest_heat_note,
             },
             &mut rand::thread_rng(),
         )
@@ -189,7 +193,7 @@ impl WalletService {
         if !order.resting {
             return Err("order is no longer filling; withdraw it instead".into());
         }
-        self.spend_order(&order, |spend, rng| spend.cancel(rng)).await
+        self.spend_order(&order, 0, |spend, rng| spend.cancel(rng)).await
     }
 
     /// Refuses a node's figures that would leave escrow behind for the miner.
@@ -218,7 +222,7 @@ impl WalletService {
             return Err("nothing to withdraw".into());
         }
         self.ensure_escrow_is_whole(&order)?;
-        self.spend_order(&order, |spend, rng| spend.withdraw(xfg, heat, rng)).await
+        self.spend_order(&order, heat, |spend, rng| spend.withdraw(xfg, heat, rng)).await
     }
 }
 

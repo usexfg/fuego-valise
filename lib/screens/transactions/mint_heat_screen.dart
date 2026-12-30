@@ -104,11 +104,11 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
             children: [
               _confirmRow('You burn', '${formatHearthAmount(xfgBurned)} XFG'),
               const SizedBox(height: 8),
-              _confirmRow('Network fee', '${formatHearthAmount(txFee)} XFG'),
+              _confirmRow('Network fee', networkFeeText),
               const Divider(color: AppTheme.textMuted),
               _confirmRow(
                 'Total XFG',
-                '${formatHearthAmount(xfgBurned + txFee)} XFG',
+                'from ${formatHearthAmount(xfgBurned + txFee)} XFG',
                 bold: true,
               ),
               const SizedBox(height: 16),
@@ -382,7 +382,7 @@ class _MintHeatScreenState extends State<MintHeatScreen> {
   void _setMaxAmount() {
     final state = context.read<WalletCubit>().state;
     _amountController.text = formatHearthAmount(
-      max(0, state.unlockedBalance - txFee),
+      max(0, state.unlockedBalance - networkFeeReserve),
     );
   }
 

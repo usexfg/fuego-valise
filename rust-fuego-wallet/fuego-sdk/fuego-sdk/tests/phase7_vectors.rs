@@ -8,10 +8,11 @@ use fuego_crypto::ring::{
     adapt_signature, check_adaptor_signature, derive_commitment_keys, derive_deposit_secret,
     extract_adaptor_secret, generate_afk_lock_data,
 };
+use fuego_sdk::notes::{split_mint, OutputRules, HEAT_NOTES, LARGEST_HEAT_NOTE_AT_LAUNCH, XFG_NOTES};
 use fuego_sdk::serialization::{serialize_tx, OutputTarget, TxInput, HEAT_TERM};
 use fuego_sdk::transaction_builder::{
     build_commitment_spend_transaction, build_commitment_spend_xfg_fee_transaction,
-    build_mint_transaction, decompose_heat_into_bills, BuildCommitmentDestination, BuildDestination,
+    build_mint_transaction, BuildCommitmentDestination, BuildDestination,
     CommitmentDeposit, DecoyEntry, SpendableOutput, ViewSecretKey, MINIMUM_FEE,
 };
 use rand::rngs::StdRng;
@@ -165,8 +166,7 @@ fn heat_mint_transaction() {
         let xfg_burned = 3_000_000u64;
         let heat_minted = 1_500_000_000u64; // 150 HEAT
         let fee = MINIMUM_FEE;
-        let found: u64 = inputs.iter().map(|i| i.amount).sum();
-        let change = found - xfg_burned - fee;
+        let heat_notes = split_mint(heat_minted, LARGEST_HEAT_NOTE_AT_LAUNCH, &Default::default()).unwrap();
 
         let mixin = 2;
         let decoys: Vec<Vec<DecoyEntry>> = inputs
@@ -183,8 +183,7 @@ fn heat_mint_transaction() {
             &decoys,
             mixin,
             xfg_burned,
-            heat_minted,
-            change,
+            &heat_notes,
             &ViewSecretKey::new(view_sec),
             (&spend_pub, &view_pub),
             fee,
@@ -194,7 +193,6 @@ fn heat_mint_transaction() {
 
         // Structure.
         assert_eq!(built.tx.prefix.version, 2);
-        let bills = decompose_heat_into_bills(heat_minted);
         let heat_sum: u64 = built
             .tx
             .prefix
@@ -206,7 +204,10 @@ fn heat_mint_transaction() {
             })
             .sum();
         assert_eq!(heat_sum, heat_minted, "minted HEAT must equal outputs");
-        assert_eq!(heat_sum, bills.iter().sum::<u64>());
+        for output in &built.tx.prefix.outputs {
+            let notes: &[u64] = if matches!(output.target, OutputTarget::Key(_)) { &XFG_NOTES } else { &HEAT_NOTES };
+            assert!(notes.contains(&output.amount), "{}", output.amount);
+        }
 
         // XFG conservation (daemon per-asset check): in.xfg >= out.xfg + fee,
         // the difference is the burn that mints the HEAT outputs.
@@ -221,8 +222,10 @@ fn heat_mint_transaction() {
             })
             .sum();
         let in_sum: u64 = built.tx.prefix.inputs.iter().map(|i| i.amount()).sum();
-        assert!(in_sum >= xfg_out + fee, "XFG must cover outputs + fee");
-        assert_eq!(in_sum - xfg_out - fee, xfg_burned, "burn must be exact");
+        let paid_fee = in_sum - xfg_out - xfg_burned;
+        let least = OutputRules::Notes.minimum_fee(built.tx.prefix.outputs.len());
+        let most = OutputRules::Notes.fee_to_reserve(heat_notes.len(), fee);
+        assert!((least..=most).contains(&paid_fee), "{paid_fee}");
 
         // Auth extra: 0xF5 || xfgBurned LE || heatMinted LE.
         let extra = &built.tx.prefix.extra;
@@ -425,8 +428,7 @@ fn print_cross_language_artifacts() {
             &decoys,
             mixin,
             3_000_000,
-            1_500_000_000,
-            7_000_000 - 3_000_000 - MINIMUM_FEE,
+            &split_mint(1_500_000_000, LARGEST_HEAT_NOTE_AT_LAUNCH, &Default::default()).unwrap(),
             &ViewSecretKey::new(view_sec),
             (&spend_pub, &view_pub),
             MINIMUM_FEE,
@@ -438,7 +440,7 @@ fn print_cross_language_artifacts() {
         // roundtrip byte-identical, hash matches. Pinned for CI.
         assert_eq!(
             hex::encode(built.tx_hash),
-            "3be9b1ef747a1e2f73a61bdbe8d2c5a91cd798a35ca24adb08699808c7b8ca50"
+            "e74412093e1d03c788aab0ef403b90c45872bd80313492c06dd9d4d111b4193e"
         );
 
         // Commitment-spend artifact.
@@ -757,7 +759,7 @@ fn heat_send_recipient_view_key() {
         println!("HEAT_SEND_TX {}", hex::encode(&built.serialized));
         assert_eq!(
             hex::encode(fuego_crypto::cn_fast_hash(&fuego_sdk::serialization::serialize_tx(&built.tx))),
-            "e39df4767d0709eeccec6cf5b556b0478f9e3d066429f5521121b6cd04f7729d",
+            "5c2b2c1c3ffb227ed0f2a059603c76de7bd3da66aa8ac11213b98643acf9ec61",
             "heat-send tx hash must match C++ parseAndValidate roundtrip"
         );
 
@@ -870,7 +872,7 @@ fn heat_send_pays_fee_in_xfg() {
         // it byte for byte and gives this hash.
         assert_eq!(
             hex::encode(built.tx_hash),
-            "20564cba86bdec57e399bac735e5674d23cc2655baee5b8a20ef24806cd1c3ca"
+            "f4fef63fe046ed10412fe3e793e72e8c675b554222ce98a35eac42c0a1660216"
         );
     }
 

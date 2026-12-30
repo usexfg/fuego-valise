@@ -32,12 +32,20 @@ const int avgBlockTime = 480;
 /// transaction that was sent as failed.
 const Duration walletdSpendTimeout = Duration(minutes: 2);
 
-/// Default transaction fee in atomic units.
+/// Least network fee of a transaction, in XFG atomic units. From v11 the fee is
+/// 1000 atoms per output where that is more, and walletd settles it.
 const int txFee = 8000;
 
-/// Network fee of a ΗΞΔŦ send, in XFG atomic units. ΗΞΔŦ cannot pay it:
-/// consensus wants ΗΞΔŦ in to equal ΗΞΔŦ out.
-const int heatSendFeeXfgAtomic = 8000;
+/// XFG a "max" amount leaves for the fee: enough for 300 outputs.
+const int networkFeeReserve = 300000;
+
+/// Amounts move in notes from v11: these are the smallest XFG and ΗΞΔŦ ones.
+const int smallestXfgNote = 1000;
+const int smallestHeatNote = 100000;
+const String heatStepRule = 'ΗΞΔŦ moves in steps of 0.01.';
+
+/// The part of [atomic] that notes of this size can carry.
+int wholeNotes(int atomic, int smallestNote) => atomic - atomic % smallestNote;
 
 /// Decoys per input. Mainnet refuses smaller rings.
 const int defaultMixin = 8;
@@ -49,3 +57,5 @@ const int orderPriceTick = atomicPerCoin ~/ 100000;
 String formatXfg(int atomic) {
   return (atomic / atomicPerCoin).toStringAsFixed(decimalPlaces);
 }
+
+final String networkFeeText = 'from ${formatXfg(txFee)} XFG';

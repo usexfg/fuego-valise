@@ -37,6 +37,7 @@ pub mod error;
 pub mod limit_order;
 pub mod network;
 pub mod node;
+pub mod notes;
 pub mod scanner;
 pub mod serialization;
 pub mod store;

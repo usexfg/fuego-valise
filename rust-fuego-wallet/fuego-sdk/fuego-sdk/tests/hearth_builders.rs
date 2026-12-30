@@ -2,12 +2,14 @@
 //! requires: XFG leaves only as the fee, HEAT and LP exactly.
 
 use fuego_crypto::ring::{generate_key_image, hash_to_scalar, secret_key_to_public_key};
-use fuego_sdk::serialization::{OutputTarget, HEAT_TERM};
+use fuego_sdk::serialization::{parse_extra_pubkey, OutputTarget, DEPOSIT_TERM_LP, HEAT_TERM};
 use fuego_sdk::transaction_builder::{
-    decompose_heat_into_bills,    build_lp_add_transaction, build_lp_remove_transaction, build_swap_heat_to_xfg_transaction,
+    BuildCommitmentDestination,
+    build_commitment_spend_xfg_fee_transaction, build_lp_add_transaction, build_lp_remove_transaction, build_swap_heat_to_xfg_transaction,
     build_swap_xfg_to_heat_transaction, BuiltTransaction, CommitmentDeposit, DecoyEntry,
     SpendableOutput, ViewSecretKey, MINIMUM_FEE,
 };
+use fuego_sdk::notes::{OutputRules, HEAT_NOTES, LARGEST_HEAT_NOTE_AT_LAUNCH, XFG_NOTES};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
@@ -72,15 +74,16 @@ fn heat_to_xfg_pays_the_fee_from_the_xfg_received() {
         20 * COIN,
         19 * COIN,
         (&spend, &view),
-        2 * COIN,
+        LARGEST_HEAT_NOTE_AT_LAUNCH,
         &ViewSecretKey::new(view_secret),
         MINIMUM_FEE,
         &mut StdRng::seed_from_u64(1),
     )
     .unwrap();
 
-    assert_eq!(key_total(&built), 20 * COIN - MINIMUM_FEE);
+    assert_fee(&built, 20 * COIN);
     assert_eq!(commitment_total(&built, HEAT_TERM), 2 * COIN);
+    assert_notes(&built);
 }
 
 #[test]
@@ -90,9 +93,9 @@ fn lp_remove_declares_the_payout_and_takes_the_fee_from_it() {
         &[deposit(100, 1, 7)],
         &[ring()],
         1,
-        100,
         80 * COIN,
         10 * COIN,
+        LARGEST_HEAT_NOTE_AT_LAUNCH,
         &ViewSecretKey::new(view_secret),
         (&spend, &view),
         MINIMUM_FEE,
@@ -100,19 +103,12 @@ fn lp_remove_declares_the_payout_and_takes_the_fee_from_it() {
     )
     .unwrap();
 
-    assert_eq!(key_total(&built), 80 * COIN - MINIMUM_FEE);
+    assert_fee(&built, 80 * COIN);
+    assert_notes(&built);
     assert_eq!(commitment_total(&built, HEAT_TERM), 10 * COIN);
     let auth = &built.tx.prefix.extra[33..];
     assert_eq!(auth[9..17], (80 * COIN).to_le_bytes());
     assert_eq!(auth[17..25], (10 * COIN).to_le_bytes());
-}
-
-#[test]
-fn what_no_bill_covers_leaves_the_bills_whole() {
-    let bills = decompose_heat_into_bills(15_275_311);
-    assert_eq!(bills, [10_000_000, 5_000_000, 275_311]);
-    assert_eq!(decompose_heat_into_bills(275_311), [275_311]);
-    assert!(decompose_heat_into_bills(0).is_empty());
 }
 
 #[test]
@@ -126,7 +122,7 @@ fn a_heat_spend_without_heat_change_is_still_version_two() {
         20 * COIN,
         19 * COIN,
         (&spend, &view),
-        0,
+        LARGEST_HEAT_NOTE_AT_LAUNCH,
         &ViewSecretKey::new(view_secret),
         MINIMUM_FEE,
         &mut StdRng::seed_from_u64(1),
@@ -156,6 +152,64 @@ fn xfg_ring() -> Vec<DecoyEntry> {
     }]
 }
 
+/// The fee covers the outputs and is no more than the wallet set aside for it.
+fn assert_fee(built: &BuiltTransaction, xfg_after_payment: u64) {
+    let fee = xfg_after_payment - key_total(built);
+    let outputs = built.tx.prefix.outputs.len();
+    let least = OutputRules::Notes.minimum_fee(outputs);
+    let most = OutputRules::Notes.fee_to_reserve(outputs, MINIMUM_FEE);
+    assert!((least..=most).contains(&fee), "{fee} for {outputs} outputs");
+}
+
+/// suite's v11 output rule: XFG and HEAT outputs are notes, LP keeps its amount.
+fn assert_notes(built: &BuiltTransaction) {
+    for output in &built.tx.prefix.outputs {
+        match &output.target {
+            OutputTarget::Key(_) => assert!(XFG_NOTES.contains(&output.amount), "{}", output.amount),
+            OutputTarget::Commitment(c) if c.term == HEAT_TERM => {
+                assert!(HEAT_NOTES.contains(&output.amount), "{}", output.amount)
+            }
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn a_heat_payment_never_shows_which_note_is_change() {
+    let (spend, view, view_secret) = wallet();
+    let recipient = secret_key_to_public_key(&hash_to_scalar(b"recipient spend"));
+    let recipient_view_secret = hash_to_scalar(b"recipient view");
+    let recipient_view = secret_key_to_public_key(&recipient_view_secret);
+    let note = |spend_pub, view_pub| BuildCommitmentDestination { amount: COIN, term: HEAT_TERM, spend_pub, view_pub };
+
+    let mut recipient_first = 0;
+    for seed in 0..100 {
+        let built = build_commitment_spend_xfg_fee_transaction(
+            &[deposit(2 * COIN, 1, 7)],
+            &[ring()],
+            &[xfg_output(COIN)],
+            &[xfg_ring()],
+            &[note(recipient, recipient_view), note(spend, view)],
+            (&spend, &view),
+            &ViewSecretKey::new(view_secret),
+            MINIMUM_FEE,
+            &[],
+            &mut StdRng::seed_from_u64(seed),
+        )
+        .unwrap();
+        let r = parse_extra_pubkey(&built.tx.prefix.extra).unwrap();
+        let derivation = fuego_crypto::generate_key_derivation(
+            &fuego_crypto::PublicKey(r),
+            &ViewSecretKey::new(recipient_view_secret),
+        )
+        .unwrap();
+        let expected = fuego_crypto::ring::derive_public_key(&derivation, 0, &recipient).unwrap();
+        let OutputTarget::Commitment(first) = &built.tx.prefix.outputs[0].target else { panic!("HEAT note expected") };
+        recipient_first += usize::from(first.commit_key == expected);
+    }
+    assert!((1..100).contains(&recipient_first), "{recipient_first}");
+}
+
 fn carries_one_janus_base(built: &BuiltTransaction) -> bool {
     let extra = &built.tx.prefix.extra;
     extra.len() > 34 && extra[extra.len() - 34..extra.len() - 32] == [0x09, 1]
@@ -173,7 +227,7 @@ fn every_xfg_spend_on_hearth_carries_a_janus_base() {
         &[xfg_ring()],
         1,
         10 * COIN,
-        COIN,
+        &[3_000_000, 3_000_000, 3_000_000, 1_000_000],
         COIN,
         (&spend, &view),
         &ViewSecretKey::new(view_secret),
@@ -186,14 +240,12 @@ fn every_xfg_spend_on_hearth_carries_a_janus_base() {
     let add = build_lp_add_transaction(
         &[xfg_output(20 * COIN)],
         &[xfg_ring()],
-        &[deposit(COIN, 2, 3)],
+        &[deposit(3 * COIN, 2, 3)],
         &[ring()],
-        1,
         10 * COIN,
         COIN,
-        1_000,
-        10 * COIN - MINIMUM_FEE,
-        0,
+        1_234,
+        LARGEST_HEAT_NOTE_AT_LAUNCH,
         &ViewSecretKey::new(view_secret),
         (&spend, &view),
         MINIMUM_FEE,
@@ -201,4 +253,10 @@ fn every_xfg_spend_on_hearth_carries_a_janus_base() {
     )
     .unwrap();
     assert!(carries_one_janus_base(&add));
+    assert_eq!(commitment_total(&add, HEAT_TERM), 2 * COIN);
+    assert_eq!(commitment_total(&add, DEPOSIT_TERM_LP), 1_234);
+    for built in [&swap, &add] {
+        assert_notes(built);
+        assert_fee(built, 20 * COIN - 10 * COIN);
+    }
 }

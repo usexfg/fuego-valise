@@ -4,8 +4,9 @@
 //! daemon sources.
 
 use fuego_sdk::serialization::{
-    parse_block_coinbase, parse_prefix, serialize_prefix, serialize_tx, tx_prefix_hash, KeyInput, OutputTarget,
-    Transaction, TransactionPrefix, TxInput, TxOutput,
+    add_heat_dust_extra, parse_block_coinbase, parse_prefix, parse_query_blocks_lite_response, serialize_prefix,
+    serialize_tx, tx_prefix_hash, CommitmentOutputTarget, CommitmentSpendInput, KeyInput, OutputTarget, Transaction,
+    TransactionPrefix, TxInput, TxOutput, DEPOSIT_TERM_LP, HEAT_TERM,
 };
 
 fn key(start: u8) -> [u8; 32] {
@@ -169,4 +170,62 @@ fn a_malformed_block_is_an_error() {
     }
     let huge_output_count = [&[1, 0][..], &[0; 37], &[1, 0, 1, 0xff, 0], &[0xff; 9], &[1]].concat();
     assert!(parse_block_coinbase(&huge_output_count).is_err());
+}
+
+/// Printed by suite's own serializers: a KeyInput, a commitment spend, a HEAT
+/// note, an LP note, an XFG output and 34,567 atoms of HEAT dust.
+const NOTE_PREFIX: &str = "02000202b817020102aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa04a08d06020401bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb0003e0a71208011111111111111111111111111111111111111111111111111111111111111111ffffffff0f87ad4b08012222222222222222222222222222222222222222222222222222222222222222fdffffff0fe80702333333333333333333333333333333333333333333333333333333333333333309100787000000000000";
+/// `/queryblockslite.bin` with that transaction, a swap refund input put before
+/// its inputs and a limit order output before its outputs.
+const NOTE_BLOCK_RESPONSE: &str = "01110101010102010114067374617475730a084f4b0b73746172744865696768740505000000000000000d63757272656e744865696768740509000000000000000a66756c6c4f6666736574050500000000000000056974656d738c040c07626c6f636b49640a80777777777777777777777777777777777777777777777777777777777777777705626c6f636b0a000a747850726566697865738c0408067478486173680a8088888888888888888888888888888888888888888888888888888888888888880874785072656669780c140776657273696f6e08020b756e6c6f636b5f74696d650500000000000000000376696e8c0c0804747970650a04090576616c75650c3c06616d6f756e7405a0860100000000000d66756e64696e675f74785f69640a805c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c0c6f75747075745f696e646578065c5c5c5c0b70617274795f615f6b65790a805c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c0b70617274795f625f6b65790a805c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c0d726566756e645f736368656d650a045c0a726566756e645f6b65790a805c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c0d726566756e645f686569676874065c5c5c5c0a6e6f74655f696e646578065c5c5c5c0762696e64696e670a805c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c076b5f696d6167650a805c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c0f70617274795f615f6b5f696d6167650a805c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c0f70617274795f625f6b5f696d6167650a805c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c0d70617274795f615f70726f6f660c08096368616c6c656e67650a805c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c08726573706f6e73650a805c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c0d70617274795f625f70726f6f660c08096368616c6c656e67650a805c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c08726573706f6e73650a805c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c0804747970650a04020576616c75650c0c06616d6f756e7405b80b0000000000000b6b65795f6f66667365747386080100000002000000076b5f696d6167650a80aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa0804747970650a04040576616c75650c1006616d6f756e7405a0860100000000000b6b65795f6f66667365747386080400000001000000076b5f696d6167650a80bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb10636c61696d65645f696e74657265737405000000000000000004766f75748c100806616d6f756e74050700000000000000067461726765740c0804747970650a040604646174610c14047369646508440570726963650544444444444444440a65787069726174696f6e0644444444097370656e645f6b65790a80444444444444444444444444444444444444444444444444444444444444444408766965775f6b65790a8044444444444444444444444444444444444444444444444444444444444444440806616d6f756e7405e093040000000000067461726765740c0804747970650a040804646174610c0c06736368656d650a0401036b65790a801111111111111111111111111111111111111111111111111111111111111111047465726d06ffffffff0806616d6f756e740587d6120000000000067461726765740c0804747970650a040804646174610c0c06736368656d650a0401036b65790a802222222222222222222222222222222222222222222222222222222222222222047465726d06fdffffff0806616d6f756e7405e803000000000000067461726765740c0804747970650a040204646174610c04036b65790a8033333333333333333333333333333333333333333333333333333333333333330565787472610a24100787000000000000";
+
+fn note_prefix() -> TransactionPrefix {
+    let commitment = |key, term| OutputTarget::Commitment(CommitmentOutputTarget { commit_key: [key; 32], term });
+    let mut extra = Vec::new();
+    add_heat_dust_extra(&mut extra, 34_567);
+    TransactionPrefix {
+        version: 2,
+        unlock_time: 0,
+        inputs: vec![
+            TxInput::Key(KeyInput { amount: 3000, offsets: vec![1, 3], key_image: [0xaa; 32] }),
+            TxInput::CommitmentSpend(CommitmentSpendInput {
+                amount: 100_000,
+                offsets: vec![4, 5],
+                key_image: [0xbb; 32],
+                claimed_interest: 0,
+            }),
+        ],
+        outputs: vec![
+            TxOutput { amount: 300_000, target: commitment(0x11, HEAT_TERM) },
+            TxOutput { amount: 1_234_567, target: commitment(0x22, DEPOSIT_TERM_LP) },
+            TxOutput { amount: 1000, target: OutputTarget::Key([0x33; 32]) },
+        ],
+        extra,
+    }
+}
+
+#[test]
+fn note_outputs_and_heat_dust_match_suite() {
+    let bytes = serialize_prefix(&note_prefix());
+    assert_eq!(hex::encode(&bytes), NOTE_PREFIX);
+    assert_eq!(serialize_prefix(&parse_prefix(&bytes).unwrap()), bytes);
+
+    let scheme_byte = NOTE_PREFIX.find("0801").unwrap() / 2 + 1;
+    let mut unknown_scheme = bytes;
+    unknown_scheme[scheme_byte] = 2;
+    assert!(parse_prefix(&unknown_scheme).is_err());
+}
+
+#[test]
+fn unsupported_inputs_and_outputs_keep_their_place_in_a_block() {
+    let response = hex::decode(NOTE_BLOCK_RESPONSE).unwrap();
+    let parsed = parse_query_blocks_lite_response(&response).unwrap();
+    let prefix = &parsed.items[0].tx_prefixes[0].parsed;
+    let expected = note_prefix();
+
+    assert_eq!(prefix.inputs[0], TxInput::Unsupported(0x09));
+    assert_eq!(prefix.outputs[0].target, OutputTarget::Unsupported(0x06));
+    assert_eq!(prefix.outputs[1..], expected.outputs);
+    assert_eq!(prefix.inputs.len(), 1 + expected.inputs.len());
+    assert_eq!(prefix.extra, expected.extra);
 }

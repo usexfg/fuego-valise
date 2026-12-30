@@ -92,7 +92,7 @@ fn is_fuegod_method(method: &str) -> bool {
         "initiate" | "accept" | "processswap" | "refundswap" |
         "getdeposits" | "get_block_range" | "get_maturing_deposits" |
         "rollover_deposit" | "get_fee_pool_info" | "get_epoch_history" |
-        "get_treasury_info" | "get_alias" | "get_alias_by_address" | "get_all_aliases" |
+        "get_treasury_info" | "get_auntpol_info" | "get_alias" | "get_alias_by_address" | "get_all_aliases" |
         "mint_heat" |
         "create_cd" | "withdraw_cd" | "create_deposit" | "withdraw_deposit"
     )
@@ -229,7 +229,7 @@ async fn proxy_to_fuegod(fuegod_url: &str, body: &serde_json::Value) -> Result<s
         "initiate" | "accept" | "processswap" | "refundswap" |
         "getdeposits" | "get_block_range" | "get_maturing_deposits" |
         "rollover_deposit" | "get_fee_pool_info" | "get_epoch_history" |
-        "get_treasury_info" | "get_alias" | "get_alias_by_address" | "get_all_aliases" |
+        "get_treasury_info" | "get_auntpol_info" | "get_alias" | "get_alias_by_address" | "get_all_aliases" |
         "heat_metrics" | "amm_quote" | "amm_pool_info" |
         "get_orderbook_info" | "get_orderbook_estimates" |
         // CD abstraction: the Dart layer speaks cd::*, fuegod speaks its own

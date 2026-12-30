@@ -111,6 +111,10 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
       setState(() => _problem = _amountRule);
       return;
     }
+    if (heat % smallestHeatNote != 0) {
+      setState(() => _problem = heatStepRule);
+      return;
+    }
     final cubit = context.read<HearthCubit>();
     final navigator = Navigator.of(context);
     setState(() {
@@ -152,7 +156,7 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
             ifItLies: 'part of your deposit goes to other liquidity providers',
           ),
         ),
-        ('Network fee', '${formatHearthAmount(txFee)} XFG'),
+        ('Network fee', networkFeeText),
       ],
       send: () => cubit.addLiquidity(
         xfgAmount: xfg,
@@ -343,7 +347,7 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
           'Checked by',
           estimate.checkedBy(ifItLies: 'you withdraw less than your share'),
         ),
-        ('Network fee', '${formatHearthAmount(txFee)} XFG'),
+        ('Network fee', networkFeeText),
       ],
       send: () => cubit.removeLiquidity(
         shares: shares,

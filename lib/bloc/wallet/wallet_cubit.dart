@@ -604,10 +604,10 @@ class WalletCubit extends Cubit<WalletState> {
     if ((amount * atomicPerCoin).round() > state.unlockedHeatBalance) {
       throw StateError('Insufficient unlocked ΗΞΔŦ balance');
     }
-    if (heatSendFeeXfgAtomic > state.unlockedBalance) {
+    if (txFee > state.unlockedBalance) {
       throw StateError(
         'The network fee is paid in XFG: '
-        '${formatXfg(heatSendFeeXfgAtomic)} XFG must be unlocked',
+        '${formatXfg(txFee)} XFG must be unlocked',
       );
     }
 

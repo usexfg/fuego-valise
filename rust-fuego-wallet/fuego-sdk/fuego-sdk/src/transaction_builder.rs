@@ -11,11 +11,12 @@
 
 use crate::error::{Result, SdkError};
 use crate::serialization::{
-    add_amm_swap_auth_extra, add_heat_mint_auth_extra, add_limit_deposit_extra,
+    add_amm_swap_auth_extra, add_heat_dust_extra, add_heat_mint_auth_extra, add_limit_deposit_extra,
     add_lp_add_auth_extra, add_lp_remove_auth_extra, build_extra_with_pubkey, parse_extra_pubkey,
     serialize_inputs, serialize_tx, tx_prefix_hash, CommitmentOutputTarget, CommitmentSpendInput, KeyInput,
-    OutputTarget, Transaction, TransactionPrefix, TxInput, TxOutput, HEAT_TERM, AMOUNT_PROOF_LEN,
+    OutputTarget, Transaction, TransactionPrefix, TxInput, TxOutput, HEAT_TERM,
 };
+use crate::notes::{exact_heat_notes, split_heat, OutputRules};
 use fuego_crypto::ring::{
     check_ring_signature,
     derive_owner_bound_commit_key, derive_public_key, derive_secret_key, generate_key_derivation,
@@ -25,7 +26,8 @@ use fuego_crypto::ref10::{ge_p3_tobytes, ge_scalarmult_base, GeP3};
 use rand::RngCore;
 use std::collections::BTreeMap;
 
-/// Flat fee for block major version >= 10 (CryptoNoteConfig.h MINIMUM_FEE_8KH).
+/// CryptoNoteConfig.h MINIMUM_FEE_8KH. From v11 a transaction with more than eight
+/// outputs pays more: see [`OutputRules::minimum_fee`].
 pub const MINIMUM_FEE: u64 = 8000;
 /// Outputs below this are dust (CryptoNoteConfig.h DEFAULT_DUST_THRESHOLD).
 pub const DEFAULT_DUST_THRESHOLD: u64 = 1000;
@@ -105,34 +107,60 @@ pub fn recover_tx_secret(
         .find(|(_, public)| *public == carried)
 }
 
-/// HEAT_BILL_DENOMINATIONS (CryptoNoteConfig.h), largest first.
-pub const HEAT_BILL_DENOMINATIONS: [u64; 8] = [
-    5_000_000_000,
-    1_000_000_000,
-    500_000_000,
-    100_000_000,
-    50_000_000,
-    10_000_000,
-    5_000_000,
-    1_000_000,
-];
+/// Outputs in ascending amount. The shuffle first puts equal amounts in random
+/// order, so that a position never tells a payment from change.
+fn shuffle_then_sort_by_amount<T>(outputs: &mut [T], amount: impl Fn(&T) -> u64, rng: &mut impl RngCore) {
+    use rand::seq::SliceRandom;
+    outputs.shuffle(rng);
+    outputs.sort_by_key(amount);
+}
 
-/// Bills, largest first, then what is left below the smallest one as an output
-/// of its own. suite's wallets fold that remainder into the largest bill, which
-/// leaves the whole bill with an amount no decoy shares.
-pub fn decompose_heat_into_bills(amount: u64) -> Vec<u64> {
-    let mut bills = Vec::new();
-    let mut rem = amount;
-    for bill in HEAT_BILL_DENOMINATIONS {
-        while rem >= bill {
-            bills.push(bill);
-            rem -= bill;
-        }
-    }
-    if rem > 0 {
-        bills.push(rem);
-    }
-    bills
+/// The (spend, view) public keys outputs go to.
+pub type OwnerKeys<'a> = (&'a [u8; 32], &'a [u8; 32]);
+
+fn heat_outputs(notes: &[u64], (spend_pub, view_pub): OwnerKeys) -> Vec<BuildCommitmentDestination> {
+    notes
+        .iter()
+        .map(|amount| BuildCommitmentDestination {
+            amount: *amount,
+            term: HEAT_TERM,
+            spend_pub: *spend_pub,
+            view_pub: *view_pub,
+        })
+        .collect()
+}
+
+/// What `available` XFG leaves the owner after the fee, from v11 on.
+pub(crate) fn xfg_change_outputs(
+    available: u64,
+    other_outputs: usize,
+    fee: u64,
+    (spend_pub, view_pub): OwnerKeys,
+) -> Result<Vec<BuildDestination>> {
+    let change = OutputRules::Notes.settle_change(available, other_outputs, fee)?;
+    Ok(change
+        .amounts
+        .into_iter()
+        .map(|amount| BuildDestination { amount, spend_pub: *spend_pub, view_pub: *view_pub })
+        .collect())
+}
+
+fn remainder(found: u64, spent: u64) -> Result<u64> {
+    found.checked_sub(spent).ok_or(SdkError::InsufficientFunds { need: spent, have: found })
+}
+
+pub(crate) fn checked_total(mut amounts: impl Iterator<Item = u64>) -> Result<u64> {
+    amounts
+        .try_fold(0u64, |sum, amount| sum.checked_add(amount))
+        .ok_or_else(|| SdkError::Serialization("amount overflow".into()))
+}
+
+pub(crate) fn xfg_total(inputs: &[SpendableOutput]) -> Result<u64> {
+    checked_total(inputs.iter().map(|input| input.amount))
+}
+
+fn heat_total(deposits: &[CommitmentDeposit]) -> Result<u64> {
+    checked_total(deposits.iter().map(|deposit| deposit.amount))
 }
 
 /// A signed, serializable transaction.
@@ -246,13 +274,6 @@ pub fn decompose_amount(amount: u64, dust_threshold: u64) -> (Vec<u64>, u64) {
         dust_out = dust;
     }
     (chunks, dust_out)
-}
-
-/// The dust portion is emitted as an extra output by the daemon wallet
-/// (TxDustPolicy addToFee is never set in WalletTransactionSender).
-pub fn decompose_change(amount: u64, dust_threshold: u64) -> (Vec<u64>, u64) {
-    let (chunks, dust) = decompose_amount(amount, dust_threshold);
-    (chunks, dust)
 }
 
 /// Serialize just the inputs vector (used for the deterministic tx key:
@@ -399,7 +420,7 @@ pub fn build_transaction(
 
     // Outputs, sorted by amount (constructTransaction sorts destinations).
     let mut dests: Vec<BuildDestination> = destinations.to_vec();
-    dests.sort_by_key(|d| d.amount);
+    shuffle_then_sort_by_amount(&mut dests, |d| d.amount, rng);
 
     let mut outputs = Vec::with_capacity(dests.len());
     for (i, dst) in dests.iter().enumerate() {
@@ -484,27 +505,6 @@ pub fn build_transaction(
 pub fn prepare_inputs(mut inputs: Vec<SpendableOutput>) -> Vec<SpendableOutput> {
     inputs.sort_by_key(|i| i.amount);
     inputs
-}
-
-/// Compute the change amount and its output decomposition.
-pub fn compute_change(
-    found_money: u64,
-    destinations_amount: u64,
-    fee: u64,
-    dust_threshold: u64,
-) -> Result<(Vec<u64>, u64)> {
-    if found_money < destinations_amount + fee {
-        return Err(SdkError::InsufficientFunds {
-            need: destinations_amount + fee,
-            have: found_money,
-        });
-    }
-    let change = found_money - destinations_amount - fee;
-    if change == 0 {
-        return Ok((Vec::new(), 0));
-    }
-    let (chunks, dust) = decompose_change(change, dust_threshold);
-    Ok((chunks, dust))
 }
 
 /// Derive the one-time secret key for a change output chunk at the given
@@ -617,8 +617,6 @@ pub fn build_mixed_output_transaction(
             target: OutputTarget::Commitment(CommitmentOutputTarget {
                 commit_key,
                 term: cdest.term,
-                amount_commitment: [0u8; 32],
-                amount_proof: [0u8; AMOUNT_PROOF_LEN],
             }),
         });
     }
@@ -685,61 +683,30 @@ pub fn build_mixed_output_transaction(
     })
 }
 
-/// Build and sign a HEAT mint transaction (doSendHeatMintV10Transaction):
-/// XFG KeyInputs in, HEAT commitment outputs (term = HEAT_TERM, bill
-/// denominations) + XFG change out, 0xF5 auth extra.
+/// Build and sign a HEAT mint: XFG in, `heat_notes` and XFG change out, 0xF5
+/// auth. `heat_notes` must add up to what the burn earns.
 #[allow(clippy::too_many_arguments)]
 pub fn build_mint_transaction(
     inputs: &[SpendableOutput],
     decoys: &[Vec<DecoyEntry>],
     mixin: usize,
     xfg_burned: u64,
-    heat_minted: u64,
-    change: u64,
+    heat_notes: &[u64],
     view_secret: &ViewSecretKey,
-    change_keys: (&[u8; 32], &[u8; 32]),
+    owner: OwnerKeys,
     fee: u64,
     rng: &mut impl RngCore,
 ) -> Result<BuiltTransaction> {
-    let (change_spend, change_view) = change_keys;
-
-    let bills = decompose_heat_into_bills(heat_minted);
-    let commitment_dests: Vec<BuildCommitmentDestination> = bills
-        .iter()
-        .map(|b| BuildCommitmentDestination {
-            amount: *b,
-            term: crate::serialization::HEAT_TERM,
-            spend_pub: *change_spend,
-            view_pub: *change_view,
-        })
-        .collect();
-
-    let (change_chunks, dust) = decompose_change(change, DEFAULT_DUST_THRESHOLD);
-    let mut key_dests: Vec<BuildDestination> = Vec::with_capacity(change_chunks.len() + 1);
-    for chunk in change_chunks {
-        key_dests.push(BuildDestination {
-            amount: chunk,
-            spend_pub: *change_spend,
-            view_pub: *change_view,
-        });
-    }
-    if dust > 0 {
-        key_dests.push(BuildDestination {
-            amount: dust,
-            spend_pub: *change_spend,
-            view_pub: *change_view,
-        });
-    }
-
+    let available = remainder(xfg_total(inputs)?, xfg_burned)?;
     let mut extra = Vec::new();
-    add_heat_mint_auth_extra(&mut extra, xfg_burned, heat_minted);
+    add_heat_mint_auth_extra(&mut extra, xfg_burned, heat_notes.iter().sum());
 
     build_mixed_output_transaction(
         inputs,
         decoys,
         mixin,
-        &commitment_dests,
-        &key_dests,
+        &heat_outputs(heat_notes, owner),
+        &xfg_change_outputs(available, heat_notes.len(), fee, owner)?,
         view_secret,
         fee,
         &extra,
@@ -829,8 +796,6 @@ pub fn build_commitment_spend_transaction(
             target: OutputTarget::Commitment(CommitmentOutputTarget {
                 commit_key,
                 term: cdest.term,
-                amount_commitment: [0u8; 32],
-                amount_proof: [0u8; AMOUNT_PROOF_LEN],
             }),
         });
     }
@@ -953,8 +918,6 @@ pub(crate) fn assemble_outputs_with_extra<R: RngCore>(
             target: OutputTarget::Commitment(CommitmentOutputTarget {
                 commit_key,
                 term: cdest.term,
-                amount_commitment: [0u8; 32],
-                amount_proof: [0u8; AMOUNT_PROOF_LEN],
             }),
         });
     }
@@ -964,8 +927,6 @@ pub(crate) fn assemble_outputs_with_extra<R: RngCore>(
             target: OutputTarget::Commitment(CommitmentOutputTarget {
                 commit_key: pdest.commit_key,
                 term: pdest.term,
-                amount_commitment: [0u8; 32],
-                amount_proof: [0u8; AMOUNT_PROOF_LEN],
             }),
         });
         out_index += 1;
@@ -1107,7 +1068,8 @@ fn commitment_inputs_with_signers(
 ///
 /// `commitment_destinations` must equal the commitment inputs plus claimed
 /// interest, less any amount a tag in `extra_extra` burns (treasury fund).
-/// `fee_inputs` pay `fee`; their change goes to `xfg_change_keys`.
+/// `fee_inputs` pay the fee, `fee` or more as the output count requires; their
+/// change goes to `xfg_change_keys`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_commitment_spend_xfg_fee_transaction(
     deposits: &[CommitmentDeposit],
@@ -1115,7 +1077,7 @@ pub fn build_commitment_spend_xfg_fee_transaction(
     fee_inputs: &[SpendableOutput],
     fee_decoys: &[Vec<DecoyEntry>],
     commitment_destinations: &[BuildCommitmentDestination],
-    xfg_change_keys: (&[u8; 32], &[u8; 32]),
+    xfg_change_keys: OwnerKeys,
     view_secret: &ViewSecretKey,
     fee: u64,
     extra_extra: &[u8],
@@ -1124,28 +1086,24 @@ pub fn build_commitment_spend_xfg_fee_transaction(
     if deposits.is_empty() {
         return Err(SdkError::Serialization("no commitment inputs".into()));
     }
-    let fee_found: u64 = fee_inputs.iter().map(|u| u.amount).sum();
-    if fee_found < fee {
-        return Err(SdkError::InsufficientFunds { need: fee, have: fee_found });
-    }
+    let mut commitment_destinations = commitment_destinations.to_vec();
+    shuffle_then_sort_by_amount(&mut commitment_destinations, |d| d.amount, rng);
+    let key_dests = xfg_change_outputs(
+        xfg_total(fee_inputs)?,
+        commitment_destinations.len(),
+        fee,
+        xfg_change_keys,
+    )?;
 
     let (mut wire_inputs, mut signers) = key_inputs_with_signers(fee_inputs, fee_decoys)?;
     let (c_inputs, c_signers) = commitment_inputs_with_signers(deposits, decoys)?;
     wire_inputs.extend(c_inputs);
     signers.extend(c_signers);
 
-    let (change_spend, change_view) = xfg_change_keys;
-    let (chunks, dust) = decompose_change(fee_found - fee, DEFAULT_DUST_THRESHOLD);
-    let key_dests: Vec<BuildDestination> = chunks
-        .into_iter()
-        .chain((dust > 0).then_some(dust))
-        .map(|amount| BuildDestination { amount, spend_pub: *change_spend, view_pub: *change_view })
-        .collect();
-
     assemble_outputs_and_sign(
         &wire_inputs,
         &signers,
-        commitment_destinations,
+        &commitment_destinations,
         &key_dests,
         &[],
         view_secret,
@@ -1154,63 +1112,31 @@ pub fn build_commitment_spend_xfg_fee_transaction(
     )
 }
 
-/// Build and sign an AMM swap XFG→HEAT (direction 0): XFG KeyInputs in,
-/// HEAT commitment outputs (HEAT_TERM bills) + XFG change out, 0xF6 auth.
-/// The pool gains the input delta and pays the HEAT output at settlement.
+/// Build and sign an AMM swap XFG→HEAT (direction 0): XFG in, `heat_notes` and
+/// XFG change out, 0xF6 auth. The pool pays exactly the sum of `heat_notes`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_swap_xfg_to_heat_transaction(
     inputs: &[SpendableOutput],
     decoys: &[Vec<DecoyEntry>],
     mixin: usize,
     input_amount: u64,
-    heat_received: u64,
+    heat_notes: &[u64],
     min_output: u64,
-    change_keys: (&[u8; 32], &[u8; 32]),
+    owner: OwnerKeys,
     view_secret: &ViewSecretKey,
     fee: u64,
     rng: &mut impl RngCore,
 ) -> Result<BuiltTransaction> {
-    let (change_spend, change_view) = change_keys;
-    let found: u64 = inputs.iter().map(|u| u.amount).sum();
-    let change = found - input_amount - fee;
-
-    let bills = decompose_heat_into_bills(heat_received);
-    let commitment_dests: Vec<BuildCommitmentDestination> = bills
-        .iter()
-        .map(|b| BuildCommitmentDestination {
-            amount: *b,
-            term: HEAT_TERM,
-            spend_pub: *change_spend,
-            view_pub: *change_view,
-        })
-        .collect();
-
-    let (change_chunks, dust) = decompose_change(change, DEFAULT_DUST_THRESHOLD);
-    let mut key_dests: Vec<BuildDestination> = Vec::with_capacity(change_chunks.len() + 1);
-    for chunk in change_chunks {
-        key_dests.push(BuildDestination {
-            amount: chunk,
-            spend_pub: *change_spend,
-            view_pub: *change_view,
-        });
-    }
-    if dust > 0 {
-        key_dests.push(BuildDestination {
-            amount: dust,
-            spend_pub: *change_spend,
-            view_pub: *change_view,
-        });
-    }
-
+    let available = remainder(xfg_total(inputs)?, input_amount)?;
     let mut extra = Vec::new();
-    add_amm_swap_auth_extra(&mut extra, 0, input_amount, heat_received, min_output);
+    add_amm_swap_auth_extra(&mut extra, 0, input_amount, heat_notes.iter().sum(), min_output);
 
     build_mixed_output_transaction(
         inputs,
         decoys,
         mixin,
-        &commitment_dests,
-        &key_dests,
+        &heat_outputs(heat_notes, owner),
+        &xfg_change_outputs(available, heat_notes.len(), fee, owner)?,
         view_secret,
         fee,
         &extra,
@@ -1218,9 +1144,9 @@ pub fn build_swap_xfg_to_heat_transaction(
     )
 }
 
-/// Build and sign an AMM swap HEAT→XFG (direction 1): HEAT commitment
-/// inputs in, XFG key output + HEAT change commitment out, 0xF6 auth. The
-/// XFG fee comes out of `xfg_received`: HEAT must balance exactly.
+/// Build and sign an AMM swap HEAT→XFG (direction 1): HEAT in, XFG and HEAT
+/// change out, 0xF6 auth. The XFG fee comes out of `xfg_received`: HEAT must
+/// balance exactly.
 #[allow(clippy::too_many_arguments)]
 pub fn build_swap_heat_to_xfg_transaction(
     deposits: &[CommitmentDeposit],
@@ -1229,46 +1155,14 @@ pub fn build_swap_heat_to_xfg_transaction(
     input_amount: u64,
     xfg_received: u64,
     min_output: u64,
-    xfg_dest: (&[u8; 32], &[u8; 32]),
-    heat_change: u64,
+    owner: OwnerKeys,
+    largest_heat_note: u64,
     view_secret: &ViewSecretKey,
     fee: u64,
     rng: &mut impl RngCore,
 ) -> Result<BuiltTransaction> {
-    let (spend_pub, view_pub_dest) = xfg_dest;
-    let mut key_dests = Vec::new();
-    let payout = xfg_received.checked_sub(fee).ok_or(SdkError::InsufficientFunds {
-        need: fee,
-        have: xfg_received,
-    })?;
-    let (chunks, dust) = decompose_change(payout, DEFAULT_DUST_THRESHOLD);
-    for chunk in chunks {
-        key_dests.push(BuildDestination {
-            amount: chunk,
-            spend_pub: *spend_pub,
-            view_pub: *view_pub_dest,
-        });
-    }
-    if dust > 0 {
-        key_dests.push(BuildDestination {
-            amount: dust,
-            spend_pub: *spend_pub,
-            view_pub: *view_pub_dest,
-        });
-    }
-
-    let mut commitment_dests = Vec::new();
-    if heat_change > 0 {
-        for bill in decompose_heat_into_bills(heat_change) {
-            commitment_dests.push(BuildCommitmentDestination {
-                amount: bill,
-                term: HEAT_TERM,
-                spend_pub: *spend_pub,
-            view_pub: *view_pub_dest,
-            });
-        }
-    }
-
+    let heat_change = remainder(heat_total(deposits)?, input_amount)?;
+    let heat_change = exact_heat_notes(heat_change, largest_heat_note)?;
     let mut extra = Vec::new();
     add_amm_swap_auth_extra(&mut extra, 1, input_amount, xfg_received, min_output);
 
@@ -1276,8 +1170,8 @@ pub fn build_swap_heat_to_xfg_transaction(
         deposits,
         decoys,
         ring_size,
-        &key_dests,
-        &commitment_dests,
+        &xfg_change_outputs(xfg_received, heat_change.len(), fee, owner)?,
+        &heat_outputs(&heat_change, owner),
         view_secret,
         fee,
         &extra,
@@ -1285,72 +1179,40 @@ pub fn build_swap_heat_to_xfg_transaction(
     )
 }
 
-/// Build and sign an LP add (Hearth liquidity deposit): XFG KeyInputs +
-/// HEAT commitment inputs, outputs an LP commitment (DEPOSIT_TERM_LP) plus
-/// XFG/HEAT change, 0xF7 auth declaring the deposited amounts and shares.
+/// Build and sign an LP add (Hearth liquidity deposit): XFG and HEAT in, one LP
+/// output (DEPOSIT_TERM_LP) plus XFG and HEAT change out, 0xF7 auth declaring
+/// the deposited amounts and shares.
 #[allow(clippy::too_many_arguments)]
 pub fn build_lp_add_transaction(
     xfg_inputs: &[SpendableOutput],
     xfg_decoys: &[Vec<DecoyEntry>],
     heat_deposits: &[CommitmentDeposit],
     heat_decoys: &[Vec<(u32, [u8; 32])>],
-    _mixin: usize,
     amount_xfg: u64,
     amount_heat: u64,
     lp_shares: u64,
-    xfg_change: u64,
-    heat_change: u64,
+    largest_heat_note: u64,
     view_secret: &ViewSecretKey,
-    change_keys: (&[u8; 32], &[u8; 32]),
+    owner: OwnerKeys,
     fee: u64,
     rng: &mut impl RngCore,
 ) -> Result<BuiltTransaction> {
-    let (change_spend, change_view) = change_keys;
-    if xfg_inputs.is_empty() && heat_deposits.is_empty() {
-        return Err(SdkError::InsufficientFunds { need: fee, have: 0 });
-    }
+    let available = remainder(xfg_total(xfg_inputs)?, amount_xfg)?;
+    let heat_change = remainder(heat_total(heat_deposits)?, amount_heat)?;
 
-    // Wire inputs and signers: key inputs first, then commitment spends.
     let (mut wire_inputs, mut signers) = key_inputs_with_signers(xfg_inputs, xfg_decoys)?;
     let (c_inputs, c_signers) = commitment_inputs_with_signers(heat_deposits, heat_decoys)?;
     wire_inputs.extend(c_inputs);
     signers.extend(c_signers);
 
-    // Outputs: LP commitment first, then HEAT change commitment, then key change.
-    let commitment_dests = vec![BuildCommitmentDestination {
+    let (spend_pub, view_pub) = owner;
+    let mut commitment_dests = vec![BuildCommitmentDestination {
         amount: lp_shares,
         term: crate::serialization::DEPOSIT_TERM_LP,
-        spend_pub: *change_spend,
-            view_pub: *change_view,
+        spend_pub: *spend_pub,
+        view_pub: *view_pub,
     }];
-    let mut commitment_dests = commitment_dests;
-    if heat_change > 0 {
-        for bill in decompose_heat_into_bills(heat_change) {
-            commitment_dests.push(BuildCommitmentDestination {
-                amount: bill,
-                term: HEAT_TERM,
-                spend_pub: *change_spend,
-            view_pub: *change_view,
-            });
-        }
-    }
-
-    let (change_chunks, dust) = decompose_change(xfg_change, DEFAULT_DUST_THRESHOLD);
-    let mut key_dests: Vec<BuildDestination> = Vec::with_capacity(change_chunks.len() + 1);
-    for chunk in change_chunks {
-        key_dests.push(BuildDestination {
-            amount: chunk,
-            spend_pub: *change_spend,
-            view_pub: *change_view,
-        });
-    }
-    if dust > 0 {
-        key_dests.push(BuildDestination {
-            amount: dust,
-            spend_pub: *change_spend,
-            view_pub: *change_view,
-        });
-    }
+    commitment_dests.extend(heat_outputs(&exact_heat_notes(heat_change, largest_heat_note)?, owner));
 
     let mut extra = Vec::new();
     add_lp_add_auth_extra(&mut extra, amount_xfg, amount_heat, lp_shares);
@@ -1359,7 +1221,7 @@ pub fn build_lp_add_transaction(
         &wire_inputs,
         &signers,
         &commitment_dests,
-        &key_dests,
+        &xfg_change_outputs(available, commitment_dests.len(), fee, owner)?,
         &[],
         view_secret,
         &extra,
@@ -1367,68 +1229,52 @@ pub fn build_lp_add_transaction(
     )
 }
 
-/// Build and sign an LP remove: LP commitment inputs burned, outputs XFG
-/// key outputs + HEAT commitments. The 0xF8 auth declares exactly what the
-/// pool pays out; the XFG fee comes out of `payout_xfg`.
+/// Build and sign an LP remove: LP outputs burned, XFG and HEAT out. The 0xF8
+/// auth declares exactly what the pool pays out; the XFG fee comes out of
+/// `payout_xfg`.
 #[allow(clippy::too_many_arguments)]
 pub fn build_lp_remove_transaction(
     deposits: &[CommitmentDeposit],
     decoys: &[Vec<(u32, [u8; 32])>],
     ring_size: usize,
-    lp_shares_burned: u64,
     payout_xfg: u64,
     payout_heat: u64,
+    largest_heat_note: u64,
     view_secret: &ViewSecretKey,
-    change_keys: (&[u8; 32], &[u8; 32]),
+    owner: OwnerKeys,
     fee: u64,
     rng: &mut impl RngCore,
 ) -> Result<BuiltTransaction> {
-    let (spend_pub, view_pub_dest) = change_keys;
-    let xfg_out = payout_xfg.checked_sub(fee).ok_or(SdkError::InsufficientFunds {
-        need: fee,
-        have: payout_xfg,
-    })?;
-    let (chunks, dust) = decompose_change(xfg_out, DEFAULT_DUST_THRESHOLD);
-    let mut key_dests: Vec<BuildDestination> = Vec::with_capacity(chunks.len() + 1);
-    for chunk in chunks {
-        key_dests.push(BuildDestination {
-            amount: chunk,
-            spend_pub: *spend_pub,
-            view_pub: *view_pub_dest,
-        });
-    }
-    if dust > 0 {
-        key_dests.push(BuildDestination {
-            amount: dust,
-            spend_pub: *spend_pub,
-            view_pub: *view_pub_dest,
-        });
-    }
-
-    let mut commitment_dests = Vec::new();
-    for bill in decompose_heat_into_bills(payout_heat) {
-        commitment_dests.push(BuildCommitmentDestination {
-            amount: bill,
-            term: HEAT_TERM,
-            spend_pub: *spend_pub,
-            view_pub: *view_pub_dest,
-        });
-    }
-
+    let heat_notes = exact_heat_notes(payout_heat, largest_heat_note)?;
     let mut extra = Vec::new();
-    add_lp_remove_auth_extra(&mut extra, lp_shares_burned, payout_xfg, payout_heat);
+    add_lp_remove_auth_extra(&mut extra, heat_total(deposits)?, payout_xfg, payout_heat);
 
     build_commitment_spend_transaction(
         deposits,
         decoys,
         ring_size,
-        &key_dests,
-        &commitment_dests,
+        &xfg_change_outputs(payout_xfg, heat_notes.len(), fee, owner)?,
+        &heat_outputs(&heat_notes, owner),
         view_secret,
         fee,
         &extra,
         rng,
     )
+}
+
+/// HEAT leaving the pool to its owner: notes, and what none can carry as a dust
+/// declaration for the extra.
+pub(crate) fn heat_payout(
+    amount: u64,
+    largest_heat_note: u64,
+    owner: OwnerKeys,
+) -> Result<(Vec<BuildCommitmentDestination>, Vec<u8>)> {
+    let (notes, dust) = split_heat(amount, largest_heat_note)?;
+    let mut extra = Vec::new();
+    if dust > 0 {
+        add_heat_dust_extra(&mut extra, dust);
+    }
+    Ok((heat_outputs(&notes, owner), extra))
 }
 
 /// Build and sign a limit-order deposit (place_order): XFG KeyInputs in,
@@ -1438,7 +1284,6 @@ pub fn build_lp_remove_transaction(
 pub fn build_place_order_transaction(
     inputs: &[SpendableOutput],
     decoys: &[Vec<DecoyEntry>],
-    _mixin: usize,
     side: u8,
     amount: u64,
     target_price: u64,
@@ -1446,31 +1291,12 @@ pub fn build_place_order_transaction(
     order_id: &[u8; 32],
     address_hash: &[u8; 32],
     pool_key: &[u8; 32],
-    change_keys: (&[u8; 32], &[u8; 32]),
+    owner: OwnerKeys,
     view_secret: &ViewSecretKey,
     fee: u64,
     rng: &mut impl RngCore,
 ) -> Result<BuiltTransaction> {
-    let found: u64 = inputs.iter().map(|u| u.amount).sum();
-    let change = found - amount - fee;
-
-    let (change_spend, change_view) = change_keys;
-    let (change_chunks, dust) = decompose_change(change, DEFAULT_DUST_THRESHOLD);
-    let mut key_dests: Vec<BuildDestination> = Vec::with_capacity(change_chunks.len() + 1);
-    for chunk in change_chunks {
-        key_dests.push(BuildDestination {
-            amount: chunk,
-            spend_pub: *change_spend,
-            view_pub: *change_view,
-        });
-    }
-    if dust > 0 {
-        key_dests.push(BuildDestination {
-            amount: dust,
-            spend_pub: *change_spend,
-            view_pub: *change_view,
-        });
-    }
+    let available = remainder(xfg_total(inputs)?, amount)?;
 
     // side 1 (SELL XFG) deposits XFG into the pool; side 0 (BUY XFG)
     // deposits HEAT.
@@ -1496,48 +1322,12 @@ pub fn build_place_order_transaction(
         address_hash,
     );
 
-    // Assemble rings like build_mixed_output_transaction (key inputs only).
-    let mut rings: Vec<Vec<(u32, [u8; 32])>> = Vec::with_capacity(inputs.len());
-    let mut ring_indices: Vec<Vec<u32>> = Vec::with_capacity(inputs.len());
-    for (i, input) in inputs.iter().enumerate() {
-        let mut ring: Vec<(u32, [u8; 32])> = decoys[i]
-            .iter()
-            .map(|d| (d.global_index, d.out_key))
-            .collect();
-        ring.push((input.global_index, input.output_key));
-        ring.sort_by_key(|(idx, _)| *idx);
-        ring_indices.push(ring.iter().map(|(idx, _)| *idx).collect());
-        rings.push(ring);
-    }
-
-    let wire_inputs: Vec<TxInput> = inputs
-        .iter()
-        .enumerate()
-        .map(|(i, input)| {
-            TxInput::Key(KeyInput {
-                amount: input.amount,
-                offsets: ring_indices[i].clone(),
-                key_image: input.key_image,
-            })
-        })
-        .collect();
-
-    let mut signers: Vec<RingSigner> =
-        Vec::with_capacity(inputs.len());
-    for (i, input) in inputs.iter().enumerate() {
-        let pubs: Vec<[u8; 32]> = rings[i].iter().map(|(_, k)| *k).collect();
-        let sec_index = rings[i]
-            .iter()
-            .position(|(idx, _)| *idx == input.global_index)
-            .ok_or_else(|| SdkError::Crypto("real output index not found in ring".into()))?;
-        signers.push((pubs, sec_index, input.key_image, input.secret_key));
-    }
-
+    let (wire_inputs, signers) = key_inputs_with_signers(inputs, decoys)?;
     assemble_outputs_and_sign(
         &wire_inputs,
         &signers,
         &[],
-        &key_dests,
+        &xfg_change_outputs(available, pool_dests.len(), fee, owner)?,
         &pool_dests,
         view_secret,
         &extra,
@@ -1548,6 +1338,12 @@ pub fn build_place_order_transaction(
 #[cfg(test)]
 mod janus_tests {
     use super::*;
+
+    #[test]
+    fn totals_that_do_not_fit_are_refused() {
+        assert_eq!(checked_total([1, 2].into_iter()).unwrap(), 3);
+        assert!(checked_total([u64::MAX, 1].into_iter()).is_err());
+    }
 
     #[test]
     fn the_filler_matches_suite() {

@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -127,7 +128,7 @@ class _SendScreenState extends State<SendScreen> {
     final amountStr = _amountController.text.trim();
     final amount = double.tryParse(amountStr) ?? 0;
     final coin = _isHeat ? 'ΗΞΔŦ' : 'XFG';
-    final fee = _isHeat ? heatSendFeeXfgAtomic / atomicPerCoin : 0.008;
+    final fee = _isHeat ? txFee / atomicPerCoin : 0.008;
     final total = amount + fee;
 
     if (_isHeat) {
@@ -135,11 +136,11 @@ class _SendScreenState extends State<SendScreen> {
         setState(() => _errorMessage = 'Insufficient $coin balance');
         return;
       }
-      if (heatSendFeeXfgAtomic > wallet.unlockedBalance) {
+      if (txFee > wallet.unlockedBalance) {
         setState(
           () => _errorMessage =
               'The network fee is paid in XFG: '
-              '${formatXfg(heatSendFeeXfgAtomic)} XFG must be unlocked',
+              '${formatXfg(txFee)} XFG must be unlocked',
         );
         return;
       }
@@ -183,12 +184,15 @@ class _SendScreenState extends State<SendScreen> {
               const SizedBox(height: 8),
               _confirmRow('Amount', '${amount.toStringAsFixed(7)} $coin'),
               const SizedBox(height: 8),
-              _confirmRow('Fee', '${fee.toStringAsFixed(7)} XFG'),
+              _confirmRow(
+                'Fee',
+                _isHeat ? networkFeeText : '${fee.toStringAsFixed(7)} XFG',
+              ),
               const Divider(color: AppTheme.textMuted),
               _confirmRow(
                 'Total',
                 _isHeat
-                    ? '${amount.toStringAsFixed(7)} $coin + ${fee.toStringAsFixed(7)} XFG'
+                    ? '${amount.toStringAsFixed(7)} $coin + fee'
                     : '${total.toStringAsFixed(7)} $coin',
                 bold: true,
               ),
@@ -435,12 +439,13 @@ class _SendScreenState extends State<SendScreen> {
 
   void _setMaxAmount() {
     final state = context.read<WalletCubit>().state;
-    final availableBalance = _isHeat
-        ? state.unlockedHeatXfg
-        : state.unlockedBalanceXfg;
-    final fee = _isHeat ? 0.0 : 0.01;
-    final maxAmount = (availableBalance - fee).clamp(0.0, availableBalance);
-    _amountController.text = maxAmount.toStringAsFixed(7);
+    final sendable = _isHeat
+        ? wholeNotes(state.unlockedHeatBalance, smallestHeatNote)
+        : wholeNotes(
+            max(0, state.unlockedBalance - networkFeeReserve),
+            smallestXfgNote,
+          );
+    _amountController.text = formatXfg(sendable);
   }
 
   @override
@@ -688,6 +693,11 @@ class _SendScreenState extends State<SendScreen> {
                       }
                       if (amount > availableBalance) {
                         return 'Insufficient balance';
+                      }
+                      if (_isHeat &&
+                          (amount * atomicPerCoin).round() % smallestHeatNote !=
+                              0) {
+                        return heatStepRule;
                       }
                       return null;
                     },

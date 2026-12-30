@@ -738,11 +738,11 @@ class _HearthScreenState extends State<HearthScreen>
   }
 
   static String _payout(MyLimitOrder order) =>
-      '${formatHearthAmount(order.payoutXfg)} XFG and '
-      '${formatHearthAmount(order.payoutHeat)} HΞ∆T';
+      '${formatHearthAmount(wholeNotes(order.payoutXfg, smallestXfgNote))} XFG '
+      'and ${formatHearthAmount(wholeNotes(order.payoutHeat, smallestHeatNote))} '
+      'HΞ∆T';
 
-  static (String, String) get _feeDetail =>
-      ('Network fee', '${formatHearthAmount(txFee)} XFG');
+  static (String, String) get _feeDetail => ('Network fee', networkFeeText);
 
   void _confirmWithdraw(MyLimitOrder order) {
     final cubit = context.read<HearthCubit>();
@@ -1073,8 +1073,13 @@ class _HearthScreenState extends State<HearthScreen>
 
   void _requestQuote() {
     final amount = tryParseHearthAmount(_amountController.text);
-    setState(() => _problem = amount == null ? _amountRule : null);
-    if (amount == null) return;
+    final problem = amount == null
+        ? _amountRule
+        : !_sellXfg && amount % smallestHeatNote != 0
+        ? heatStepRule
+        : null;
+    setState(() => _problem = problem);
+    if (amount == null || problem != null) return;
     context.read<HearthCubit>().getQuote(sellXfg: _sellXfg, amount: amount);
   }
 
@@ -1105,24 +1110,20 @@ class _HearthScreenState extends State<HearthScreen>
     );
   }
 
-  /// The XFG fee comes out of what a HΞ∆T sale receives.
-  static int _credited(HearthQuote quote, int output) =>
-      quote.sellXfg ? output : (output > txFee ? output - txFee : 0);
-
   static String _inputUnit(HearthQuote quote) => quote.sellXfg ? 'XFG' : 'HΞ∆T';
   static String _outputUnit(HearthQuote quote) =>
-      quote.sellXfg ? 'HΞ∆T' : 'XFG';
+      quote.sellXfg ? 'HΞ∆T' : 'XFG (before fee)';
 
   List<(String, String)> _swapDetails(HearthQuote quote) => [
     ('You sell', '${formatHearthAmount(quote.input)} ${_inputUnit(quote)}'),
     (
       'Pool quote now',
-      '${formatHearthAmount(_credited(quote, quote.output))} '
+      '${formatHearthAmount(quote.output)} '
           '${_outputUnit(quote)}',
     ),
     (
       'You receive at least',
-      '${formatHearthAmount(_credited(quote, quote.minOutput))} '
+      '${formatHearthAmount(quote.minOutput)} '
           '${_outputUnit(quote)}',
     ),
     ('1% slippage allowance', 'Stays with the pool. Expect the minimum.'),
