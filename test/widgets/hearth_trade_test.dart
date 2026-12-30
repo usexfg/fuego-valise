@@ -324,6 +324,7 @@ void main() {
     expect(find.text('2.8284271'), findsOneWidget);
     expect(find.text('0.00%'), findsOneWidget);
     expect(find.text('2 other nodes'), findsOneWidget);
+    expect(find.textContaining('share count is public'), findsOneWidget);
     expect(daemon.deposits, isEmpty);
     await tester.tap(_button('Confirm'));
     await _settle(tester);
@@ -383,6 +384,10 @@ void main() {
     await tester.tap(_button('Withdraw'));
     await _settle(tester);
     expect(find.textContaining('Nobody. Only the node'), findsOneWidget);
+    expect(
+      find.textContaining('which deposit this comes from'),
+      findsOneWidget,
+    );
     await tester.tap(_button('Confirm'));
     await _settle(tester);
     expect(daemon.withdrawals, [(10000000, 20000000, 30000000, true)]);

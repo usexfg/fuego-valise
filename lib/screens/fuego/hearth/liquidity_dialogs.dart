@@ -156,6 +156,12 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
             ifItLies: 'part of your deposit goes to other liquidity providers',
           ),
         ),
+        (
+          'Privacy',
+          'Your exact share count is public. When you withdraw, anyone can see '
+              'that it came from this deposit, unless other deposits have the '
+              'same share count. Your address stays hidden.',
+        ),
         ('Network fee', networkFeeText),
       ],
       send: () => cubit.addLiquidity(
@@ -346,6 +352,11 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
         (
           'Checked by',
           estimate.checkedBy(ifItLies: 'you withdraw less than your share'),
+        ),
+        (
+          'Privacy',
+          'Anyone can see which deposit this comes from, unless other deposits '
+              'have the same share count. Your address stays hidden.',
         ),
         ('Network fee', networkFeeText),
       ],
