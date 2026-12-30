@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bip39/bip39.dart' as bip39;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -43,9 +45,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final SecurityService _securityService = SecurityService();
   bool _biometricEnabled = false;
   bool _isLoading = false;
-  String _fuegodHost = '207.244.247.64';
-  int _fuegodPort = 18180;
-  bool _fuegodConfigured = true;
   String _fontFamily = 'IBMPlexSans';
 
   /// Desktop default = local, mobile default = remote (from [NodeConnection]).
@@ -62,7 +61,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _loadSettings() async {
     final biometricEnabled = await _securityService.isBiometricEnabled();
-    final ep = app.nodeConnection.lastEndpoints;
     final prefs = await SharedPreferences.getInstance();
     await XfgTicker.load();
     final saved = prefs.getString('app_font_family');
@@ -75,9 +73,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _biometricEnabled = biometricEnabled;
       _useLocalNode = app.nodeConnection.useLocalNode;
-      _fuegodHost = ep?.chainHost ?? app.nodeConnection.remoteHost;
-      _fuegodPort = ep?.chainPort ?? app.nodeConnection.remotePort;
-      _fuegodConfigured = ep?.proxyRunning == true || ep?.error == null;
       _fontFamily = validFamily;
     });
   }
@@ -561,16 +556,68 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  void _showNodeSelectionDialog() {
-    final TextEditingController customNodeController = TextEditingController();
-    String selectedNode = FuegoRPCService.defaultRemoteNodes.first;
-    bool useLocal = _useLocalNode;
+  /// Null [address] is the built-in node.
+  Future<void> _useNode(String? address) async {
+    final connection = app.nodeConnection;
+    setState(() => _useLocalNode = address == null);
+    final result = address == null
+        ? await connection.switchToLocal()
+        : await connection.switchToRemote(address);
+    if (!mounted) return;
+    final error = result.error;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          error != null
+              ? 'Wallet service: $error'
+              : address == null
+              ? 'Using the built-in node'
+              : 'Using the node $address',
+        ),
+        backgroundColor: error != null
+            ? AppTheme.errorColor
+            : AppTheme.primaryColor,
+      ),
+    );
+  }
 
-    // The dialog's StatefulBuilder shadows `setState` inside its builder;
-    // after the dialog is popped the builder state is defunct and calling
-    // its setState throws. Capture the screen-level setState for updates
-    // that happen after the dialog closes (post-await continuation).
-    final screenSetState = setState;
+  Widget _nodeTile() => ValueListenableBuilder(
+    valueListenable: app.daemonManager.eventBus.health,
+    builder: (context, health, _) {
+      final chosen =
+          '${app.nodeConnection.remoteHost}:${app.nodeConnection.remotePort}';
+      return _buildSettingsTile(
+        icon: Icons.cloud,
+        title: 'Node Connection',
+        subtitle:
+            '${_useLocalNode ? 'Built-in node' : 'Remote node $chosen'}\n'
+            '${health.displayText}',
+        trailing: Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(
+            color: health.allHealthy
+                ? AppTheme.successColor
+                : health.isOnlyWaiting
+                ? AppTheme.infoColor
+                : AppTheme.errorColor,
+            shape: BoxShape.circle,
+          ),
+        ),
+        onTap: _showNodeSelectionDialog,
+      );
+    },
+  );
+
+  void _showNodeSelectionDialog() {
+    final connection = app.nodeConnection;
+    final seeds = connection.networkConfig.seedNodes;
+    String selectedNode = '${connection.remoteHost}:${connection.remotePort}';
+    final customNodeController = TextEditingController(
+      text: seeds.contains(selectedNode) ? '' : selectedNode,
+    );
+    bool useLocal = _useLocalNode;
+    String? addressError;
 
     showDialog(
       context: context,
@@ -732,8 +779,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              'Desktop default. Runs fuego_walletd with --local '
-                              '(embedded fuegod). Wallet RPC on 127.0.0.1:18189.',
+                              'Runs a full node on this computer.',
                               style: TextStyle(
                                 color: AppTheme.textSecondary,
                                 fontSize: 12,
@@ -741,7 +787,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              'Requires bundled binaries. Syncs the chain on this machine.',
+                              'It downloads the whole chain first. Until then the '
+                              'wallet cannot show new payments or send.',
                               style: TextStyle(
                                 color: AppTheme.textMuted,
                                 fontSize: 11,
@@ -756,7 +803,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         style: TextStyle(color: AppTheme.textSecondary),
                       ),
                       const SizedBox(height: 12),
-                      ...FuegoRPCService.defaultRemoteNodes.map(
+                      ...seeds.map(
                         (node) => RadioListTile<String>(
                           title: Text(
                             node,
@@ -786,7 +833,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       TextField(
                         controller: customNodeController,
                         decoration: InputDecoration(
-                          hintText: 'node.example.com:18180',
+                          hintText: 'host:port',
+                          errorText: addressError,
                           hintStyle: TextStyle(
                             color: AppTheme.textSecondary.withValues(
                               alpha: 0.5,
@@ -807,11 +855,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ),
                         style: const TextStyle(color: AppTheme.textPrimary),
                         onChanged: (value) {
-                          if (value.isNotEmpty) {
-                            setState(() {
-                              selectedNode = value;
-                            });
-                          }
+                          setState(() {
+                            addressError = null;
+                            selectedNode = value.trim().isEmpty
+                                ? seeds.first
+                                : value;
+                          });
                         },
                       ),
                     ],
@@ -827,91 +876,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 ElevatedButton(
-                  onPressed: () async {
-                    Navigator.of(context).pop();
-
-                    screenSetState(() {
-                      _useLocalNode = useLocal;
-                    });
-
-                    if (useLocal) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: const Text(
-                            'Starting built-in local node...',
-                          ),
-                          backgroundColor: AppTheme.primaryColor,
-                        ),
-                      );
-                      final ep = await app.nodeConnection.switchToLocal(
-                        useTestnet: app.useTestnet,
-                      );
-                      if (!mounted) return;
-                      screenSetState(() {
-                        _fuegodHost = ep.chainHost;
-                        _fuegodPort = ep.chainPort;
-                        _fuegodConfigured = ep.proxyRunning;
-                      });
-                      if (ep.error != null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(ep.error!),
-                            backgroundColor: AppTheme.errorColor,
-                          ),
-                        );
-                      } else {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              'Local node ready — ${ep.walletBaseUrl}',
-                            ),
-                            backgroundColor: AppTheme.successColor,
-                          ),
-                        );
-                      }
-                    } else {
-                      final custom = customNodeController.text.trim();
-                      final target = custom.isNotEmpty ? custom : selectedNode;
-
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('Connecting via remote $target...'),
-                          backgroundColor: AppTheme.primaryColor,
-                        ),
-                      );
-
-                      final ep = await app.nodeConnection.switchToRemote(
-                        host: target,
-                        useTestnet: app.useTestnet,
-                      );
-                      if (!mounted) return;
-                      screenSetState(() {
-                        _fuegodHost = ep.chainHost;
-                        _fuegodPort = ep.chainPort;
-                        _fuegodConfigured = ep.proxyRunning;
-                      });
-
-                      // Keep WalletProvider node URL in sync with wallet proxy.
-                      final walletProvider = Provider.of<WalletProvider>(
-                        context,
-                        listen: false,
-                      );
-                      await walletProvider.connectToNode(ep.walletBaseUrl);
-
-                      if (mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              ep.proxyRunning
-                                  ? 'Remote chain $target via proxy ${ep.walletBaseUrl}'
-                                  : (ep.error ?? 'Connected to $target'),
-                              style: const TextStyle(color: Colors.white),
-                            ),
-                            backgroundColor: AppTheme.primaryColor,
-                          ),
-                        );
+                  onPressed: () {
+                    if (!useLocal) {
+                      try {
+                        connection.parseNodeAddress(selectedNode);
+                      } on FormatException catch (error) {
+                        setState(() => addressError = error.message);
+                        return;
                       }
                     }
+                    Navigator.of(context).pop();
+                    unawaited(_useNode(useLocal ? null : selectedNode));
                   },
                   child: const Text('Connect'),
                 ),
@@ -1203,138 +1178,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  void _showFuegodConfigDialog() {
-    final hostController = TextEditingController(text: _fuegodHost);
-    final portController = TextEditingController(text: _fuegodPort.toString());
-
-    showDialog(
-      context: context,
-      builder: (BuildContext context) {
-        return AlertDialog(
-          backgroundColor: AppTheme.cardColor,
-          title: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  gradient: AppTheme.primaryGradient,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: const Icon(
-                  Icons.swap_horiz,
-                  color: Colors.white,
-                  size: 24,
-                ),
-              ),
-              const SizedBox(width: 12),
-              const Text(
-                'Fuego Daemon',
-                style: TextStyle(color: AppTheme.textPrimary),
-              ),
-            ],
-          ),
-          content: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 340),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Connect to a fuegod instance for DEX trading and swaps.',
-                  style: TextStyle(color: AppTheme.textSecondary),
-                ),
-                const SizedBox(height: 16),
-                TextField(
-                  controller: hostController,
-                  decoration: InputDecoration(
-                    hintText: '207.244.247.64',
-                    hintStyle: TextStyle(
-                      color: AppTheme.textSecondary.withOpacity(0.5),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: BorderSide(
-                        color: AppTheme.textSecondary.withOpacity(0.3),
-                      ),
-                    ),
-                    focusedBorder: const OutlineInputBorder(
-                      borderSide: BorderSide(color: AppTheme.primaryColor),
-                    ),
-                    labelText: 'Host',
-                    labelStyle: TextStyle(color: AppTheme.textSecondary),
-                  ),
-                  style: const TextStyle(color: AppTheme.textPrimary),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: portController,
-                  keyboardType: TextInputType.number,
-                  decoration: InputDecoration(
-                    hintText: '18180',
-                    hintStyle: TextStyle(
-                      color: AppTheme.textSecondary.withOpacity(0.5),
-                    ),
-                    enabledBorder: OutlineInputBorder(
-                      borderSide: BorderSide(
-                        color: AppTheme.textSecondary.withOpacity(0.3),
-                      ),
-                    ),
-                    focusedBorder: const OutlineInputBorder(
-                      borderSide: BorderSide(color: AppTheme.primaryColor),
-                    ),
-                    labelText: 'RPC Port',
-                    labelStyle: TextStyle(color: AppTheme.textSecondary),
-                  ),
-                  style: const TextStyle(color: AppTheme.textPrimary),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(context).pop(),
-              child: Text(
-                'Cancel',
-                style: TextStyle(color: AppTheme.textSecondary),
-              ),
-            ),
-            ElevatedButton(
-              onPressed: () {
-                final host = hostController.text.trim();
-                final port = int.tryParse(portController.text.trim()) ?? 18180;
-
-                if (host.isEmpty) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: const Text('Please enter a host address'),
-                      backgroundColor: AppTheme.errorColor,
-                    ),
-                  );
-                  return;
-                }
-
-                setState(() {
-                  _fuegodHost = host;
-                  _fuegodPort = port;
-                  _fuegodConfigured = true;
-                });
-
-                Navigator.of(context).pop();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(
-                    content: Text('fuego daemon: $host:$port'),
-                    backgroundColor: AppTheme.successColor,
-                  ),
-                );
-              },
-              child: const Text('Save'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
   void _showAboutDialog() {
     showDialog(
       context: context,
@@ -1506,24 +1349,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               // Network section
               _buildSectionHeader('Network'),
-              _buildSettingsTile(
-                icon: Icons.cloud,
-                title: 'Node Connection',
-                subtitle: _useLocalNode
-                    ? 'Built-in node (unified daemon)'
-                    : 'Remote node — ${_fuegodHost}:${_fuegodPort}',
-                trailing: Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: state.isConnected
-                        ? AppTheme.successColor
-                        : AppTheme.errorColor,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                onTap: _showNodeSelectionDialog,
-              ),
+              _nodeTile(),
               _buildSettingsTile(
                 icon: walletProvider.networkConfig.isTestnet
                     ? Icons.science
@@ -1573,7 +1399,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: 'Sync Status',
                 subtitle: state.isSynced
                     ? 'Synchronized (height ${state.blockHeight})'
-                    : 'Syncing (height ${state.blockHeight})',
+                    : 'Wallet scanned to ${state.scannedHeight} '
+                          'of ${state.blockHeight}',
                 onTap: () {
                   // TODO: Show sync details
                 },
@@ -1583,24 +1410,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
               // DEX Server section
               _buildSectionHeader('DEX (Fuego Native)'),
-              _buildSettingsTile(
-                icon: Icons.swap_horiz,
-                title: 'Fuego Daemon',
-                subtitle: _fuegodConfigured
-                    ? 'Connected to $_fuegodHost:$_fuegodPort'
-                    : 'Not configured — DEX unavailable',
-                trailing: Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: _fuegodConfigured
-                        ? AppTheme.successColor
-                        : AppTheme.errorColor,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                onTap: _showFuegodConfigDialog,
-              ),
               _buildSettingsTile(
                 icon: Icons.hub_outlined,
                 title: 'Cross-Chain Swap Settings',

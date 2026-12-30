@@ -247,17 +247,17 @@ class _NetworkSelectionScreenState extends State<NetworkSelectionScreen> {
         context,
         listen: false,
       );
-      final ep = await app.nodeConnection.switchNetwork(_selectedNetwork);
+      // First, so that the wallet never pairs this network's address with the
+      // other network's walletd.
       await walletProvider.updateNetworkConfig(_selectedNetwork);
-      if (!ep.proxyRunning) {
-        throw Exception(ep.error ?? 'wallet proxy did not start');
-      }
+      final ep = await app.nodeConnection.switchNetwork(_selectedNetwork);
+      if (!ep.ok) throw Exception(ep.error);
 
       // Show success message
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Connected to ${_selectedNetwork.name}'),
+            content: Text('Switched to ${_selectedNetwork.name}'),
             backgroundColor: _selectedNetwork.isTestnet
                 ? Colors.orange
                 : Colors.green,

@@ -111,19 +111,17 @@ Future<void> _startBackend() async {
   // Every (re)connect, including Settings → Network switches, retargets the chain clients.
   nodeConnection.addListener((ep) {
     daemon.updateNode(ep.chainHost, newPort: ep.chainPort);
-    // Wallet calls always go to the local proxy; without one, ep.walletPort is the
-    // remote chain port and must not replace it.
-    if (ep.proxyRunning) {
-      daemon.walletPort = ep.walletPort;
-      hearthClient.walletPort = ep.walletPort;
-    }
+    daemon.walletPort = ep.walletPort;
+    hearthClient.walletPort = ep.walletPort;
     hearthClient.updateNode(ep.chainHost, port: ep.chainPort);
-    unawaited(PriceHistoryService().markLaunch(daemon.getBlockTimestamp));
   });
+  _whenNodeIsUsable(
+    () => PriceHistoryService().markLaunch(daemon.getBlockTimestamp),
+  );
 
   ConnectionEndpoints endpoints;
   try {
-    endpoints = await nodeConnection.connect(useTestnet: useTestnet);
+    endpoints = await nodeConnection.connect();
   } catch (e) {
     _daemonError = e.toString();
     _log.warning('Daemon startup crashed: $e');
@@ -137,7 +135,7 @@ Future<void> _startBackend() async {
   }
   _logDebug(
     '[backend] wallet=${endpoints.walletBaseUrl} '
-    'chain=${endpoints.chainBaseUrl} proxy=${endpoints.proxyRunning}',
+    'chain=${endpoints.chainHost}:${endpoints.chainPort}',
   );
 
   if (!_backendReady.isCompleted) _backendReady.complete();
@@ -150,8 +148,13 @@ Future<void> stopBackend() async {
 
 String? get daemonError => _daemonError;
 
-void clearDaemonError() {
-  _daemonError = null;
+/// Runs [action] whenever the node becomes able to serve the wallet, and when
+/// walletd moves to another node.
+void _whenNodeIsUsable(Future<void> Function() action) {
+  final node = daemonManager.eventBus.usableNode;
+  node.addListener(() {
+    if (node.value != null) unawaited(action());
+  });
 }
 
 Future<void> main() async {
@@ -306,6 +309,9 @@ class _FuegoAppState extends State<FuegoApp> with WidgetsBindingObserver {
               vault: widget.vaultService,
             );
             wp.waitForBackend(widget.backendReady);
+            daemonManager.eventBus.usableNode.addListener(
+              () => unawaited(wp.onNodeChanged()),
+            );
             _walletProvider = wp;
             return wp;
           },
@@ -344,49 +350,31 @@ class _FuegoAppState extends State<FuegoApp> with WidgetsBindingObserver {
             BlocProvider<HearthCubit>(
               create: (_) {
                 final hearthCubit = HearthCubit(hearthClient);
-                nodeConnection.addListener(
-                  (_) => unawaited(hearthCubit.loadPool()),
-                );
+                _whenNodeIsUsable(hearthCubit.loadPool);
                 return hearthCubit;
               },
             ),
             BlocProvider<DexCubit>(
               create: (_) {
                 final dex = DexCubit();
-                // Always hit local wallet proxy once backend is up.
-                unawaited(
-                  widget.backendReady.then((_) {
-                    final ep = nodeConnection.lastEndpoints;
-                    final host = ep?.walletHost ?? '127.0.0.1';
-                    final port = ep?.walletPort ?? _backendPort;
-                    return dex.init(
-                      host: host,
-                      port: port,
-                      swapDaemonPort: daemonManager.swapdPort,
-                      expectedNetwork: nodeConnection.networkConfig.isTestnet
-                          ? 'testnet'
-                          : 'mainnet',
-                      swapDaemonTokenProvider:
-                          SwapConfigService.readControlToken,
-                    );
-                  }),
+                Future<void> connect() async {
+                  final ep = nodeConnection.lastEndpoints;
+                  if (ep == null || !ep.hasWalletd) return;
+                  await dex.init(
+                    host: ep.walletHost,
+                    port: ep.walletPort,
+                    swapDaemonPort: daemonManager.swapdPort,
+                    expectedNetwork: useTestnet ? 'testnet' : 'mainnet',
+                    swapDaemonTokenProvider: SwapConfigService.readControlToken,
+                  );
+                }
+
+                unawaited(widget.backendReady.then((_) => connect()));
+                nodeConnection.addListener((_) => unawaited(connect()));
+                _whenNodeIsUsable(connect);
+                daemonManager.eventBus.swapdReady.addListener(
+                  () => unawaited(connect()),
                 );
-                nodeConnection.addListener((ep) {
-                  if (ep.proxyRunning) {
-                    unawaited(
-                      dex.init(
-                        host: ep.walletHost,
-                        port: ep.walletPort,
-                        swapDaemonPort: daemonManager.swapdPort,
-                        expectedNetwork: nodeConnection.networkConfig.isTestnet
-                            ? 'testnet'
-                            : 'mainnet',
-                        swapDaemonTokenProvider:
-                            SwapConfigService.readControlToken,
-                      ),
-                    );
-                  }
-                });
                 return dex;
               },
             ),

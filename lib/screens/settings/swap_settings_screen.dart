@@ -76,7 +76,8 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
   final Map<String, TextEditingController> _ptlcRegistryControllers = {};
   final _solProgramIdController = TextEditingController();
   final _xmrViewKeyController = TextEditingController();
-  bool _swapdRunning = false;
+  bool get _swapdRunning => app.daemonManager.swapdRunning;
+  String? get _swapdError => app.daemonManager.eventBus.health.value.swapdError;
   bool _isStarting = false;
   final _xfgSecretController = TextEditingController();
   bool _confirmingUseActiveWalletKey = false;
@@ -91,6 +92,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
   @override
   void initState() {
     super.initState();
+    app.daemonManager.eventBus.health.addListener(_onHealthChange);
     if (!_isTestnet) {
       for (final chain in SwapConfigService.utxoSwapChains) {
         _initUtxoChain(chain);
@@ -142,8 +144,13 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
     );
   }
 
+  void _onHealthChange() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    app.daemonManager.eventBus.health.removeListener(_onHealthChange);
     for (final controllers in [
       _nodeUrlControllers,
       _nodeUserControllers,
@@ -252,7 +259,6 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
     }
     final xfgKey = await _secureStorage.read(key: 'swap_xfg_secret_key');
     if (xfgKey != null) _xfgSecretController.text = xfgKey;
-    _swapdRunning = _swapService.isRunning;
     if (mounted) setState(() {});
   }
 
@@ -499,27 +505,25 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
 
   Future<void> _startSwapd() async {
     setState(() => _isStarting = true);
-    final configPath = await _saveConfig();
-    if (configPath == null) {
+    if (await _saveConfig() == null) {
       if (mounted) setState(() => _isStarting = false);
       return;
     }
-    // DaemonManager is the sole process owner (Phase 3, D2): the swap config
-    // is handed to its C++ swapd start path instead of a second spawn.
-    final err = await app.daemonManager.startAll(
-      useLocalNode: true,
-      useTestnet: _isTestnet,
-      startSwapd: true,
-      swapConfigPath: configPath,
-    );
+    final error = await _runSwapd();
     if (!mounted) return;
-    setState(() {
-      _swapdRunning = err == null;
-      _isStarting = false;
-    });
-    _showSuccess(
-      err == null ? 'xfg-swapd started' : 'Failed to start xfg-swapd',
-    );
+    setState(() => _isStarting = false);
+    error == null
+        ? _showSuccess('xfg-swapd started')
+        : _showError('xfg-swapd did not start: $error');
+  }
+
+  Future<String?> _runSwapd() async {
+    try {
+      await _swapService.saveRuntimeConfig();
+    } catch (error) {
+      return '$error';
+    }
+    return app.daemonManager.startSwapd();
   }
 
   /// Phase 3 D1: load the active wallet's primary spend key (index 0) into
@@ -583,8 +587,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
   }
 
   Future<void> _stopSwapd() async {
-    await _swapService.stopDaemon();
-    setState(() => _swapdRunning = false);
+    await app.daemonManager.turnSwapdOff();
     _showSuccess('xfg-swapd stopped');
   }
 
@@ -595,7 +598,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       elevation: 0,
       backgroundColor: Colors.transparent,
       actions: [
-        if (_swapdRunning)
+        if (_swapdRunning || _swapdError != null)
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: IconButton(
@@ -603,8 +606,8 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
               onPressed: _stopSwapd,
               tooltip: 'Stop xfg-swapd',
             ),
-          )
-        else
+          ),
+        if (!_swapdRunning)
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: IconButton(
@@ -744,7 +747,8 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
               Text(
                 _swapdRunning
                     ? 'Check the daemon runtime list before initiating a pair'
-                    : 'Save a valid deployment configuration before starting',
+                    : _swapdError ??
+                          'Save a valid deployment configuration before starting',
                 style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
               ),
             ],

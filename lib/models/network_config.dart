@@ -1,6 +1,20 @@
 enum NetworkType { mainnet, testnet }
 
 class NetworkConfig {
+  /// Seeds that earlier versions saved as the chosen node. None of these names
+  /// belongs to a node.
+  static const _retiredSeedHosts = {
+    'node1.usexfg.org',
+    'node2.usexfg.org',
+    'fuego.seednode1.com',
+    'fuego.seednode2.com',
+    'fuego.communitynode.net',
+    'testnet1.usexfg.org',
+    'testnet2.usexfg.org',
+    'fuego-testnet.seednode1.com',
+    'fuego-testnet.seednode2.com',
+  };
+
   final NetworkType type;
   final String name;
   final String addressPrefix;
@@ -37,11 +51,9 @@ class NetworkConfig {
     walletRpcPort: 18189,
     seedNodes: [
       '207.244.247.64:18180',
-      'node1.usexfg.org:18180',
-      'node2.usexfg.org:18180',
-      'fuego.seednode1.com:18180',
-      'fuego.seednode2.com:18180',
-      'fuego.communitynode.net:18180',
+      '195.88.57.158:18180',
+      '80.89.228.157:18180',
+      '216.145.84.248:18180',
     ],
     explorerUrl: 'https://explorer.usexfg.org',
     epochBlocks: 900,
@@ -54,13 +66,13 @@ class NetworkConfig {
     name: 'Fuego Testnet',
     addressPrefix: 'TEST',
     networkId: 'fuego-testnet',
-    daemonRpcPort: 20808,
-    walletRpcPort: 28280,
+    daemonRpcPort: 28280,
+    walletRpcPort: 28289,
     seedNodes: [
-      'testnet1.usexfg.org:20808',
-      'testnet2.usexfg.org:20808',
-      'fuego-testnet.seednode1.com:20808',
-      'fuego-testnet.seednode2.com:20808',
+      '207.244.247.64:28280',
+      '195.88.57.158:28280',
+      '80.89.228.157:28280',
+      '216.145.84.248:28280',
     ],
     explorerUrl: 'https://testnet-explorer.usexfg.org',
     faucetUrl: 'https://testnet-faucet.usexfg.org',
@@ -91,6 +103,15 @@ class NetworkConfig {
 
   // Get formatted network info
   String get networkInfo => '$name ($networkId)';
+
+  bool isSeed(String host, int port) => seedNodes.contains('$host:$port');
+
+  /// False for a retired seed and for a seed of another network.
+  bool accepts(String host, int port) =>
+      !_retiredSeedHosts.contains(host) &&
+      !getAllConfigs().any(
+        (other) => other != this && other.isSeed(host, port),
+      );
 
   // Get default seed node
   String get defaultSeedNode => seedNodes.isNotEmpty ? seedNodes.first : '';

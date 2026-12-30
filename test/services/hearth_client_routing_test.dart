@@ -127,4 +127,21 @@ void main() {
       'direction': 0,
     });
   });
+
+  test(
+    'walletd gets the token for node figures, a remote node never',
+    () async {
+      await WalletdAuth.load();
+      final walletd = await _Server.start();
+      addTearDown(walletd.stop);
+      final client = FuegoDaemonClient()
+        ..updateNode('127.0.0.1', port: walletd.port);
+      await client.getHeatMetrics();
+      expect(
+        walletd.requests.single.authorization,
+        'Bearer ${WalletdAuth.token}',
+      );
+      expect(WalletdAuth.headersForHost('207.244.247.64'), isEmpty);
+    },
+  );
 }

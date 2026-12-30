@@ -1,11 +1,24 @@
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
+use crate::node_link::NodeLink;
+
 #[derive(Clone)]
 pub struct DaemonClient {
-    pub base_url: String,
+    pub node: NodeLink,
     client: Client,
     max_reply_bytes: usize,
+}
+
+/// For the status line, which callers without a token can read: no address in it.
+fn why_no_answer(e: reqwest::Error) -> String {
+    if e.is_timeout() {
+        "it did not answer in time".into()
+    } else if e.is_connect() {
+        "no connection to it".into()
+    } else {
+        e.without_url().to_string()
+    }
 }
 
 /// Largest reply read from a node asked only for a pool or price figure.
@@ -26,6 +39,10 @@ pub struct DaemonInfo {
     pub fee_address: String,
     #[serde(default)]
     pub block_major_version: u8,
+    #[serde(default)]
+    pub last_known_block_index: u64,
+    #[serde(default)]
+    pub network: String,
     pub status: String,
     pub version: String,
 }
@@ -112,13 +129,14 @@ struct JsonRpcError {
 }
 
 impl DaemonClient {
-    pub fn new(base_url: &str) -> Self {
+    pub fn new(node: impl Into<NodeLink>) -> Self {
         let client = Client::builder()
+            .connect_timeout(std::time::Duration::from_secs(10))
             .timeout(std::time::Duration::from_secs(60))
             .build()
             .expect("build reqwest client");
         Self {
-            base_url: base_url.trim_end_matches('/').to_string(),
+            node: node.into(),
             client,
             max_reply_bytes: usize::MAX,
         }
@@ -133,7 +151,7 @@ impl DaemonClient {
             .build()
             .expect("build reqwest client");
         Self {
-            base_url: base_url.to_string(),
+            node: base_url.into(),
             client,
             max_reply_bytes: CROSS_CHECK_REPLY_BYTES,
         }
@@ -154,15 +172,14 @@ impl DaemonClient {
     }
 
     pub async fn get_info(&self) -> Result<DaemonInfo, String> {
-        let url = format!("{}/getinfo", self.base_url);
-        let resp = self.client.get(&url).send().await
-            .map_err(|e| format!("HTTP: {}", e))?;
+        let url = format!("{}/getinfo", self.node.url());
+        let resp = self.client.get(&url).send().await.map_err(why_no_answer)?;
         self.read_json(resp).await
     }
 
     /// Owner addresses of every registered alias.
     pub async fn get_alias_owner_addresses(&self) -> Result<Vec<String>, String> {
-        let url = format!("{}/get_all_aliases", self.base_url);
+        let url = format!("{}/get_all_aliases", self.node.url());
         let resp = self.client.get(&url).send().await
             .map_err(|e| format!("HTTP: {}", e))?;
         let val: serde_json::Value = resp.json().await
@@ -185,7 +202,7 @@ impl DaemonClient {
     }
 
     pub async fn send_raw_tx(&self, tx_hex: &str) -> Result<String, String> {
-        let url = format!("{}/sendrawtransaction", self.base_url);
+        let url = format!("{}/sendrawtransaction", self.node.url());
         let resp = self.client.post(&url)
             .json(&serde_json::json!({"tx_as_hex": tx_hex}))
             .send().await.map_err(|e| format!("HTTP: {}", e))?;
@@ -197,7 +214,7 @@ impl DaemonClient {
 
     /// Binary POST helper for the .bin endpoints.
     async fn post_bin(&self, path: &str, body: Vec<u8>) -> Result<Vec<u8>, String> {
-        let url = format!("{}{}", self.base_url, path);
+        let url = format!("{}{}", self.node.url(), path);
         let resp = self.client.post(&url)
             .header("Content-Type", "application/octet-stream")
             .body(body)
@@ -264,7 +281,7 @@ impl DaemonClient {
 
     /// REST call. fuegod has no json_rpc method for these paths.
     async fn post_rest(&self, path: &str, body: serde_json::Value) -> Result<serde_json::Value, String> {
-        let url = format!("{}{}", self.base_url, path);
+        let url = format!("{}{}", self.node.url(), path);
         let resp = self.client.post(&url).json(&body).send().await
             .map_err(|e| format!("HTTP: {}", e))?;
         if !resp.status().is_success() {
@@ -373,7 +390,7 @@ impl DaemonClient {
     async fn json_rpc<T: serde::de::DeserializeOwned>(
         &self, method: &str, params: serde_json::Value,
     ) -> Result<T, String> {
-        let url = format!("{}/json_rpc", self.base_url);
+        let url = format!("{}/json_rpc", self.node.url());
         let req = JsonRpcRequest {
             jsonrpc: "2.0".into(),
             id: "1".into(),

@@ -29,10 +29,13 @@ class WalletdAuth {
   /// The token, or null before [load] has run.
   static String? get token => _token;
 
+  /// False while the app's walletd does not hold its port. Whoever answers there
+  /// then must get neither the token nor the seed.
+  static bool Function() walletdHoldsItsPort = () => true;
+
   static bool get hasToken => (_token ?? '').isNotEmpty;
 
-  /// Read the token written by the spawn path. Failure is not fatal: a walletd
-  /// started without `--auth-token-file` accepts unauthenticated calls.
+  /// Read the token written by the spawn path.
   static Future<void> load() async {
     try {
       _token = await SecurityService().getOrCreateWalletdAuthToken();
@@ -48,10 +51,11 @@ class WalletdAuth {
     }
   }
 
-  /// Headers to merge into a request. Empty when no token is available.
+  /// Headers to merge into a request. Empty when there is no token or nobody
+  /// who may have it.
   static Map<String, String> headers() {
     final t = _token;
-    if (t == null || t.isEmpty) return const {};
+    if (t == null || t.isEmpty || !walletdHoldsItsPort()) return const {};
     return {'Authorization': 'Bearer $t'};
   }
 

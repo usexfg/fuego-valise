@@ -30,7 +30,7 @@ const TESTNET_CHECK_NODES: [&str; 4] = [
 ];
 
 /// Fifteen missed blocks: the node is stuck or still syncing.
-const STALE_NODE_SECS: u64 = 2 * 60 * 60;
+pub(crate) const STALE_NODE_SECS: u64 = 2 * 60 * 60;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn default_check_nodes(testnet: bool) -> Vec<String> {
@@ -210,12 +210,12 @@ impl WalletService {
         Reply: Future<Output = Result<T, String>> + Send,
     {
         let mut answers = vec![question(self.daemon.clone()).await?];
-        let own_host = self.daemon.base_url.split_once("://").map_or("", |(_, rest)| rest);
-        if is_local(own_host) {
+        let own_host = self.daemon.node.host_port();
+        if is_local(&own_host) {
             return Ok(NodeAnswers { answers, other_nodes: 0, single_node: false });
         }
 
-        let own_addresses = addresses(own_host).await;
+        let own_addresses = addresses(&own_host).await;
         let testnet = self.testnet;
         let mut checks = JoinSet::new();
         for host_port in self.check_nodes.clone() {

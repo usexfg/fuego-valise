@@ -9,6 +9,7 @@
 //! opened as the *legacy* wallet so its funds can be swept into the vault wallet. The
 //! file is never deleted.
 
+use crate::node_link::NodeLink;
 use crate::wallet_service::{open_state_db, wallet_id, WalletService};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -21,6 +22,8 @@ pub type SharedWallet = Arc<Mutex<WalletService>>;
 struct Loaded {
     id: String,
     service: SharedWallet,
+    /// Shares the wallet's state but not the lock a send holds while it asks the node.
+    reader: WalletService,
     sync: tokio::task::JoinHandle<()>,
 }
 
@@ -29,7 +32,7 @@ impl Loaded {
         let id = service.id();
         let engine = service.sync_engine();
         let sync = tokio::spawn(async move { engine.sync_loop().await });
-        Self { id, service: Arc::new(Mutex::new(service)), sync }
+        Self { id, reader: service.clone(), service: Arc::new(Mutex::new(service)), sync }
     }
 }
 
@@ -51,7 +54,7 @@ struct SlotState {
 
 pub struct WalletSlot {
     root: PathBuf,
-    daemon_url: String,
+    node: NodeLink,
     testnet: bool,
     check_nodes: Vec<String>,
     state: Mutex<SlotState>,
@@ -63,10 +66,10 @@ fn id_for_seed(seed: &[u8; 32]) -> Result<String, String> {
 }
 
 impl WalletSlot {
-    pub fn new(root: PathBuf, daemon_url: &str, testnet: bool) -> Self {
+    pub fn new(root: PathBuf, node: impl Into<NodeLink>, testnet: bool) -> Self {
         Self {
             root,
-            daemon_url: daemon_url.to_string(),
+            node: node.into(),
             testnet,
             check_nodes: Vec::new(),
             state: Mutex::new(SlotState::default()),
@@ -81,6 +84,16 @@ impl WalletSlot {
     /// The open wallet, if any.
     pub async fn current(&self) -> Option<SharedWallet> {
         self.state.lock().await.open.as_ref().map(|l| l.service.clone())
+    }
+
+    /// The open wallet for calls that only read it: they do not wait for a send.
+    pub async fn for_reading(&self) -> Option<SharedWallet> {
+        self.state.lock().await.open.as_ref().map(|l| Arc::new(Mutex::new(l.reader.clone())))
+    }
+
+    /// Closes every wallet and its database.
+    pub async fn shut_down(&self) {
+        *self.state.lock().await = SlotState::default();
     }
 
     /// The pre-vault walletd wallet, if one was found and differs from the open one.
@@ -115,7 +128,7 @@ impl WalletSlot {
             }
         };
         let service =
-            WalletService::open(*seed, &self.daemon_url, db, self.testnet)
+            WalletService::open(*seed, self.node.clone(), db, self.testnet)
                 .map_err(|e| e.to_string())?
                 .with_check_nodes(self.check_nodes.clone());
         st.open = Some(Loaded::start(service));
@@ -140,7 +153,7 @@ impl WalletSlot {
                 }
             };
             let service =
-                WalletService::open(seed, &self.daemon_url, db, self.testnet)
+                WalletService::open(seed, self.node.clone(), db, self.testnet)
                 .map_err(|e| e.to_string())?
                 .with_check_nodes(self.check_nodes.clone());
             let loaded = Some(Loaded::start(service));

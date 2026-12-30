@@ -6,9 +6,11 @@ use axum::{
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 use tokio::sync::Mutex;
 
+use crate::node_link::NodeLink;
 use crate::wallet_service::{Confirmed, WalletService};
 use crate::wallet_slot::WalletSlot;
 use fuego_sdk::chain::{BitcoinChain, ChainSpv, ChainType, EvmChain, PaymentProof};
@@ -17,11 +19,9 @@ use zeroize::Zeroize;
 
 pub struct AppState {
     pub slot: Arc<WalletSlot>,
-    pub fuegod_url: String,
+    pub node: NodeLink,
     /// Bearer token required on every state-changing or wallet-reading call.
-    /// `None` means no token was configured and the API is open to any local
-    /// process — that is the pre-token behaviour and is not a safe default on
-    /// a shared host, but it keeps a bare `fuego_walletd serve` usable.
+    /// Without one, those calls are refused.
     pub auth_token: Option<Arc<str>>,
 }
 
@@ -29,6 +29,30 @@ pub struct AppState {
 /// --await-wallet and the GUI has not sent open_wallet yet, or the vault is locked).
 pub const NO_WALLET_OPEN: &str = "no wallet open";
 const NO_WALLET_OPEN_CODE: i32 = -32001;
+const SWAPD_HEALTH_WAIT: Duration = Duration::from_secs(1);
+
+/// Calls to the node made for the app, which waits 10 seconds for most of them.
+fn node_http() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(5))
+            .timeout(Duration::from_secs(30))
+            .build()
+            .expect("build reqwest client")
+    })
+}
+
+/// Methods that change nothing, so they need not wait for a send in progress.
+fn only_reads(method: &str) -> bool {
+    matches!(
+        method,
+        "getBalance" | "getbalance" | "getAddress" | "getAddresses" | "get_address" |
+        "getHealth" | "getStatus" | "get_height" | "getTransactions" | "get_transfers" |
+        "get_subaddresses" | "get_unmined_transactions" | "get_my_limit_orders" |
+        "estimate_mint_heat" | "estimate_add_liq" | "estimate_swap" | "estimate_remove_liq"
+    )
+}
 
 /// The figure the user confirmed, under `minimum_field`.
 fn confirmed_figure(params: &serde_json::Value, minimum_field: &str) -> Result<Confirmed, String> {
@@ -69,33 +93,37 @@ struct RpcErrorDetail {
     message: String,
 }
 
-fn is_fuegod_method(method: &str) -> bool {
-    matches!(method,
-        "getinfo" | "getheight" | "getblockcount" | "on_getblockhash" | "getblock" |
-        "getlastblockheader" | "getblockheaderbyhash" | "getblockheaderbyheight" |
-        "peers" | "feeaddress" | "getethereal" | "paymentid" |
-        "gettransactions" | "sendrawtransaction" |
-        "getrandom_outs_json" | "get_outputs_heights" |
-        "check_tx_proof" | "check_reserve_proof" |
-        "start_mining" | "stop_mining" |
-        "getcdoffers" | "submitcd" | "cancelcd" | "estimate_cd_yield" |
-        // cd::apy has a real fuegod endpoint (remapped to estimate_cd_yield).
-        // The other four cd::* market methods have none, so they are not
-        // allowlisted here: an unknown cd:: method must fail loudly rather
-        // than reach the daemon and render an empty CD screen.
-        "cd::apy" |
-        "heat_metrics" | "amm_quote" | "amm_pool_info" |
-        "get_orderbook_state" | "get_orderbook_info" | "get_orderbook_estimates" |
-        "get_fuego_price" | "getswapoffers" | "getswapprice" | "getswaptrades" |
-        "submitswap" | "cancelswap" | "requestswap" |
-        "getactiveswaps" | "getswapstatus" | "htlc_create_hash_lock" | "htlc_build_script" |
-        "initiate" | "accept" | "processswap" | "refundswap" |
-        "getdeposits" | "get_block_range" | "get_maturing_deposits" |
-        "rollover_deposit" | "get_fee_pool_info" | "get_epoch_history" |
-        "get_treasury_info" | "get_auntpol_info" | "get_alias" | "get_alias_by_address" | "get_all_aliases" |
-        "mint_heat" |
-        "create_cd" | "withdraw_cd" | "create_deposit" | "withdraw_deposit"
-    )
+/// How the node serves a method the app may call through walletd.
+enum NodeCall {
+    JsonRpc,
+    Rest(&'static str),
+}
+
+/// None: walletd does not pass this method on.
+fn node_call(method: &str) -> Option<NodeCall> {
+    const SAME_NAME_AS_ITS_PATH: &[&str] = &[
+        "/getinfo", "/getheight", "/peers", "/feeaddress", "/getethereal", "/paymentid",
+        "/gettransactions", "/sendrawtransaction", "/getrandom_outs_json",
+        "/start_mining", "/stop_mining",
+        "/heat_metrics", "/amm_quote", "/amm_pool_info", "/get_fuego_price",
+        "/getorderbook", "/getswapoffers", "/getswapprice", "/getswaptrades", "/getswaprequests",
+        "/submitswap", "/cancelswap", "/requestswap",
+        "/getactiveswaps", "/getswapstatus", "/initiate", "/accept", "/processswap", "/refundswap",
+        "/getdeposits", "/get_block_range", "/get_maturing_deposits", "/rollover_deposit",
+        "/get_fee_pool_info", "/get_epoch_history", "/estimate_cd_yield",
+        "/get_treasury_info", "/get_auntpol_info",
+        "/get_alias", "/get_alias_by_address", "/get_all_aliases",
+    ];
+    match method {
+        "getblockcount" | "on_getblockhash" | "getlastblockheader" | "getblockheaderbyhash"
+        | "getblockheaderbyheight" | "check_tx_proof" | "check_reserve_proof" => Some(NodeCall::JsonRpc),
+        "cd::apy" => Some(NodeCall::Rest("/estimate_cd_yield")),
+        "get_orderbook_state" => Some(NodeCall::Rest("/getorderbook")),
+        _ => SAME_NAME_AS_ITS_PATH
+            .iter()
+            .find(|path| &path[1..] == method)
+            .map(|path| NodeCall::Rest(path)),
+    }
 }
 
 /// Returned by `handle_wallet_method` for names it does not implement, so the
@@ -117,160 +145,44 @@ fn sanitize_error(msg: &str) -> String {
     sanitized
 }
 
-async fn proxy_to_fuegod(fuegod_url: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
-    let client = reqwest::Client::new();
-    let method = body.get("method").and_then(|v| v.as_str()).unwrap_or("");
-    let params = body.get("params").cloned().unwrap_or(serde_json::json!({}));
-
-    let resp = match method {
-        "getinfo" => {
-            client.get(format!("{}/getinfo", fuegod_url)).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "getheight" => {
-            client.post(format!("{}/getheight", fuegod_url))
-                .json(&serde_json::json!({})).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "getblockcount" => {
-            client.post(format!("{}/getblockcount", fuegod_url))
-                .json(&serde_json::json!({})).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "on_getblockhash" => {
-            client.post(format!("{}/on_getblockhash", fuegod_url))
-                .json(&params).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "getblock" => {
-            client.post(format!("{}/getblock", fuegod_url))
-                .json(&params).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "getlastblockheader" => {
-            client.post(format!("{}/getlastblockheader", fuegod_url))
-                .json(&serde_json::json!({})).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "getblockheaderbyhash" => {
-            client.post(format!("{}/getblockheaderbyhash", fuegod_url))
-                .json(&params).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "getblockheaderbyheight" => {
-            client.post(format!("{}/getblockheaderbyheight", fuegod_url))
-                .json(&params).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "peers" => {
-            client.post(format!("{}/peers", fuegod_url))
-                .json(&serde_json::json!({})).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "feeaddress" => {
-            client.post(format!("{}/feeaddress", fuegod_url))
-                .json(&serde_json::json!({})).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "getethereal" => {
-            client.post(format!("{}/getethereal", fuegod_url))
-                .json(&serde_json::json!({})).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "paymentid" => {
-            client.post(format!("{}/paymentid", fuegod_url))
-                .json(&serde_json::json!({})).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "gettransactions" => {
-            client.post(format!("{}/gettransactions", fuegod_url))
-                .json(&params).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "sendrawtransaction" => {
-            client.post(format!("{}/sendrawtransaction", fuegod_url))
-                .json(&params).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "getrandom_outs_json" => {
-            client.post(format!("{}/getrandom_outs_json", fuegod_url))
-                .json(&params).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "get_outputs_heights" => {
-            client.post(format!("{}/get_outputs_heights", fuegod_url))
-                .json(&params).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "check_tx_proof" => {
-            client.post(format!("{}/check_tx_proof", fuegod_url))
-                .json(&params).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "check_reserve_proof" => {
-            client.post(format!("{}/check_reserve_proof", fuegod_url))
-                .json(&params).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "start_mining" => {
-            client.post(format!("{}/start_mining", fuegod_url))
-                .json(&params).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "stop_mining" => {
-            client.post(format!("{}/stop_mining", fuegod_url))
-                .json(&serde_json::json!({})).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        "getcdoffers" | "submitcd" | "cancelcd" | "estimate_cd_yield" |
-        "getswapoffers" | "getswapprice" | "getswaptrades" |
-        "submitswap" | "cancelswap" | "requestswap" |
-        "getactiveswaps" | "getswapstatus" | "htlc_create_hash_lock" | "htlc_build_script" |
-        "initiate" | "accept" | "processswap" | "refundswap" |
-        "getdeposits" | "get_block_range" | "get_maturing_deposits" |
-        "rollover_deposit" | "get_fee_pool_info" | "get_epoch_history" |
-        "get_treasury_info" | "get_auntpol_info" | "get_alias" | "get_alias_by_address" | "get_all_aliases" |
-        "heat_metrics" | "amm_quote" | "amm_pool_info" |
-        "get_orderbook_info" | "get_orderbook_estimates" |
-        // CD abstraction: the Dart layer speaks cd::*, fuegod speaks its own
-        // names. cd::apy is the only cd::* call with a real fuegod endpoint.
-        "cd::apy" => {
-            client.post(format!("{}/estimate_cd_yield", fuegod_url))
-                .json(&params).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        // cd::market_list / sell / buy / cancel_listing have no fuegod endpoint
-        // (no CD secondary market exists yet), so they are deliberately absent
-        // from every forward arm and fall through to "unknown fuegod method".
-        // They used to be forwarded verbatim, which posted the literal
-        // "cd::market_list" to the daemon and left the CD screen silently empty.
-        // Re-add them here once fuegod grows a CD market.
-        "get_fuego_price" |
-        "create_cd" | "withdraw_cd" | "create_deposit" | "withdraw_deposit" => {
-            client.post(format!("{}/{}", fuegod_url, method))
-                .json(&params).send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        // fuegod exposes the orderbook at /getorderbook (pair + depth);
-        // the walletd method name is get_orderbook_state.
-        "get_orderbook_state" => {
-            let pair = params.get("pair").and_then(|v| v.as_u64()).unwrap_or(0);
-            let depth = params.get("depth").and_then(|v| v.as_u64()).unwrap_or(20);
-            client.post(format!("{}/getorderbook", fuegod_url))
-                .json(&serde_json::json!({ "pair": pair, "depth": depth }))
-                .send().await
-                .map_err(|e| sanitize_error(&format!("fuego daemon: {}", e)))?
-        }
-        _ => {
-            return Err(format!("unknown fuegod method: {}", method));
-        }
+async fn ask_node(
+    node_url: &str,
+    method: &str,
+    call: NodeCall,
+    params: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let params = if params.is_null() { serde_json::json!({}) } else { params.clone() };
+    let (path, body) = match call {
+        NodeCall::Rest(path) => (path, params),
+        NodeCall::JsonRpc => (
+            "/json_rpc",
+            serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }),
+        ),
     };
-
-    let text = resp.text().await
-        .map_err(|e| sanitize_error(&format!("fuego daemon response: {}", e)))?;
-    let val: serde_json::Value = serde_json::from_str(&text)
-        .unwrap_or_else(|_| serde_json::json!({"status": text.trim()}));
-    Ok(val)
+    let failed = |e: reqwest::Error| {
+        log::warn!("node: {method}: {e}");
+        if e.is_timeout() { "the node did not answer in time" } else { "the node cannot be reached" }.to_string()
+    };
+    let response = node_http()
+        .post(format!("{node_url}{path}"))
+        .json(&body)
+        .send()
+        .await
+        .map_err(failed)?;
+    let status = response.status();
+    let text = response.text().await.map_err(failed)?;
+    if !status.is_success() {
+        return Err(format!("the node refused {method} (HTTP {})", status.as_u16()));
+    }
+    let mut reply: serde_json::Value =
+        serde_json::from_str(&text).map_err(|_| format!("the node's answer to {method} is not JSON"))?;
+    if path != "/json_rpc" {
+        return Ok(reply);
+    }
+    match reply.pointer("/error/message").and_then(|m| m.as_str()) {
+        Some(message) => Err(sanitize_error(message)),
+        None => Ok(reply["result"].take()),
+    }
 }
 
 async fn handle_wallet_method(
@@ -967,7 +879,7 @@ async fn handle_slot_method(
             }
         }
         "close_wallet" => Ok(serde_json::json!({ "closed": slot.close().await })),
-        "wallet_status" => Ok(match slot.current().await {
+        "wallet_status" => Ok(match slot.for_reading().await {
             Some(w) => {
                 let w = w.lock().await;
                 serde_json::json!({ "open": true, "id": w.id(), "address": w.primary_address_string() })
@@ -1036,13 +948,16 @@ async fn json_rpc_handler(
             Some(r) => r,
             None => {
                 let params = body.get("params").cloned().unwrap_or(serde_json::Value::Null);
-                let wallet = state.slot.current().await;
-                match handle_wallet_method(wallet.as_deref(), &state.fuegod_url, &method, &params).await {
+                let wallet = if only_reads(&method) {
+                    state.slot.for_reading().await
+                } else {
+                    state.slot.current().await
+                };
+                match handle_wallet_method(wallet.as_deref(), &state.node.url(), &method, &params).await {
                     Err(e) if e == NOT_A_WALLET_METHOD => {
-                        if is_fuegod_method(&method) {
-                            proxy_to_fuegod(&state.fuegod_url, &body).await
-                        } else {
-                            Err(format!("unknown method: {}", method))
+                        match node_call(&method) {
+                            Some(call) => ask_node(&state.node.url(), &method, call, &params).await,
+                            None => Err(format!("unknown method: {method}")),
                         }
                     }
                     other => other,
@@ -1074,11 +989,11 @@ async fn fuegod_get(
     }
     let fuegod_path = req.uri().path();
     let fuegod_query = req.uri().query().unwrap_or("");
-    let client = reqwest::Client::new();
+    let client = node_http();
     let url = if fuegod_query.is_empty() {
-        format!("{}{}", state.fuegod_url, fuegod_path)
+        format!("{}{}", state.node.url(), fuegod_path)
     } else {
-        format!("{}{}?{}", state.fuegod_url, fuegod_path, fuegod_query)
+        format!("{}{}?{}", state.node.url(), fuegod_path, fuegod_query)
     };
     
     match client.get(&url).send().await {
@@ -1112,8 +1027,8 @@ async fn fuegod_post(
     let _ = parts;
     let body_bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap_or_default();
     let body: serde_json::Value = serde_json::from_slice(&body_bytes).unwrap_or(serde_json::json!({}));
-    let client = reqwest::Client::new();
-    let url = format!("{}{}", state.fuegod_url, fuegod_path);
+    let client = node_http();
+    let url = format!("{}{}", state.node.url(), fuegod_path);
     
     match client.post(&url).json(&body).send().await {
         Ok(r) => {
@@ -1154,7 +1069,7 @@ async fn status_handler(
     if let Some(denied) = require_token(&state, &headers) {
         return denied;
     }
-    let Some(wallet) = state.slot.current().await else { return no_wallet() };
+    let Some(wallet) = state.slot.for_reading().await else { return no_wallet() };
     let wallet = wallet.lock().await;
     let balance = wallet.balance_full().await;
     let status = wallet.sync_status();
@@ -1182,36 +1097,35 @@ async fn health_check(
     // included when the caller presents the token — otherwise any local
     // process, and on Android any app with INTERNET, could read them.
     let authorized = require_token(&state, &headers).is_none();
-    let client = reqwest::Client::new();
-    let fuegod_ok = client.get(format!("{}/getinfo", state.fuegod_url))
-        .send().await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false);
-
-    let (wallet_json, scanned) = match state.slot.current().await {
-        Some(wallet) => {
+    let node = state.node.status();
+    let mut node_json = serde_json::json!(node);
+    let mut wallet_json = serde_json::Value::Null;
+    if authorized {
+        node_json["address"] = state.node.host_port().into();
+        node_json["isFallback"] = state.node.uses_fallback().into();
+        if let Some(wallet) = state.slot.for_reading().await {
             let wallet = wallet.lock().await;
             let status = wallet.sync_status();
-            (
-                serde_json::json!({
-                    "address": wallet.address().await,
-                    "balance": wallet.balance().await,
-                    "height": status.current_height,
-                    "syncing": status.is_syncing,
-                }),
-                serde_json::json!(wallet.height().await),
-            )
+            wallet_json = serde_json::json!({
+                "address": wallet.address().await,
+                "balance": wallet.balance().await,
+                "height": status.current_height,
+                "targetHeight": status.target_height,
+                "syncing": status.is_syncing,
+            });
         }
-        None => (serde_json::Value::Null, serde_json::Value::Null),
-    };
+    }
+    let swapd_health = crate::swapd::swapd_healthy(crate::swapd::SWAPD_RPC_PORT);
+    let swapd_answers = tokio::time::timeout(SWAPD_HEALTH_WAIT, swapd_health).await.unwrap_or(false);
 
     Json(serde_json::json!({
-        "status": if fuegod_ok { "ok" } else { "degraded" },
-        "fuego": fuegod_ok,
-        "daemon": fuegod_ok,
-        "swap": crate::swapd::swapd_healthy(crate::swapd::SWAPD_RPC_PORT).await,
-        "wallet": if authorized { wallet_json } else { serde_json::Value::Null },
-        "scanned_height": if authorized { scanned } else { serde_json::Value::Null },
+        "status": if node.answers() { "ok" } else { "degraded" },
+        "fuego": node.answers(),
+        "daemon": node.answers(),
+        "node": node_json,
+        "swap": swapd_answers,
+        "scanned_height": wallet_json["height"],
+        "wallet": wallet_json,
     }))
     .into_response()
 }
@@ -1237,7 +1151,7 @@ async fn scan_balance_handler(
         req.view_secret.zeroize();
         return denied;
     }
-    let Some(wallet) = state.slot.current().await else {
+    let Some(wallet) = state.slot.for_reading().await else {
         req.view_secret.zeroize();
         return no_wallet();
     };
@@ -1421,13 +1335,13 @@ async fn verify_payment_handler(
 
 pub async fn run_server(
     slot: Arc<WalletSlot>,
-    fuegod_url: &str,
-    bind_addr: &str,
+    node: NodeLink,
+    listener: tokio::net::TcpListener,
     auth_token: Option<String>,
 ) -> Result<(), String> {
     let state = Arc::new(AppState {
         slot,
-        fuegod_url: fuegod_url.to_string(),
+        node,
         auth_token: auth_token.map(Arc::from),
     });
 
@@ -1477,11 +1391,6 @@ pub async fn run_server(
         .route("/getinfo", post(fuegod_post))
         .layer(cors)
         .with_state(state);
-
-    let listener = tokio::net::TcpListener::bind(bind_addr).await
-        .map_err(|e| format!("bind {}: {}", bind_addr, e))?;
-
-    log::info!("fuego-wallet listening on {}", bind_addr);
 
     axum::serve(listener, app).await
         .map_err(|e| format!("server: {}", e))?;
@@ -1570,7 +1479,7 @@ mod dispatch_tests {
         let svc = WalletService::new([7u8; 32], "http://127.0.0.1:1", dir.clone(), false).unwrap();
         let state = AppState {
             slot: Arc::new(WalletSlot::new(dir, "http://127.0.0.1:1", false)),
-            fuegod_url: "http://127.0.0.1:1".to_string(),
+            node: "http://127.0.0.1:1".into(),
             auth_token: Some(Arc::from("correct-token")),
         };
 
@@ -1580,8 +1489,64 @@ mod dispatch_tests {
         assert!(require_token(&state, &axum::http::HeaderMap::new()).is_some());
 
         let open = AppState { auth_token: None, ..state };
-        assert!(require_token(&open, &axum::http::HeaderMap::new()).is_none());
+        assert!(require_token(&open, &axum::http::HeaderMap::new()).is_some());
         drop(svc);
+    }
+
+    async fn stand_in_node() -> String {
+        async fn echo(uri: axum::http::Uri, body: String) -> axum::response::Response {
+            let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
+            match (uri.path(), sent["method"].as_str()) {
+                ("/heat_metrics", _) => (StatusCode::NOT_FOUND, "Requested url is not found").into_response(),
+                ("/json_rpc", Some("getblockheaderbyheight")) => Json(serde_json::json!({
+                    "jsonrpc": "2.0", "id": 1, "error": { "code": -2, "message": "To big height" },
+                }))
+                .into_response(),
+                ("/json_rpc", method) => {
+                    Json(serde_json::json!({ "result": { "asked": method, "params": sent["params"] } })).into_response()
+                }
+                (path, _) => Json(serde_json::json!({ "asked": path, "params": sent })).into_response(),
+            }
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, Router::new().fallback(echo)).await });
+        url
+    }
+
+    #[tokio::test]
+    async fn each_method_reaches_its_own_place_on_the_node() {
+        let node = stand_in_node().await;
+        let params = serde_json::json!({ "pair": 9 });
+        for (method, place) in [
+            ("getswapoffers", "/getswapoffers"),
+            ("amm_pool_info", "/amm_pool_info"),
+            ("get_all_aliases", "/get_all_aliases"),
+            ("getdeposits", "/getdeposits"),
+            ("get_orderbook_state", "/getorderbook"),
+            ("cd::apy", "/estimate_cd_yield"),
+            ("getinfo", "/getinfo"),
+            ("getblockcount", "getblockcount"),
+            ("on_getblockhash", "on_getblockhash"),
+        ] {
+            let reply = ask_node(&node, method, node_call(method).unwrap(), &params).await.unwrap();
+            assert_eq!(reply["asked"], place, "{method}");
+            assert_eq!(reply["params"], params, "{method}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refusal_or_an_error_from_the_node_is_not_an_answer() {
+        let node = stand_in_node().await;
+        for (method, reason) in [
+            ("heat_metrics", "the node refused heat_metrics (HTTP 404)"),
+            ("getblockheaderbyheight", "To big height"),
+        ] {
+            let failed = ask_node(&node, method, node_call(method).unwrap(), &serde_json::Value::Null).await;
+            assert_eq!(failed.unwrap_err(), reason);
+        }
+        let failed = ask_node("http://127.0.0.1:1", "getinfo", node_call("getinfo").unwrap(), &serde_json::Value::Null);
+        assert_eq!(failed.await.unwrap_err(), "the node cannot be reached");
     }
 
     /// Every handler that returns wallet data must call require_token. This is
@@ -1732,7 +1697,7 @@ mod dispatch_tests {
     /// The method must not be allowlisted for the proxy anywhere.
     #[test]
     fn verify_payment_is_not_a_fuegod_method() {
-        assert!(!is_fuegod_method("verify_payment"));
+        assert!(node_call("verify_payment").is_none());
     }
 
     /// Chain ids round-trip between the Dart enum and the SDK enum, and the

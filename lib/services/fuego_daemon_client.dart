@@ -262,6 +262,10 @@ class FuegoDaemonClient {
       final response = await _dio.get(
         '$_baseUrl$path',
         queryParameters: queryParameters,
+        options: Options(
+          headers: WalletdAuth.headersForHost(Uri.parse(_baseUrl).host),
+          followRedirects: false,
+        ),
       );
       return response.data as Map<String, dynamic>;
     } on DioException catch (e) {

@@ -2012,6 +2012,7 @@ dependencies = [
  "hex",
  "hmac",
  "keyring",
+ "libc",
  "log",
  "num-bigint",
  "num-traits",

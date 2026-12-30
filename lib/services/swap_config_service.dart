@@ -84,16 +84,15 @@ class SwapConfigService {
       .toSet();
 
   final SwapKeystore _keystore;
-  Process? _swapDaemon;
   String? _configPath;
   String? _swapdPath;
   Map<String, SwapChainConfig>? _lastChains;
   String? _lastNetwork;
   String? _lastXfgSecret;
-  String? _runtimeConfigPath;
 
-  SwapConfigService({SwapKeystore? keystore})
-    : _keystore = keystore ?? SwapKeystore();
+  SwapConfigService({SwapKeystore? keystore, String? swapdPath})
+    : _keystore = keystore ?? SwapKeystore(),
+      _swapdPath = swapdPath;
 
   Future<String> _dataDir() async {
     final dir = await getApplicationSupportDirectory();
@@ -124,8 +123,10 @@ class SwapConfigService {
       '${exe.parent.path}/xfg-swapd',
       if (Platform.isMacOS)
         '${exe.parent.parent.parent.path}/Resources/bin/xfg-swapd',
-      '${Directory.current.path}/build/release/src/xfg-swapd',
-      '${Directory.current.path}/xfg-swapd',
+      if (kDebugMode) ...[
+        '${Directory.current.path}/fuego-suite/build/release/src/xfg-swapd',
+        '${Directory.current.path}/fuego-suite/build/src/xfg-swapd',
+      ],
     ];
 
     for (final path in candidates) {
@@ -302,9 +303,8 @@ class SwapConfigService {
     return {...sealed.config, 'keystore': path};
   }
 
-  /// Config for a single launch. Its secrets are in xfg-swapd's encrypted
-  /// keystore and the file only names them, so no key is on disk in the clear
-  /// while the daemon runs. Caller deletes it after xfg-swapd has read it.
+  /// Config xfg-swapd is started with. Its secrets are in xfg-swapd's encrypted
+  /// keystore and the file only names them, so no key is on disk in the clear.
   Future<String> writeRuntimeConfig({
     required Map<String, SwapChainConfig> chains,
     required String network,
@@ -319,8 +319,7 @@ class SwapConfigService {
         ),
       ),
     );
-    final dir = await _dataDir();
-    final path = '$dir/swap_config.runtime.json';
+    final path = (await _runtimeConfigFile()).path;
     // Drop any residue from a prior crash before writing a new runtime file.
     try {
       await File(path).delete();
@@ -686,101 +685,79 @@ class SwapConfigService {
     return '$chain has no WIF-keyed swap transport';
   }
 
-  Future<bool> startDaemon({
-    String? configPath,
-    Map<String, SwapChainConfig>? chains,
-    String? network,
-    String? xfgSecretKey,
-    bool testnet = false,
+  Future<File> _runtimeConfigFile() async =>
+      File('${await _dataDir()}/swap_config.runtime.json');
+
+  /// Writes the last generated configuration for [swapdLaunch], which finds it
+  /// again on every later start of the app until [forgetRuntimeConfig].
+  Future<void> saveRuntimeConfig() async {
+    final chains = _lastChains;
+    final network = _lastNetwork;
+    if (chains == null || network == null) {
+      throw StateError('save the swap settings first');
+    }
+    await writeRuntimeConfig(
+      chains: chains,
+      network: network,
+      xfgSecretKey: _lastXfgSecret,
+    );
+  }
+
+  Future<void> forgetRuntimeConfig() async {
+    final file = await _runtimeConfigFile();
+    if (file.existsSync()) await file.delete();
+  }
+
+  /// How to run xfg-swapd against the node at [nodeHost], or null when swaps
+  /// are not set up for this network.
+  Future<SwapdLaunch?> swapdLaunch({
+    required String nodeHost,
+    required int nodePort,
+    required int rpcPort,
+    required bool testnet,
   }) async {
+    final config = await _runtimeConfigFile();
+    if (!config.existsSync()) return null;
+    final settings = jsonDecode(await config.readAsString());
+    final network = testnet ? 'testnet' : 'mainnet';
+    if (settings is! Map || settings['network'] != network) return null;
     final binary = findSwapdBinary();
-    if (binary == null) return false;
-    String? runtimePath;
-    final String cfgPath;
-    final launchChains = chains ?? _lastChains;
-    final launchNetwork = network ?? _lastNetwork;
-    final launchXfg = xfgSecretKey ?? _lastXfgSecret;
-    if (launchChains != null && launchNetwork != null) {
-      runtimePath = await writeRuntimeConfig(
-        chains: launchChains,
-        network: launchNetwork,
-        xfgSecretKey: launchXfg,
-      );
-      cfgPath = runtimePath;
-    } else {
-      cfgPath = configPath ?? await this.configPath();
-    }
-    if (!File(cfgPath).existsSync()) return false;
-    try {
-      final tokenPath = await ensureControlTokenFile();
-      final arguments = <String>[
+    if (binary == null) throw StateError('xfg-swapd is not installed');
+    final testnetData = Directory('${await _dataDir()}/xfg-swapd-testnet');
+    if (testnet) await testnetData.create(recursive: true);
+    return SwapdLaunch(
+      binary: binary,
+      arguments: [
         '--swap-config',
-        cfgPath,
+        config.path,
         '--rpc-token-file',
-        tokenPath,
-        if (testnet) '--testnet',
+        await ensureControlTokenFile(),
+        '--fuegod-host',
+        nodeHost,
+        '--fuegod-port',
+        '$nodePort',
+        '--rpc-port',
+        '$rpcPort',
+        if (testnet) ...['--testnet', '--data-dir', testnetData.path],
         '--service',
-      ];
-      _swapDaemon = await Process.start(
-        binary,
-        arguments,
-        environment: {
-          SwapKeystore.passphraseEnvironment: await _keystore.passphrase(),
-        },
-      );
-      final exitedImmediately = await Future.any<int?>([
-        _swapDaemon!.exitCode,
-        Future<int?>.delayed(const Duration(milliseconds: 300), () => null),
-      ]);
-      if (exitedImmediately != null) {
-        _swapDaemon = null;
-        if (runtimePath != null) {
-          try {
-            await File(runtimePath).delete();
-          } catch (_) {}
-        }
-        return false;
-      }
-      _runtimeConfigPath = runtimePath;
-      unawaited(_swapDaemon!.stdout.drain<void>());
-      unawaited(_swapDaemon!.stderr.drain<void>());
-      unawaited(
-        _swapDaemon!.exitCode.then((code) {
-          debugPrint('[swapd] Exited with code $code');
-          _swapDaemon = null;
-        }),
-      );
-      return true;
-    } catch (e) {
-      debugPrint('[swapd] Failed to start: $e');
-      return false;
-    }
+      ],
+      environment: {
+        SwapKeystore.passphraseEnvironment: await _keystore.passphrase(),
+      },
+    );
   }
+}
 
-  Future<void> stopDaemon() async {
-    final runtime = _runtimeConfigPath;
-    _runtimeConfigPath = null;
-    if (runtime != null) {
-      try {
-        await File(runtime).delete();
-      } catch (_) {}
-    }
-    final p = _swapDaemon;
-    _swapDaemon = null;
-    if (p == null) return;
-    try {
-      p.kill(ProcessSignal.sigterm);
-      await p.exitCode.timeout(
-        const Duration(seconds: 5),
-        onTimeout: () {
-          p.kill(ProcessSignal.sigkill);
-          return -1;
-        },
-      );
-    } catch (_) {}
-  }
+class SwapdLaunch {
+  const SwapdLaunch({
+    required this.binary,
+    required this.arguments,
+    required this.environment,
+  });
 
-  bool get isRunning => _swapDaemon != null && _swapDaemon!.pid > 0;
+  final String binary;
+  final List<String> arguments;
+  final Map<String, String> environment;
 }
 
 class SwapChainConfig {

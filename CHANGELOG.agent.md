@@ -1,5 +1,32 @@
 # CHANGELOG.agent.md
 
+## [2026-12-30] Connection, sync and daemon supervision
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| CONN-1 | The app asked walletd for the balance without the access token and got 401, so the balance never loaded. Balance and Hearth calls now send it. | claude | 2026-12-30 | DONE |
+| CONN-2 | walletd restarts fuegod when it dies, stops it cleanly, ends one left by a killed walletd and reports why it is down. It gave a failed local node up for a remote one without saying so before. fuegod gets its own testnet P2P port; it collided with mainnet's. | claude | 2026-12-30 | DONE |
+| CONN-3 | walletd follows its node, moves to a backup seed when it fails or falls 2 hours behind, and returns. The app's own seed probing is removed. | claude | 2026-12-30 | DONE |
+| CONN-4 | About 25 node methods were all sent to `/estimate_cd_yield`, and "not found" replies were passed on as results. Each method now has its own address and a refusal is an error. | claude | 2026-12-30 | DONE |
+| CONN-5 | The app restarts walletd and xfg-swapd, replaces old ones on their ports, names a foreign program on a port, and reopens the vault in a restarted walletd. walletd ends when the app does, even by a crash. | claude | 2026-12-30 | DONE |
+| CONN-6 | xfg-swapd starts with the app once set up. Swap Settings really starts and stops it and shows its error. It refuses remote nodes. | claude | 2026-12-30 | DONE |
+| CONN-7 | The status bar and Settings show the real node, sync and swap state. A Settings dialog that only claimed to save a daemon address is removed. | claude | 2026-12-30 | DONE |
+| CONN-8 | Mainnet and testnet scan state shared one folder; testnet has its own. Android release builds had no internet permission and no data folder. | claude | 2026-12-30 | DONE |
+| CONN-9 | Token and seed are withheld until walletd reports that it holds its port. | claude | 2026-12-30 | DONE |
+| CONN-10 | Adding and withdrawing liquidity show what is public about it. `docs/LP_POSITIONS_PLAN.md` records what suite has and lacks. | claude | 2026-12-30 | DONE |
+
+| Check | Result |
+|-------|--------|
+| `flutter analyze` | 0 errors / 0 warnings |
+| `flutter test` | 274/274 passed |
+| `cargo test --workspace` | 0 failed; 108 in walletd; 3 `fuegod_wire` tests ignored, not run |
+| Live test, real daemons on testnet (Linux) | 5/5: mined coins reach the wallet; fuegod, walletd and xfg-swapd come back after SIGKILL; old walletd replaced; foreign port holder named; node failover and return |
+| Mutation check | 14 deliberate breaks. 3 survived at first: one line was redundant and is removed, two tests were sharpened |
+| Guardian review | 4 findings, fixed: token or seed could reach another program on walletd's port; xfg-swapd trusted a remote node on escrows; debug binary paths in release builds; node address in the status open to callers without a token. No open finding |
+| Sign-off | claude |
+
+Not run: Android, macOS, Windows, mainnet sync, and any public seed node. `trading_chart_test` "a pinch zooms" fails when run alone by name; it did before and uses a fixed pointer id.
+
 ## [2026-12-29] Wallet speaks the V11 package format
 
 Built against suite `claude/v11-pq-package` at `a07c9a0`. The submodule pin is unchanged, so this must not merge before the pin holds the package: a node without it refuses these transactions.

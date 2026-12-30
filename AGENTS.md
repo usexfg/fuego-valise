@@ -79,11 +79,18 @@ A pair can start a swap only when all four hold:
 ### Backend Startup (main.dart + NodeConnection)
 - `NodeConnection` is the single source of truth for local vs remote mode
 - Platform defaults: **desktop → local**, **mobile → remote** (override via prefs or `FUEGO_USE_LOCAL_NODE`)
-- **Local**: `fuego_walletd -P 18189 serve --local --await-wallet` (embedded fuegod; never spawn a separate fuegod in remote mode)
-- **Remote**: `fuego_walletd -P 18189 serve --daemon-host <seed> --daemon-port <port> --await-wallet` — local proxy always preferred
-- Wallet JSON-RPC always targets `http://127.0.0.1:18189` when the proxy is up
-- Desktop local failure auto-falls back to remote proxy + seed failover across `NetworkConfig.seedNodes`
-- Health: `/health` or JSON-RPC `getHealth` on 18189 (up to ~180s for local)
+- `DaemonManager.startAll(ChainTarget)` runs `fuego_walletd -P <port> serve --await-wallet --no-swapd --stop-with-parent --auth-token-file <file>` and restarts it whenever it ends (`SupervisedProcess`). `unified` is bundled but not launched.
+  - **Local**: `--local`. walletd starts, restarts and stops fuegod itself (`core/src/fuegod.rs`). Never start a second fuegod.
+  - **Remote**: `--daemon-host --daemon-port`, and one `--fallback-node host:port` per other seed. A node the user typed in gets no fallbacks. There is no silent change from local to remote.
+- walletd picks the node (`core/src/node_link.rs`): it leaves one that fails twice or whose last block is over 2 hours old, and returns to the chosen one once that works. It never leaves a local node.
+- The app sends chain questions to walletd, never to the node. `node_call` in `core/src/server.rs` is the list of methods walletd passes on. A refusal from the node is an error, not a result.
+- `/health` is the only status source. `node`: `state` (`starting`, `syncing`, `ready`, `unreachable`, `wrongNetwork`), `height`, `targetHeight`, `peers`, `failure`, and with the token `address`, `isFallback`. `wallet`: null while none is open. `DaemonEventBus` polls it for the status bar, Settings and reconnects; `WalletCubit.pollStatus` reads it, reopens the vault in a restarted walletd and re-reads the balance on a new block.
+- Every loopback call needs `WalletdAuth.headersForHost`. `/scan_balance` without it answers 401, which kept the balance from ever loading.
+- The app sends neither token nor seed until walletd has printed `walletd holds its port`. Another program can hold the port before that.
+- `freePortOfOldDaemon` ends a daemon left by an earlier run, by program name, and reports any other program on the port.
+- xfg-swapd is started by `DaemonManager` from `swap_config.runtime.json`, which Swap Settings writes and Stop deletes. It runs only with the built-in node, because it takes the node's word that an escrow is mined.
+- Testnet wallet state is in `<data dir>/testnet/`. Android passes `--data-dir`.
+- Live check: `FUEGO_LIVE_BUNDLE=<dir with fuego_walletd, fuegod, xfg-swapd> XDG_DATA_HOME=<empty dir> LD_LIBRARY_PATH=rust-fuego-wallet/target/debug flutter test test/daemon_stack_live_test.dart`. It mines, kills each daemon and switches nodes on testnet ports. Run it after any change to startup, `/health` or tokens.
 
 ### Binary Naming
 - GUI frontend: `fuego-wallet` (dash)
@@ -94,8 +101,9 @@ A pair can start a swap only when all four hold:
 ### Port Layout
 | Port | Service |
 |------|---------|
-| 18180 | fuegod daemon RPC |
-| 18189 | fuego_walletd HTTP proxy (Dart connects here) |
+| 18180 (testnet 28280) | fuegod daemon RPC |
+| 18189 (testnet 28289) | fuego_walletd HTTP proxy (Dart connects here) |
+| 10808 (testnet 20808) | fuegod P2P; walletd passes it, because fuegod takes 10808 even with `--testnet` |
 | 18900 | xfg-swapd status server |
 | 18901 | xfg-swapd P2P |
 | 18902 | xfg-swapd JSON-RPC (Dart Cross-Chain tab connects here) |
@@ -122,7 +130,7 @@ Located at: `rust-fuego-wallet/fuego-sdk/fuego-sdk/src/`
 - CI: ubuntu-22.04 (glibc 2.35)
 - macOS app bundle: `fuego-valise.app`
 - Rust backend binary: `fuego_walletd`
-- Default remote daemon: `207.244.247.64:18180`
+- Default remote daemon: `207.244.247.64:18180`. It and the other seeds in `NetworkConfig` were not seen serving public RPC; fuegod binds RPC to 127.0.0.1 unless started with `--rpc-bind-ip 0.0.0.0 --restricted-rpc`.
 
 ## fuego-suite submodule
 
@@ -193,7 +201,7 @@ Located at: `rust-fuego-wallet/fuego-sdk/fuego-sdk/src/`
 - Open in suite (keyderiv Part 2, not started):
   - Commitment rings mix terms of one amount, and `classifyInputAsset` uses the first ring member.
   - `fee_summary` pays the combined-asset fee to the miner as XFG.
-- walletd accepts any local caller; its only check is the `Host` header. Step 1 of the iOS scope doc adds token auth on all platforms.
+- walletd refuses to start without `--auth-token-file` and answers 401 to calls without that token. Without it `/health` gives only the node's state.
 
 ## V11 package wire format
 
@@ -204,7 +212,7 @@ Located at: `rust-fuego-wallet/fuego-sdk/fuego-sdk/src/`
 - `SendRules::at` switches ordinary sends to notes 180 blocks before the mainnet fork (testnet: always). Hearth transactions always use notes.
 - A mint makes 16 notes or more, favouring the amounts the chain has least of. HEAT notes above 10 open one at a time, once the node returns 64 spendable outputs of the size below (`wallet_service/heat_notes.rs`). A payment that would need over 200 notes of the largest open size uses larger ones.
 - Not implemented: holding a HEAT send until its amounts have 32 mature notes from 8 transactions. No RPC reports the transaction count.
-- LP and limit-order outputs change again when suite wires its positions. CDs do not exist before v12; their code only compiles against this format.
+- LP and limit-order outputs change again when suite wires its positions (`docs/LP_POSITIONS_PLAN.md`). CDs do not exist before v12; their code only compiles against this format.
 - Reply fields renamed in the package (`treasury_*` to `auntpol_*`, `swf_*` to `pwr_*`, `epoch_swap_fees` to `epoch_auntpol_fees`) are read under both names.
 
 ## walletd coin selection and sync

@@ -26,7 +26,6 @@ class WalletProvider extends ChangeNotifier {
   bool _isMining = false;
   bool _isUnlocked = false;
   String? _error;
-  String? _nodeUrl;
   Timer? _syncTimer;
   NetworkConfig _networkConfig = NetworkConfig.mainnet;
 
@@ -58,7 +57,6 @@ class WalletProvider extends ChangeNotifier {
   bool get isMining => _isMining;
   bool get isUnlocked => _isUnlocked;
   String? get error => _error;
-  String? get nodeUrl => _nodeUrl;
 
   /// Active wallet address from the local vault even while locked. walletd can
   /// also supply it, but this keeps the receive flow working offline.
@@ -488,34 +486,16 @@ class WalletProvider extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> connectToNode(String url) async {
-    _setLoading(true);
-    try {
-      final uri = Uri.parse(url);
-      final host = uri.host;
-      final port = uri.port == 80 || uri.port == 443
-          ? _networkConfig.daemonRpcPort
-          : uri.port;
-      _rpcService.updateNode(host, port: port);
-      _nodeUrl = url;
-      await _checkConnection();
-      if (_isConnected && _isUnlocked) {
-        await refreshWallet();
-      }
-    } catch (e) {
-      _setError('Invalid node URL');
-    }
-    _setLoading(false);
+  /// The node in use changed, or stopped or started serving the wallet.
+  Future<void> onNodeChanged() async {
+    await _checkConnection();
+    if (_isConnected && _isUnlocked) await refreshWallet();
   }
 
   Future<void> updateNetworkConfig(NetworkConfig config) async {
     _networkConfig = config;
     _vault?.setTestnet(config.isTestnet);
     _rpcService.updateNetworkConfig(config);
-    if (_nodeUrl != null) {
-      final uri = Uri.parse(_nodeUrl!);
-      _nodeUrl = '${uri.scheme}://${uri.host}:${config.daemonRpcPort}';
-    }
     notifyListeners();
   }
 

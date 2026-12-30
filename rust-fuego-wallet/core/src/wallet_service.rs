@@ -7,9 +7,11 @@ pub use limit_orders::parse_order_price;
 
 use crate::amm::{amm_swap_net_output, swap_exceeds_price_band};
 use crate::daemon::DaemonClient;
+use crate::node_link::{NodeLink, NodeState};
 pub use cross_check::{default_check_nodes, Confirmed};
 use heat_notes::ensure_heat_is_payable;
-use unmined::unix_now;
+pub(crate) use cross_check::STALE_NODE_SECS;
+pub(crate) use unmined::unix_now;
 use fuego_sdk::limit_order::{is_own_limit_order, OrderDeposit};
 
 use fuego_sdk::*;
@@ -29,6 +31,8 @@ use zeroize::Zeroize;
 /// Decoys per input. suite's MIN_TX_MIXIN_SIZE_V10: a mainnet mempool refuses
 /// smaller rings.
 const RING_MIXIN: usize = 8;
+const IDLE_SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+const FAILED_SYNC_PAUSE: std::time::Duration = std::time::Duration::from_secs(5);
 /// Inputs per sweep transaction; keeps a sweep of many small outputs under the size limit.
 const MAX_SWEEP_INPUTS: usize = 50;
 /// CryptoNoteConfig.h SWAP_FEE_RATE_BPS / SWAP_FEE_RATE_DIVISOR (AFK taker fee).
@@ -174,6 +178,7 @@ struct PendingTx {
     created_height: u64,
 }
 
+#[derive(Clone)]
 pub struct WalletService {
     pub wallet: Arc<Mutex<Wallet>>,
     pub daemon: DaemonClient,
@@ -265,13 +270,13 @@ fn meta_tree(db: &sled::Db) -> sled::Tree {
 }
 
 impl WalletService {
-    pub fn new(seed: [u8; 32], daemon_url: &str, wallet_dir: PathBuf, testnet: bool) -> Result<Self> {
-        Self::open(seed, daemon_url, open_state_db(&wallet_dir)?, testnet)
+    pub fn new(seed: [u8; 32], node: impl Into<NodeLink>, wallet_dir: PathBuf, testnet: bool) -> Result<Self> {
+        Self::open(seed, node, open_state_db(&wallet_dir)?, testnet)
     }
 
     /// Open the wallet for `seed` on an already-open state database. Fails if the
     /// database holds another wallet's state.
-    pub fn open(seed: [u8; 32], daemon_url: &str, db: sled::Db, testnet: bool) -> Result<Self> {
+    pub fn open(seed: [u8; 32], node: impl Into<NodeLink>, db: sled::Db, testnet: bool) -> Result<Self> {
         let wallet = Wallet::from_seed(seed)?;
         let id = wallet_id(&wallet.wallet_keys());
         match db_get::<String>(&db, KEY_WALLET_ID) {
@@ -289,7 +294,7 @@ impl WalletService {
 
         let service = Self {
             wallet: Arc::new(Mutex::new(wallet)),
-            daemon: DaemonClient::new(daemon_url),
+            daemon: DaemonClient::new(node),
             db,
             top: Arc::new(Mutex::new(None)),
             testnet,
@@ -596,15 +601,18 @@ impl SyncEngine {
     pub async fn sync_loop(&self) {
         loop {
             match self.sync_once().await {
-                Ok(0) => {
-                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
-                }
+                Ok(0) => self.daemon.node.wait_for_news(IDLE_SYNC_INTERVAL).await,
                 Ok(n) => {
                     log::info!("Synced {} blocks", n);
                 }
                 Err(e) => {
-                    log::error!("Sync error: {}", e);
-                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    let node = self.daemon.node.status();
+                    if node.state == NodeState::Syncing {
+                        log::info!("the node is at block {} of {}, waiting", node.height, node.target_height);
+                    } else {
+                        log::error!("Sync error: {}", e);
+                    }
+                    tokio::time::sleep(FAILED_SYNC_PAUSE).await;
                 }
             }
         }
@@ -1976,10 +1984,12 @@ impl WalletService {
     }
 
     pub fn sync_status(&self) -> SyncStatus {
+        let current_height = self.wallet.lock().unwrap().height();
+        let target_height = self.daemon.node.status().target_height.saturating_sub(1).max(current_height);
         SyncStatus {
-            current_height: self.wallet.lock().unwrap().height(),
-            target_height: 0,
-            is_syncing: false,
+            current_height,
+            target_height,
+            is_syncing: current_height < target_height,
             last_sync_time: None,
         }
     }

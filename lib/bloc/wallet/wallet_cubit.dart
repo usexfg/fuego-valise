@@ -11,6 +11,8 @@ import '../../models/subaddress.dart';
 import '../../services/fuego_rpc_service.dart';
 import '../../services/fuego_vault_service.dart';
 import '../../services/security_service.dart';
+import '../../services/walletd_auth.dart';
+import '../../services/walletd_health.dart';
 
 class WalletState extends Equatable {
   final bool isLoading;
@@ -169,6 +171,14 @@ class WalletCubit extends Cubit<WalletState> {
   /// known to hold the unlocked vault (never opened, restarted, or locked).
   String? _walletdOpenFor;
 
+  Future<void>? _refresh;
+  bool _readAgain = false;
+  bool _polling = false;
+  bool _nodeWasReady = false;
+
+  /// Height the wallet was scanned to when its balance was last read.
+  int? _balanceReadAt;
+
   WalletCubit(
     this._daemon, {
     FuegoRPCService? rpcService,
@@ -194,6 +204,7 @@ class WalletCubit extends Cubit<WalletState> {
   Future<bool> _ensureWalletdHasVault({bool force = false}) async {
     final v = _vault;
     if (v == null || !v.isUnlocked || v.address.isEmpty) return false;
+    if (!WalletdAuth.walletdHoldsItsPort()) return false;
     if (!force && _walletdOpenFor == v.address) return true;
     final seed = v.getSeed();
     if (seed == null || seed.isEmpty) return false;
@@ -239,49 +250,102 @@ class WalletCubit extends Cubit<WalletState> {
 
   Future<void> _init() async {
     await _subaddressStore.load();
+    if (isClosed) return;
     emit(state.copyWith(subaddresses: _subaddressStore.subaddresses));
     if (_backendReady != null) {
       await _backendReady;
+      if (isClosed) return;
     }
 
     // Read-only wallet data comes from walletd. The optional Flutter vault is
     // only needed for local key operations and must not hide daemon state.
     emit(state.copyWith(isUnlocked: _vaultUnlocked));
     await refreshWallet();
-    _startPolling();
+    if (!isClosed) _startPolling();
   }
 
   void _startPolling() {
     _pollTimer?.cancel();
     _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (isClosed) return;
-      _pollStatus();
+      pollStatus();
     });
   }
 
-  Future<void> _pollStatus() async {
-    if (isClosed) return;
+  /// Follows walletd and its node, gives a restarted walletd the vault back and
+  /// reads the balance again when the chain has moved.
+  @visibleForTesting
+  Future<void> pollStatus() async {
+    if (_polling) return;
+    _polling = true;
     try {
-      final info = await _daemon.getInfo();
-      final peers = await _daemon.getPeerCount();
-      final walletHeight = await _daemon.getWalletHeight();
-      final blockchainHeight = info.height;
-      final progress = blockchainHeight > 0
-          ? (walletHeight / blockchainHeight).clamp(0.0, 1.0)
-          : 0.0;
-      emit(
-        state.copyWith(
-          blockHeight: blockchainHeight,
-          peerCount: peers,
-          scannedHeight: walletHeight,
-          syncProgress: progress,
-          isSynced: progress >= 1.0,
-          isSyncing: progress < 1.0,
-          isConnected: true,
-          isUnlocked: _vaultUnlocked,
-        ),
-      );
-    } catch (_) {}
+      final health = await _readHealth();
+      if (isClosed || health == null) return;
+      final staysOpenAfterLock =
+          _vault != null && !_vaultUnlocked && health.wallet != null;
+      if (staysOpenAfterLock) {
+        await _daemon.closeWallet().catchError((_) {});
+        return;
+      }
+      final walletMissing = _vaultUnlocked && health.wallet == null;
+      final chainMoved =
+          health.wallet?.height != _balanceReadAt ||
+          health.node.isReady != _nodeWasReady;
+      _nodeWasReady = health.node.isReady;
+      if (walletMissing || (_vaultUnlocked && chainMoved)) {
+        await refreshWallet(quietly: true);
+      }
+    } finally {
+      _polling = false;
+    }
+  }
+
+  /// Null when walletd does not answer; the state then says so.
+  Future<WalletdHealth?> _readHealth() async {
+    try {
+      final health = await _daemon.getHealth();
+      if (!isClosed) emit(_withHealth(health));
+      return health;
+    } catch (e) {
+      _log('[wallet] walletd does not answer: $e');
+      if (!isClosed) {
+        emit(
+          state.copyWith(
+            isConnected: false,
+            isSyncing: false,
+            isSynced: false,
+            peerCount: 0,
+            isUnlocked: _vaultUnlocked,
+          ),
+        );
+      }
+      return null;
+    }
+  }
+
+  WalletState _withHealth(WalletdHealth health) {
+    final node = health.node;
+    final wallet = health.wallet;
+    final target = node.targetHeight > node.height
+        ? node.targetHeight
+        : node.height;
+    final scanned = wallet?.height ?? 0;
+    final synced =
+        node.isReady && wallet != null && !wallet.isSyncing && scanned > 0;
+    return state.copyWith(
+      isConnected: node.isReady,
+      blockHeight: node.height,
+      peerCount: node.peers,
+      scannedHeight: scanned,
+      syncProgress: synced
+          ? 1.0
+          : target > 0
+          ? (scanned / target).clamp(0.0, 1.0)
+          : 0.0,
+      isSynced: synced,
+      isSyncing: wallet != null && !synced,
+      isUnlocked: _vaultUnlocked,
+    );
   }
 
   Future<void> onUnlocked() async {
@@ -305,142 +369,128 @@ class WalletCubit extends Cubit<WalletState> {
     if (kDebugMode) debugPrint(msg);
   }
 
-  Future<void> refreshWallet() async {
-    _log('[wallet] refreshWallet starting');
-    emit(state.copyWith(isLoading: true, isSyncing: true, clearError: true));
+  /// Reads everything the wallet screens show. A call made while another runs
+  /// makes that one read once more, so no caller is left with older figures.
+  Future<void> refreshWallet({bool quietly = false}) {
+    if (!quietly) emit(state.copyWith(isLoading: true, clearError: true));
+    _readAgain = true;
+    return _refresh ??= _refreshUntilCurrent().whenComplete(() {
+      _refresh = null;
+      if (!isClosed) emit(state.copyWith(isLoading: false));
+    });
+  }
 
-    for (var attempt = 0; attempt < 15; attempt++) {
-      try {
-        NetworkInfo? info;
-        int peers = 0;
-        try {
-          info = await _daemon.getInfo();
-        } catch (e) {
-          _log('[wallet] getInfo failed attempt $attempt');
-        }
-        try {
-          peers = await _daemon.getPeerCount();
-        } catch (_) {}
-
-        String addr = '';
-        int bal = 0;
-        int unlocked = 0;
-        List<FuegoTransaction> txs = [];
-
-        if (_vault != null && _vault!.cachedAddress.isNotEmpty) {
-          addr = _vault!.cachedAddress;
-        } else {
-          try {
-            addr = await _daemon.getWalletAddress();
-          } catch (_) {}
-        }
-
-        int scannedH = state.scannedHeight;
-        if (_vault != null &&
-            _vault!.isUnlocked &&
-            _vault!.viewSecretKey != null &&
-            _vault!.spendPublicKey != null) {
-          // No fallback to walletd's getBalance: if the key check failed, that
-          // balance would belong to some other wallet.
-          bal = state.balance;
-          unlocked = state.unlockedBalance;
-          try {
-            final scan = await _scanVaultBalance(scannedH);
-            if (scan != null) {
-              unlocked = scan['balance'] as int? ?? 0;
-              bal =
-                  unlocked +
-                  (scan['pending'] as int? ?? 0) +
-                  (scan['immature'] as int? ?? 0);
-              scannedH = scan['scanned_height'] as int? ?? scannedH;
-            }
-          } catch (e) {
-            _log('[wallet] scanBalance failed: $e');
-          }
-        } else {
-          try {
-            final d = await _daemon.getBalanceDetailed();
-            bal = d.available + d.locked;
-            unlocked = d.available;
-          } catch (_) {
-            try {
-              bal = await _daemon.getBalance();
-              unlocked = bal;
-            } catch (_) {}
-          }
-        }
-
-        try {
-          txs = await _daemon.getTransactions(count: 50);
-        } catch (_) {}
-
-        await _syncSubaddresses();
-
-        // Fetch ΗΞΔŦ balance
-        int unlockedHeat = 0;
-        int lockedHeat = 0;
-        int lpShares = 0;
-        var heatAvailable = false;
-        if (_rpcService != null) {
-          try {
-            final heat = await _rpcService!.getHeatBalance();
-            unlockedHeat = heat.unlockedHeat;
-            lockedHeat = heat.lockedHeat;
-            lpShares = heat.lpShares;
-            heatAvailable = true;
-          } catch (_) {}
-        }
-
-        int walletHeight = 0;
-        try {
-          walletHeight = await _daemon.getWalletHeight();
-        } catch (_) {}
-
-        final blockchainHeight = info?.height ?? 0;
-        final progress = blockchainHeight > 0
-            ? (walletHeight / blockchainHeight).clamp(0.0, 1.0)
-            : 0.0;
-
-        emit(
-          state.copyWith(
-            isLoading: false,
-            isSyncing: progress < 1.0,
-            isConnected: true,
-            // The vault is the lock authority; daemon read access is not an
-            // unlocked wallet.
-            isUnlocked: _vaultUnlocked,
-            blockHeight: blockchainHeight,
-            address: addr.isNotEmpty ? addr : state.address,
-            balance: bal,
-            unlockedBalance: unlocked,
-            unlockedHeatBalance: unlockedHeat,
-            lockedHeatBalance: lockedHeat,
-            lpShares: lpShares,
-            heatBalanceAvailable: heatAvailable,
-            peerCount: peers,
-            transactions: txs,
-            syncProgress: progress,
-            isSynced: progress >= 1.0,
-            scannedHeight: scannedH,
-            clearError: true,
-          ),
-        );
-        return;
-      } catch (e) {
-        if (attempt < 14) {
-          await Future.delayed(const Duration(seconds: 3));
-        }
-      }
+  Future<void> _refreshUntilCurrent() async {
+    while (_readAgain && !isClosed) {
+      _readAgain = false;
+      await _refreshOnce();
     }
+  }
 
+  Future<void> _refreshOnce() async {
+    final health = await _readHealth();
+    if (isClosed) return;
+    final address = _vault?.cachedAddress ?? '';
+    if (address.isNotEmpty && address != state.address) _showWallet(address);
+    if (health == null) return;
+
+    final readAt = health.wallet?.height;
+    if (_vault == null) {
+      await _readAddressAndBalance();
+    } else if (_vaultUnlocked) {
+      if (!await _readVaultBalance()) return;
+    } else {
+      return;
+    }
+    await _readTransactions();
+    await _syncSubaddresses();
+    await _readHeatBalance();
+    _balanceReadAt = readAt;
+  }
+
+  /// Another wallet, or this one on another network: none of the figures on
+  /// screen are its own.
+  void _showWallet(String address) {
+    _balanceReadAt = null;
     emit(
-      state.copyWith(
-        isLoading: false,
-        isSyncing: false,
-        isConnected: false,
-        error: 'Daemon not available',
-      ),
+      (state.address ?? '').isEmpty
+          ? state.copyWith(address: address)
+          : state.copyWith(
+              address: address,
+              balance: 0,
+              unlockedBalance: 0,
+              transactions: const [],
+              heatBalanceAvailable: false,
+            ),
     );
+  }
+
+  Future<bool> _readVaultBalance() async {
+    try {
+      final scan = await _scanVaultBalance(state.scannedHeight);
+      if (scan == null || isClosed || !_vaultUnlocked) return false;
+      final unlocked = scan['balance'] as int? ?? 0;
+      emit(
+        state.copyWith(
+          unlockedBalance: unlocked,
+          balance:
+              unlocked +
+              (scan['pending'] as int? ?? 0) +
+              (scan['immature'] as int? ?? 0),
+          scannedHeight: scan['scanned_height'] as int?,
+        ),
+      );
+      return true;
+    } catch (e) {
+      _log('[wallet] scanBalance failed: $e');
+      return false;
+    }
+  }
+
+  Future<void> _readAddressAndBalance() async {
+    try {
+      final address = await _daemon.getWalletAddress();
+      final balance = await _daemon.getBalanceDetailed();
+      if (isClosed) return;
+      emit(
+        state.copyWith(
+          address: address,
+          balance: balance.available + balance.locked,
+          unlockedBalance: balance.available,
+        ),
+      );
+    } catch (e) {
+      _log('[wallet] balance failed: $e');
+    }
+  }
+
+  Future<void> _readTransactions() async {
+    try {
+      final transactions = await _daemon.getTransactions(count: 50);
+      if (!isClosed) emit(state.copyWith(transactions: transactions));
+    } catch (e) {
+      _log('[wallet] transactions failed: $e');
+    }
+  }
+
+  Future<void> _readHeatBalance() async {
+    final rpc = _rpcService;
+    if (rpc == null) return;
+    try {
+      final heat = await rpc.getHeatBalance();
+      if (isClosed) return;
+      emit(
+        state.copyWith(
+          unlockedHeatBalance: heat.unlockedHeat,
+          lockedHeatBalance: heat.lockedHeat,
+          lpShares: heat.lpShares,
+          heatBalanceAvailable: true,
+        ),
+      );
+    } catch (e) {
+      _log('[wallet] HEAT balance failed: $e');
+      if (!isClosed) emit(state.copyWith(heatBalanceAvailable: false));
+    }
   }
 
   Future<String> getAddress() async {

@@ -8,6 +8,7 @@ import '../models/portfolio.dart';
 import 'constants.dart';
 import 'network_info.dart';
 import '../services/walletd_auth.dart';
+import '../services/walletd_health.dart';
 import 'transaction.dart';
 
 class FuegoDaemonClient {
@@ -112,40 +113,9 @@ class FuegoDaemonClient {
     return NetworkInfo.fromJson(result);
   }
 
-  Future<int> getPeerCount() async {
-    final r = await _post('/json_rpc', {
-      'jsonrpc': '2.0',
-      'id': 'fuego_core',
-      'method': 'getinfo',
-      'params': {},
-    }, useWallet: true);
-    final result = r['result'] as Map<String, dynamic>? ?? r;
-    final outgoing = result['outgoing_connections_count'] as int? ?? 0;
-    final incoming = result['incoming_connections_count'] as int? ?? 0;
-    return outgoing + incoming;
-  }
-
-  Future<int> getWalletHeight() async {
-    try {
-      final r = await _post('/json_rpc', {
-        'jsonrpc': '2.0',
-        'id': 'fuego_core',
-        'method': 'getStatus',
-        'params': {},
-      }, useWallet: true);
-      final result = r['result'] as Map<String, dynamic>? ?? r;
-      return (result['height'] as int?) ??
-          (result['scanned_height'] as int?) ??
-          (result['current_height'] as int?) ??
-          0;
-    } catch (_) {
-      final health = await _get('/health', useWallet: true);
-      final wallet = health['wallet'] as Map<String, dynamic>?;
-      return (health['scanned_height'] as int?) ??
-          (wallet?['height'] as int?) ??
-          0;
-    }
-  }
+  /// What walletd knows about its node and the open wallet, without asking either.
+  Future<WalletdHealth> getHealth() async =>
+      WalletdHealth.fromJson(await _get('/health', useWallet: true));
 
   // ── Wallet operations (local walletd / backend only) ──
 
@@ -456,7 +426,10 @@ class FuegoDaemonClient {
     final resp = await _http
         .post(
           uri,
-          headers: {'Content-Type': 'application/json'},
+          headers: {
+            'Content-Type': 'application/json',
+            ...WalletdAuth.headersForHost(uri.host),
+          },
           body: jsonEncode({
             'view_secret': viewSecret,
             'spend_public': spendPublic,

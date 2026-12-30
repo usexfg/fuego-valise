@@ -10,7 +10,7 @@
 
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const SWAPD_RPC_PORT: u16 = 18902;
 
@@ -100,6 +100,7 @@ impl SwapdProcess {
     /// Spawn xfg-swapd in service mode. `config_path` must exist.
     pub fn start(
         config_path: &PathBuf,
+        token_file: Option<&std::path::Path>,
         fuegod_host: &str,
         fuegod_port: u16,
         testnet: bool,
@@ -123,29 +124,15 @@ impl SwapdProcess {
         if testnet {
             cmd.arg("--testnet");
         }
-        cmd.stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        if let Some(token_file) = token_file {
+            cmd.arg("--rpc-token-file").arg(token_file);
+        } else if std::env::var_os("XFG_SWAPD_RPC_TOKEN").is_none() {
+            return Err("xfg-swapd needs --swapd-token-file or XFG_SWAPD_RPC_TOKEN".into());
+        }
+        cmd.stdin(Stdio::null());
 
         let child = cmd.spawn().map_err(|e| format!("spawn xfg-swapd: {e}"))?;
         Ok(Self { child })
-    }
-
-    /// Wait for the swap daemon to answer on its RPC port.
-    pub async fn wait_ready(&self, timeout: Duration) -> bool {
-        let deadline = Instant::now() + timeout;
-        while Instant::now() < deadline {
-            if swapd_healthy(SWAPD_RPC_PORT).await {
-                return true;
-            }
-            tokio::time::sleep(Duration::from_millis(500)).await;
-        }
-        false
-    }
-
-    pub fn stop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 
