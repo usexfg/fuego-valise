@@ -10,7 +10,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
 use tokio::runtime::Runtime;
@@ -46,7 +46,8 @@ struct Service {
     /// `None` after a rebind that failed.
     server: Option<JoinHandle<()>>,
     stop: watch::Sender<bool>,
-    node: JoinHandle<Stopped>,
+    /// Delivered by the supervisor's own thread, which a busy wallet cannot stall.
+    node: mpsc::Receiver<Stopped>,
 }
 
 enum Instance {
@@ -87,7 +88,7 @@ fn is_plain_host(host: &str) -> bool {
 
 pub fn start(config_json: &str) -> Value {
     // Keeps a logger the host already installed.
-    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"))
         .try_init();
     let mut instance = instance();
     match *instance {
@@ -151,6 +152,7 @@ fn launch(config_json: &str) -> Result<Service, String> {
                 p2p_port: config.p2p_port.unwrap_or(DEFAULT_P2P_PORT),
                 testnet: config.testnet,
                 binary: config.fuegod_path.clone(),
+                stable_after: supervisor::STABLE_AFTER,
             },
             &[port, crate::swapd::SWAPD_RPC_PORT],
         )
@@ -165,17 +167,9 @@ fn launch(config_json: &str) -> Result<Service, String> {
     runtime.block_on(slot.open_legacy());
 
     let (stop, stopping) = watch::channel(false);
-    let node = match supervisor {
-        Some(s) => runtime.spawn(s.run(Arc::clone(&status), stopping)),
-        None => {
-            let watch =
-                supervisor::watch_remote(daemon_url.clone(), Arc::clone(&status), stopping);
-            runtime.spawn(async move {
-                watch.await;
-                Stopped::without_node()
-            })
-        }
-    };
+    let remote_url = remote.is_some().then(|| daemon_url.clone());
+    let node = supervise(supervisor, remote_url, Arc::clone(&status), stopping)
+        .map_err(|e| format!("supervisor thread ({})", e.kind()))?;
     let state = Arc::new(AppState {
         slot,
         fuegod_url: daemon_url,
@@ -192,6 +186,40 @@ fn launch(config_json: &str) -> Result<Service, String> {
         stop,
         node,
     })
+}
+
+fn supervise(
+    supervisor: Option<Supervisor>,
+    remote_url: Option<String>,
+    status: Arc<NodeStatus>,
+    stopping: watch::Receiver<bool>,
+) -> std::io::Result<mpsc::Receiver<Stopped>> {
+    let runtime = single_threaded()?;
+    let (done, stopped) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("walletd-node".into())
+        .spawn(move || {
+            let outcome = runtime.block_on(async {
+                if let Some(supervisor) = supervisor {
+                    return supervisor.run(status, stopping).await;
+                }
+                if let Some(url) = remote_url {
+                    supervisor::watch_remote(url, status, stopping).await;
+                }
+                Stopped::without_node()
+            });
+            // Nobody is waiting any more: still ask the node to stop.
+            if let Err(unsent) = done.send(outcome) {
+                runtime.block_on(unsent.0.stop_within(Duration::ZERO));
+            }
+        })?;
+    Ok(stopped)
+}
+
+fn single_threaded() -> std::io::Result<Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
 }
 
 async fn bind(port: u16) -> std::io::Result<TcpListener> {
@@ -298,15 +326,20 @@ pub fn stop(wait: Duration) -> Value {
         server.abort();
     }
     let _ = stop.send(true);
-    let node_stopped = runtime.block_on(async {
-        state.slot.close().await;
-        let Ok(stopped) = node.await else {
-            return false;
-        };
-        stopped
-            .stop_within(deadline.saturating_duration_since(Instant::now()))
-            .await
+    // The wallet closes on its own runtime and is only ever waited for with
+    // a limit, so a long scan cannot hold this call.
+    let (closed, wallet_closed) = mpsc::channel();
+    let slot = Arc::clone(&state.slot);
+    runtime.spawn(async move {
+        slot.close().await;
+        let _ = closed.send(());
     });
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    let node_stopped = match (node.recv_timeout(remaining()), single_threaded()) {
+        (Ok(stopped), Ok(waiter)) => waiter.block_on(stopped.stop_within(remaining())),
+        _ => false,
+    };
+    let _ = wallet_closed.recv_timeout(remaining());
     drop(state);
     runtime.shutdown_timeout(RUNTIME_SHUTDOWN);
     *instance() = Instance::Idle;
@@ -331,8 +364,42 @@ mod tests {
         reply
     }
 
+    static TURN: Mutex<()> = Mutex::new(());
+
+    #[test]
+    fn stop_returns_on_time_with_the_wallet_locked_and_every_worker_busy() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir().unwrap();
+        let config = json!({
+            "data_dir": dir.path(), "mode": "remote",
+            "remote_host": "127.0.0.1", "remote_port": 1,
+        });
+        assert_eq!(start(&config.to_string())["ok"], true);
+        let (slot, workers) = match &*instance() {
+            Instance::Running(s) => (Arc::clone(&s.state.slot), s.runtime.handle().clone()),
+            _ => unreachable!(),
+        };
+        let (held, is_held) = mpsc::channel();
+        std::thread::spawn(move || {
+            let _lock = slot.hold_for_test();
+            held.send(()).unwrap();
+            std::thread::sleep(Duration::from_secs(6));
+        });
+        is_held.recv().unwrap();
+        for _ in 0..2 {
+            workers.spawn(async { std::thread::sleep(Duration::from_secs(6)) });
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let (done, stopped) = mpsc::channel();
+        std::thread::spawn(move || done.send(stop(Duration::from_secs(1))));
+        let limit = Duration::from_secs(1) + RUNTIME_SHUTDOWN + Duration::from_millis(500);
+        let reply = stopped.recv_timeout(limit).expect("stop overran its wait");
+        assert_eq!(reply["node_stopped"], true);
+    }
+
     #[test]
     fn a_panic_in_a_handler_leaves_the_service_running() {
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
         let dir = tempfile::tempdir().unwrap();
         let config = json!({
             "data_dir": dir.path(), "mode": "remote",

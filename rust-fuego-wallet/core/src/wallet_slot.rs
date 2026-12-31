@@ -164,6 +164,11 @@ impl WalletSlot {
         result
     }
 
+    #[cfg(test)]
+    pub(crate) fn hold_for_test(&self) -> impl Sized + '_ {
+        self.state.blocking_lock()
+    }
+
     /// Close the open wallet and stop its sync. Returns whether one was open.
     pub async fn close(&self) -> bool {
         self.state.lock().await.open.take().is_some()

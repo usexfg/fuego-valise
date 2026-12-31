@@ -219,6 +219,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         p2p_port,
                         testnet,
                         binary: None,
+                        stable_after: supervisor::STABLE_AFTER,
                     },
                     &[cli.port, swapd::SWAPD_RPC_PORT],
                 )

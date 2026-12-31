@@ -16,7 +16,6 @@ pub mod supervisor;
 pub mod swapd;
 pub mod wallet_service;
 pub mod wallet_slot;
-pub mod walletd;
 
 /// Where wallet state has always lived when the caller names no directory.
 pub fn default_wallet_dir() -> std::path::PathBuf {
