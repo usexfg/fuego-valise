@@ -7,6 +7,7 @@
 | 3 | `fuego_walletd_{start,status,relisten,stop}` and Dart bindings | T1 | 2026-12-31 | DONE |
 | 4 | Stand-in node integration tests | T1 | 2026-12-31 | DONE |
 | 5 | Review fixes: node output to a file, bounded stop, `consecutive_failures`, `peers`, adopted exit not counted, library logs `warn`, one node per data directory | T1 | 2026-12-31 | DONE |
+| 6 | Removed the unused `rust-fuego-wallet/wallet/main.rs` and `core/src/walletd.rs` (owner approved) | coordinator | 2026-12-31 | DONE |
 
 Behaviour to know:
 
