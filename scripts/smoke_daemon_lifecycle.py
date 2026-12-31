@@ -539,7 +539,8 @@ class Stack:
         peers = (info.get("outgoing_connections_count", 0)
                  + info.get("incoming_connections_count", 0))
         require(peers == 0, "node is not isolated: %d peer connections" % peers)
-        require(any(p.name != "fuego.conf" for p in self.node_data.iterdir()),
+        require(any(p.name != "fuego.conf" and not p.name.startswith("walletd-")
+                    for p in self.node_data.iterdir()),
                 "isolation failed: node wrote nothing in the temporary data dir")
         require(wait_until(lambda: self.node_field("running") is True, 10),
                 "health does not report the node as running")
@@ -595,6 +596,14 @@ class Stack:
         require(back, "node did not return within %d s of being killed"
                 % RESTART_DEADLINE)
 
+    def print_log_tails(self, lines=25):
+        """The job log is the only record where artifacts cannot be fetched."""
+        for log in sorted(self.logs.glob("*.log"))[-4:]:
+            tail = log.read_text(errors="replace").splitlines()[-lines:]
+            print("  --- %s ---" % log.name)
+            for line in tail:
+                print("  " + line[:200].encode("ascii", "replace").decode())
+
     def dispose(self):
         self.tracker.close()
         for host in self.hosts:
@@ -633,6 +642,8 @@ def s2_node_killed(stack, args):
         stack.kill_and_expect_return()
     require(wait_until(lambda: (stack.node_field("restarts") or 0) >= 2, 10),
             "health did not count two restarts")
+    require((stack.node_field("consecutive_failures") or 0) >= 2,
+            "health did not count two consecutive failures")
     stack.close(host)
 
 
@@ -834,6 +845,7 @@ def main():
         run, title = SCENARIOS[name]
         started = time.monotonic()
         stack = None
+        verdict = "FAIL: interrupted"
         try:
             stack = Stack(name, bundle, logs, ports)
             run(stack, args)
@@ -845,6 +857,8 @@ def main():
         finally:
             if stack:
                 stack.dispose()
+                if verdict != "PASS":
+                    stack.print_log_tails()
         results.append("%s %s (%.0f s) %s" % (
             name, title, time.monotonic() - started, verdict))
         print(results[-1], flush=True)
