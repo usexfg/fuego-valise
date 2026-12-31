@@ -8,17 +8,16 @@ import 'package:fuego/services/daemon_manager.dart';
 
 import 'daemon_supervisor_test.dart' show FakeService;
 
-DaemonManager _manager({
-  required bool isPhone,
-  required String swapConfig,
-}) => DaemonManager(
-  config: NetworkConfig.mainnet,
-  service: FakeService(),
-  dataDir: () async => '/data',
-  swapConfig: () async => swapConfig,
-  isPhone: isPhone,
-  monitorInterval: const Duration(minutes: 5),
-);
+DaemonManager _manager({required bool isPhone, required String swapConfig}) {
+  return DaemonManager(
+    config: NetworkConfig.mainnet,
+    service: FakeService(),
+    dataDir: () async => '/data',
+    swapConfig: () async => swapConfig,
+    isPhone: isPhone,
+    monitorInterval: const Duration(minutes: 5),
+  );
+}
 
 String _label(String path, String body) {
   if (body.isEmpty) return path;
