@@ -2,15 +2,15 @@
 
 | Task | Owner | Date | Status |
 |------|-------|------|--------|
-| Wallet service started through FFI; walletd process, its supervision, `unified` and token storage removed | T2 | 2026-12-31 | DONE, not built |
-| Session-only fallback, port propagation, single instance, Swap Settings fix, `.exe` names | T2 | 2026-12-31 | DONE, not built |
-| Restart when not listening; short stop on exit; relisten on resume | T2 | 2026-12-31 | DONE, not built |
-| `NodeChoice`, one-time question flag, candidates, automatic selection | T2 | 2026-12-31 | DONE, not built |
+| Wallet service started through FFI; walletd process, its supervision, `unified` and token storage removed | T2 | 2026-12-31 | DONE |
+| Session-only fallback, port propagation, single instance, Swap Settings fix, `.exe` names | T2 | 2026-12-31 | DONE |
+| Restart when not listening; short stop on exit; relisten on resume | T2 | 2026-12-31 | DONE |
+| `NodeChoice`, one-time question flag, candidates, automatic selection | T2 | 2026-12-31 | DONE |
 | T1 bindings merged; median-height node selection; swapd only with a saved config | T2 | 2026-12-31 | DONE |
-| CI Analyze green | T2 | 2026-12-31 | IN PROGRESS |
+| CI Analyze green; mutations of median, exit wait, resume and connect guard failed 6 tests | T2 | 2026-12-31 | DONE |
 
 | Sign-off | |
 |----------|--|
-| Build compiles | not verified |
-| Tests pass | not verified |
-| All tasks done | no |
+| Build compiles | Analyze and Linux in CI |
+| Tests pass | yes, CI Analyze |
+| All tasks done | yes |
