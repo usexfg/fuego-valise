@@ -192,6 +192,19 @@ jobs:
       - name: Re-sign
         run: ./scripts/sign-macos-app.sh build/macos/Build/Products/Release/fuego-valise.app -
 
+      - name: Smoke test the daemon lifecycle
+        shell: bash
+        timeout-minutes: 30
+        run: python3 scripts/smoke_daemon_lifecycle.py build/macos/Build/Products/Release/fuego-valise.app --logs smoke-logs
+
+      - name: Upload smoke test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-logs-macos
+          path: smoke-logs
+          retention-days: 14
+
       - name: Package app
         run: |
           cd build/macos/Build/Products/Release
@@ -279,6 +292,19 @@ jobs:
         with:
           app: build/linux/x64/release/bundle
 
+      - name: Smoke test the daemon lifecycle
+        shell: bash
+        timeout-minutes: 30
+        run: python3 scripts/smoke_daemon_lifecycle.py build/linux/x64/release/bundle --logs smoke-logs
+
+      - name: Upload smoke test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-logs-linux
+          path: smoke-logs
+          retention-days: 14
+
       - name: Add desktop entry, icon and installer
         run: |
           cp linux/xfg-wallet.desktop build/linux/x64/release/bundle/xfg-wallet.desktop
@@ -363,6 +389,19 @@ jobs:
         uses: ./.github/actions/bundle-desktop-backends
         with:
           app: build\windows\x64\runner\Release
+
+      - name: Smoke test the daemon lifecycle
+        shell: bash
+        timeout-minutes: 30
+        run: python scripts/smoke_daemon_lifecycle.py build/windows/x64/runner/Release --logs smoke-logs
+
+      - name: Upload smoke test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-logs-windows
+          path: smoke-logs
+          retention-days: 14
 
       - name: Package app
         run: |
