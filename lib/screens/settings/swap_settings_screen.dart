@@ -9,6 +9,7 @@ import '../../providers/wallet_provider.dart';
 import '../../services/secure_storage.dart';
 import '../../services/swap_config_service.dart';
 import '../../utils/theme.dart';
+import '../../bloc/dex/dex_cubit.dart';
 import '../dex/peer_swap_screen.dart';
 import '../../main.dart' as app;
 
@@ -252,7 +253,7 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
     }
     final xfgKey = await _secureStorage.read(key: 'swap_xfg_secret_key');
     if (xfgKey != null) _xfgSecretController.text = xfgKey;
-    _swapdRunning = _swapService.isRunning;
+    _swapdRunning = app.daemonManager.swapdRunning;
     if (mounted) setState(() {});
   }
 
@@ -581,9 +582,15 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
   }
 
   Future<void> _stopSwapd() async {
-    await _swapService.stopDaemon();
-    setState(() => _swapdRunning = false);
-    _showSuccess('xfg-swapd stopped');
+    await app.daemonManager.stopSwapd();
+    if (!mounted) return;
+    final stillRunning = app.daemonManager.swapdRunning;
+    setState(() => _swapdRunning = stillRunning);
+    if (stillRunning) {
+      _showError('This app did not start xfg-swapd, so it is still running.');
+    } else {
+      _showSuccess('xfg-swapd stopped');
+    }
   }
 
   @override
@@ -593,7 +600,9 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
       elevation: 0,
       backgroundColor: Colors.transparent,
       actions: [
-        if (_swapdRunning)
+        if (app.daemonManager.isPhone)
+          const SizedBox.shrink()
+        else if (_swapdRunning)
           Padding(
             padding: const EdgeInsets.only(right: 8),
             child: IconButton(
@@ -622,7 +631,13 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        _buildStatusBanner(),
+        if (app.daemonManager.isPhone)
+          const Text(
+            swapsNeedDesktop,
+            style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+          )
+        else
+          _buildStatusBanner(),
         const SizedBox(height: 20),
         _buildInfoBox(),
         const SizedBox(height: 24),

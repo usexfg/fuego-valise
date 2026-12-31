@@ -9,6 +9,7 @@ import '../utils/theme.dart';
 
 import '../widgets/fuego_logo.dart';
 import 'auth/pin_entry_screen.dart';
+import 'node/node_status.dart';
 import 'onboarding_screen.dart';
 import 'startup_route.dart';
 import 'storage_error_screen.dart';
@@ -97,10 +98,13 @@ class _SplashScreenState extends State<SplashScreen>
         _initMessage = 'Checking wallet status...';
       });
 
-      // Check for daemon errors
-      if (app.daemonError != null) {
+      final warning = splashWarning(
+        app.daemonError == null ? null : app.nodeConnection.lastEndpoints,
+        failed: app.daemonError != null,
+      );
+      if (warning != null) {
         setState(() {
-          _daemonWarning = app.daemonError;
+          _daemonWarning = warning;
         });
       }
 

@@ -257,7 +257,7 @@ class _NetworkSelectionScreenState extends State<NetworkSelectionScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Connected to ${_selectedNetwork.name}'),
+            content: Text('Switched to ${_selectedNetwork.name}'),
             backgroundColor: _selectedNetwork.isTestnet
                 ? Colors.orange
                 : Colors.green,

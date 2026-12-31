@@ -46,7 +46,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_spvWired) {
+    if (!_spvWired && !context.read<DexCubit>().viewOnly) {
       _spvWired = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) {
@@ -199,6 +199,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
             .toList();
         final List<SwapInfo> active = _filtered(allActive);
         final List<SwapInfo> history = _filtered(allHistory);
+        final bool viewOnly = context.read<DexCubit>().viewOnly;
         return SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: Column(
@@ -206,9 +207,19 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
             children: [
               _whatIsThis(),
               const SizedBox(height: 16),
-              _chainSelector(state),
-              const SizedBox(height: 16),
-              _form(state, ticker, allActive),
+              if (viewOnly)
+                const Text(
+                  swapsNeedDesktop,
+                  style: TextStyle(
+                    color: AppTheme.textSecondary,
+                    fontSize: 13,
+                  ),
+                )
+              else ...[
+                _chainSelector(state),
+                const SizedBox(height: 16),
+                _form(state, ticker, allActive),
+              ],
               if (_formError != null) ...[
                 const SizedBox(height: 12),
                 _statusCard(_formError!, true),
@@ -626,6 +637,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
   }
 
   Widget _activeSection(List<SwapInfo> active) {
+    final bool viewOnly = context.read<DexCubit>().viewOnly;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -642,10 +654,12 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
           SwapCard(
             swap: swap,
             onTap: () => _showSwapDetail(swap),
-            onAccept: swap.state == 'INITIATED'
+            onAccept: !viewOnly && swap.state == 'INITIATED'
                 ? () => _acceptSwap(swap)
                 : null,
-            onRefund: !swap.isTerminal ? () => _refundSwap(swap) : null,
+            onRefund: !viewOnly && !swap.isTerminal
+                ? () => _refundSwap(swap)
+                : null,
             onInspect: swap.ctrLockTxId != null && swap.ctrLockTxId!.isNotEmpty
                 ? () => _showSwapDetail(swap)
                 : null,
@@ -687,7 +701,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
         _historyFilterChips(),
         const SizedBox(height: 12),
         for (final SwapInfo swap in filteredHistory) ...[
-          if (swap.isFailedCommit) ...[
+          if (swap.isFailedCommit && !context.read<DexCubit>().viewOnly) ...[
             FailureCard(
               swap: swap,
               onRefund: () => _refundSwap(swap),
@@ -1167,7 +1181,8 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      if (swap.state == 'INITIATED')
+                      if (swap.state == 'INITIATED' &&
+                          !context.read<DexCubit>().viewOnly)
                         ElevatedButton(
                           onPressed: () async {
                             Navigator.pop(ctx);
@@ -1179,7 +1194,8 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                           ),
                           child: const Text('Accept'),
                         ),
-                      if (!swap.isTerminal)
+                      if (!swap.isTerminal &&
+                          !context.read<DexCubit>().viewOnly)
                         OutlinedButton(
                           onPressed: () async {
                             Navigator.pop(ctx);

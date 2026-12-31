@@ -17,6 +17,8 @@ export '../../models/swap_models.dart' show SwapPairSdk, ChainTypeSdk;
 
 enum OrderType { market, limit }
 
+const swapsNeedDesktop = 'Swaps need the desktop app for now.';
+
 class DexState {
   final bool isLoading;
   final String? error;
@@ -169,7 +171,22 @@ class DexCubit extends Cubit<DexState> {
   Web3MultiChainService? _web3;
   String? _userAddress;
 
-  DexCubit() : _http = http.Client(), super(const DexState());
+  /// Phones show offers and prices but start no swap action.
+  final bool viewOnly;
+
+  DexCubit({bool? viewOnly, http.Client? httpClient})
+    : viewOnly =
+          viewOnly ??
+          (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS),
+      _http = httpClient ?? http.Client(),
+      super(const DexState());
+
+  bool _refuseOnPhone() {
+    if (!viewOnly) return false;
+    emit(state.copyWith(error: swapsNeedDesktop));
+    return true;
+  }
 
   void configure(String host, {int port = 18189}) =>
       _baseUrl = 'http://$host:$port';
@@ -183,6 +200,7 @@ class DexCubit extends Cubit<DexState> {
     _swapDaemonNetwork = expectedNetwork;
     _swapDaemonTokenProvider = tokenProvider;
     _swapDaemonPort = port;
+    if (viewOnly) return;
     _swapClient = SwapDaemonClient(
       host: host,
       port: port,
@@ -257,6 +275,7 @@ class DexCubit extends Cubit<DexState> {
     required String privateKey,
     required BigInt amountBaseUnits,
   }) async {
+    if (_refuseOnPhone()) throw StateError(swapsNeedDesktop);
     if (_web3 == null) throw StateError('Web3 not configured');
     final current = await erc20Allowance(
       chain: chain,
@@ -571,6 +590,7 @@ class DexCubit extends Cubit<DexState> {
     required int rateNum,
     int ttlBlocks = 720,
   }) async {
+    if (_refuseOnPhone()) return;
     emit(state.copyWith(isLoading: true, lastResult: null, error: null));
     try {
       // Offer id: hash of a unique seed. The relay validates the signature
@@ -635,6 +655,7 @@ class DexCubit extends Cubit<DexState> {
   }
 
   Future<void> cancelOffer({required String offerId}) async {
+    if (_refuseOnPhone()) return;
     emit(state.copyWith(isLoading: true, lastResult: null, error: null));
     try {
       final (_, signature, makerPubKey) = await _signOffer('cancel:$offerId');
@@ -666,6 +687,7 @@ class DexCubit extends Cubit<DexState> {
     required String proofOfFunds,
     String? takerChainKey,
   }) async {
+    if (_refuseOnPhone()) return;
     if (_swapClient == null) {
       emit(state.copyWith(error: 'Swap daemon not connected'));
       return;
@@ -1001,7 +1023,7 @@ class DexCubit extends Cubit<DexState> {
   // does not strand the identity (the maker pre-binds the published key).
   String? _takerSecretKeyHex;
   String? _takerPublicKeyHexCache;
-  final FuegoNative _native = FuegoNative();
+  late final FuegoNative _native = FuegoNative();
 
   Future<void> _ensureTakerIdentity() async {
     if (_takerPublicKeyHexCache != null) return;
@@ -1245,6 +1267,7 @@ class DexCubit extends Cubit<DexState> {
     required String peer,
     required String expectedPeerPubkey,
   }) async {
+    if (_refuseOnPhone()) return;
     await initiateCrossChainSwap(
       pair: pair,
       xfgAmount: xfgAmount,
@@ -1255,6 +1278,7 @@ class DexCubit extends Cubit<DexState> {
   }
 
   Future<void> acceptSwap(String swapId) async {
+    if (_refuseOnPhone()) return;
     if (_swapClient == null) {
       emit(state.copyWith(error: 'Swap daemon not connected'));
       return;
@@ -1285,6 +1309,7 @@ class DexCubit extends Cubit<DexState> {
     required String expectedPeerPubkey,
     bool? requirePtlc,
   }) async {
+    if (_refuseOnPhone()) return;
     if (_swapClient == null) {
       emit(state.copyWith(error: 'Swap daemon not connected'));
       return;
@@ -1318,6 +1343,7 @@ class DexCubit extends Cubit<DexState> {
   }
 
   Future<void> refundSpvSwap(String swapId) async {
+    if (_refuseOnPhone()) return;
     if (_swapClient == null) return;
     emit(state.copyWith(isLoading: true, error: null));
     try {
@@ -1330,6 +1356,7 @@ class DexCubit extends Cubit<DexState> {
   }
 
   Future<void> checkSpvTimeouts() async {
+    if (_refuseOnPhone()) return;
     if (_swapClient == null) return;
     try {
       final result = await _swapClient!.checkTimeouts();
@@ -1371,6 +1398,7 @@ class DexCubit extends Cubit<DexState> {
     required double amount,
     String chain = 'eth',
   }) async {
+    if (_refuseOnPhone()) return;
     if (_web3 == null) {
       emit(state.copyWith(error: 'Web3 not configured'));
       return;
@@ -1404,6 +1432,7 @@ class DexCubit extends Cubit<DexState> {
     required String preimage,
     String chain = 'eth',
   }) async {
+    if (_refuseOnPhone()) return;
     if (_web3 == null) return;
     emit(state.copyWith(isLoading: true, error: null));
     try {
@@ -1425,6 +1454,7 @@ class DexCubit extends Cubit<DexState> {
     required String htlcAddress,
     String chain = 'eth',
   }) async {
+    if (_refuseOnPhone()) return;
     if (_web3 == null) return;
     emit(state.copyWith(isLoading: true, error: null));
     try {

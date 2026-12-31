@@ -677,6 +677,9 @@ class WalletdHealth {
   final int? nodeRpcPort;
   final int consecutiveFailures;
   final String? lastError;
+  final int? height;
+  final int? networkHeight;
+  final int? nextRetrySecs;
 
   const WalletdHealth({
     this.contract,
@@ -685,7 +688,18 @@ class WalletdHealth {
     this.nodeRpcPort,
     this.consecutiveFailures = 0,
     this.lastError,
+    this.height,
+    this.networkHeight,
+    this.nextRetrySecs,
   });
+
+  /// Null when the report does not say how far behind the node is.
+  int? get blocksLeft {
+    final local = height;
+    final network = networkHeight;
+    if (local == null || network == null || network <= local) return null;
+    return network - local;
+  }
 
   bool get isStopping => phase == 'stopping';
 
@@ -714,6 +728,9 @@ class WalletdHealth {
       nodeRpcPort: port != null && port > 0 && port <= 65535 ? port : null,
       consecutiveFailures: read<int>(node['consecutive_failures']) ?? 0,
       lastError: read<String>(node['last_error']),
+      height: read<int>(node['height']),
+      networkHeight: read<int>(node['network_height']),
+      nextRetrySecs: read<int>(node['next_retry_secs']),
     );
   }
 }

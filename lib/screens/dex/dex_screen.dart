@@ -692,6 +692,7 @@ class _DexScreenState extends State<DexScreen>
       );
     return Column(
       children: [
+        if (context.read<DexCubit>().viewOnly) _swapsNeedDesktopNotice(),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
@@ -783,7 +784,9 @@ class _DexScreenState extends State<DexScreen>
             style: const TextStyle(color: AppTheme.textMuted, fontSize: 9),
           ),
           const SizedBox(width: 8),
-          if (mine)
+          if (context.read<DexCubit>().viewOnly)
+            const SizedBox.shrink()
+          else if (mine)
             GestureDetector(
               onTap: () => _cancelOffer(o),
               child: const Text(
@@ -908,7 +911,8 @@ class _DexScreenState extends State<DexScreen>
             },
             child: const Text('Copy ID'),
           ),
-          ElevatedButton(
+          if (!context.read<DexCubit>().viewOnly)
+            ElevatedButton(
             onPressed: () => Navigator.pop(dialogContext, 'accept'),
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.successColor,
@@ -957,6 +961,14 @@ class _DexScreenState extends State<DexScreen>
 
   // ── Trade Form ───────────────────────────────────────────────────
 
+  Widget _swapsNeedDesktopNotice() => const Padding(
+    padding: EdgeInsets.all(12),
+    child: Text(
+      swapsNeedDesktop,
+      style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+    ),
+  );
+
   Widget _buildTradeForm(DexState state) => SingleChildScrollView(
     child: Padding(
       padding: const EdgeInsets.all(16),
@@ -971,6 +983,9 @@ class _DexScreenState extends State<DexScreen>
               fontWeight: FontWeight.w600,
             ),
           ),
+          if (context.read<DexCubit>().viewOnly)
+            _swapsNeedDesktopNotice()
+          else ...[
           const SizedBox(height: 16),
           TextField(
             controller: _amountController,
@@ -1195,6 +1210,7 @@ class _DexScreenState extends State<DexScreen>
               ),
             ],
           ),
+          ],
           const SizedBox(height: 16),
           if (state.price != null) ...[
             Text(

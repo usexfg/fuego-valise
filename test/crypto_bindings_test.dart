@@ -7,7 +7,7 @@ void main() {
     expect(SecurityService.validateMnemonic(mnemonic), isTrue);
     final seed = SecurityService.mnemonicToVaultSeed(mnemonic);
     expect(seed.length, 32);
-    // Ensure we never produce the old DateTime-based fake word list pattern
-    expect(mnemonic.contains('actress'), isFalse);
+    expect(mnemonic.split(' '), hasLength(12));
+    expect(SecurityService.generateMnemonic(strength: 128), isNot(mnemonic));
   });
 }

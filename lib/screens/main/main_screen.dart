@@ -1,12 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import '../../main.dart' as app;
-import '../../services/daemon_event_bus.dart';
+import '../../services/node_connection.dart';
 import '../../utils/theme.dart';
 import '../home/home_screen.dart';
 import '../dex/dex_screen.dart';
 import '../fuego/cd/cd_overview_screen.dart';
 import '../fuego/hearth/hearth_screen.dart';
+import '../node/node_dialog.dart';
+import '../node/node_status.dart';
+import '../node/status_panel.dart';
 import '../settings/settings_screen.dart';
 
 class MainScreen extends StatefulWidget {
@@ -18,7 +22,6 @@ class MainScreen extends StatefulWidget {
 
 class _MainScreenState extends State<MainScreen> {
   int _currentIndex = 0;
-  bool _showDaemonDetails = false;
 
   final List<Widget> _screens = const [
     HomeScreen(),
@@ -37,145 +40,26 @@ class _MainScreenState extends State<MainScreen> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+      unawaited(
+        askNodeQuestionIfNeeded(
+          context,
+          app.nodeConnection,
+          useTestnet: app.useTestnet,
+        ),
+      );
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       body: Column(
         children: [
-          // Daemon status bar — driven by EventBus health
-          ValueListenableBuilder<DaemonHealthSnapshot>(
-            valueListenable: app.daemonManager.eventBus.health,
-            builder: (context, DaemonHealthSnapshot health, _) {
-              // If EventBus detects all daemons healthy, clear any stale startup error
-              if (health.allHealthy && app.daemonError != null) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) app.clearDaemonError();
-                });
-              }
-              // Show bar only if daemons are actually down
-              if (health.allHealthy) return const SizedBox.shrink();
-              final hasStartupError = app.daemonError != null;
-              final hasIssues = !health.allHealthy;
-              if (!hasStartupError && !hasIssues)
-                return const SizedBox.shrink();
-
-              return GestureDetector(
-                onTap: () =>
-                    setState(() => _showDaemonDetails = !_showDaemonDetails),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 6,
-                  ),
-                  color: AppTheme.errorColor.withValues(alpha: 0.12),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.error_outline,
-                            color: AppTheme.errorColor,
-                            size: 14,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: SelectableText(
-                              hasStartupError
-                                  ? app.daemonError!
-                                  : health.displayText,
-                              style: const TextStyle(
-                                color: AppTheme.errorColor,
-                                fontSize: 11,
-                              ),
-                              maxLines: 1,
-                            ),
-                          ),
-                          Icon(
-                            _showDaemonDetails
-                                ? Icons.expand_less
-                                : Icons.expand_more,
-                            color: AppTheme.errorColor,
-                            size: 16,
-                          ),
-                        ],
-                      ),
-                      if (_showDaemonDetails) ...[
-                        const SizedBox(height: 6),
-                        // Unified daemon status
-                        _daemonDetail(
-                          'Unified',
-                          app.daemonManager.unifiedRunning
-                              ? null
-                              : 'not running',
-                        ),
-                        // Individual daemon statuses
-                        if (!health.fuegodRunning)
-                          _daemonDetail('  fuegod', health.fuegodError),
-                        if (!health.walletdRunning)
-                          _daemonDetail('  walletd', health.walletdError),
-                        if (!health.swapdRunning)
-                          _daemonDetail('  xfg-swapd', health.swapdError),
-                        if (hasStartupError)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              'Tip: Check that unified binary exists next to the app, or set FUEGO_USE_LOCAL_NODE=0 for remote mode.',
-                              style: TextStyle(
-                                color: AppTheme.textMuted.withValues(
-                                  alpha: 0.8,
-                                ),
-                                fontSize: 10,
-                              ),
-                            ),
-                          ),
-                        // Copy button for error reporting
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: GestureDetector(
-                            onTap: () {
-                              final text = hasStartupError
-                                  ? app.daemonError!
-                                  : health.displayText;
-                              Clipboard.setData(ClipboardData(text: text));
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Status copied to clipboard'),
-                                  duration: Duration(seconds: 1),
-                                ),
-                              );
-                            },
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.copy,
-                                  size: 12,
-                                  color: AppTheme.textMuted.withValues(
-                                    alpha: 0.6,
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'Copy status',
-                                  style: TextStyle(
-                                    color: AppTheme.textMuted.withValues(
-                                      alpha: 0.6,
-                                    ),
-                                    fontSize: 10,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
+          _statusPanel(),
           // Main content
           Expanded(
             child: IndexedStack(index: _currentIndex, children: _screens),
@@ -247,29 +131,59 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  Widget _daemonDetail(String name, String? error) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 2),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Icon(Icons.circle, color: AppTheme.errorColor, size: 6),
-          const SizedBox(width: 6),
-          Text(
-            '$name: ',
-            style: const TextStyle(color: AppTheme.textMuted, fontSize: 10),
-          ),
-          Expanded(
-            child: Text(
-              error ?? 'binary not found or port conflict',
-              style: const TextStyle(color: AppTheme.errorColor, fontSize: 10),
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      ),
+  Widget _statusPanel() {
+    return StatusPanel(
+      alwaysShow: _currentIndex == 0,
+      read: _readStatus,
+      onRetry: () => _applyChoice(app.nodeConnection.choice),
+      onChooseAutomatic: () => _applyChoice(const NodeChoice.automatic()),
+      details: _statusDetails,
     );
+  }
+
+  void _applyChoice(NodeChoice choice) {
+    unawaited(
+      app.nodeConnection.setNodeChoice(choice, useTestnet: app.useTestnet),
+    );
+  }
+
+  StatusInput _readStatus() {
+    final nodes = app.nodeConnection;
+    final daemons = app.daemonManager;
+    final endpoints = nodes.lastEndpoints;
+    final swapRunning =
+        daemons.swapdRunning && daemons.eventBus.health.value.swapdRunning;
+    return StatusInput(
+      health: daemons.walletdHealth,
+      serviceRunning: daemons.walletdRunning,
+      isPhone: nodes.isPhone,
+      localNode: nodes.useLocalNode && !nodes.fallbackActive,
+      fallbackActive: nodes.fallbackActive,
+      namedNodeDown: endpoints?.namedNodeDown ?? false,
+      nodeUnconfirmed: endpoints?.nodeUnconfirmed ?? false,
+      swapRunning: swapRunning,
+      swapFailed: daemons.daemonErrors['swapd'] != null,
+    );
+  }
+
+  List<String> _statusDetails() {
+    final daemons = app.daemonManager;
+    final endpoints = app.nodeConnection.lastEndpoints;
+    final health = daemons.walletdHealth;
+    return [
+      'Wallet service (walletd): '
+          '${daemons.walletdRunning ? 'port ${daemons.walletdPort}' : 'not running'}',
+      'Node: ${endpoints?.chainHost ?? 'unknown'}:${daemons.chainPort}',
+      'Phase: ${health?.phase ?? 'no report'}',
+      'Height: ${health?.height ?? '-'} of ${health?.networkHeight ?? '-'}',
+      if (!app.nodeConnection.isPhone)
+        'Swap daemon (xfg-swapd): port ${daemons.swapdPort}, '
+            '${daemons.swapdRunning ? 'started' : 'not started'}',
+      if (health?.lastError != null) 'Node error: ${health!.lastError}',
+      for (final error in daemons.daemonErrors.entries)
+        '${error.key} error: ${error.value}',
+      if (app.daemonError != null) 'Connection: ${app.daemonError}',
+    ];
   }
 }
 

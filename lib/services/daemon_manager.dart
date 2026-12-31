@@ -725,6 +725,7 @@ class DaemonManager {
           unawaited(
             _serialized(() async {
               if (generation != _generation || _swapd != null) return;
+              if (_swapdLaunch == null) return;
               await _launchSwapd(
                 configPath: configPath,
                 generation: generation,
@@ -804,6 +805,7 @@ class DaemonManager {
   }
 
   Future<void> stopSwapd() => _serialized(() async {
+    _swapdLaunch = null;
     await _stopSwapdProcess();
     await _updateStatus();
   });
