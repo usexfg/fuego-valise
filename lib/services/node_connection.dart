@@ -514,10 +514,10 @@ class NodeConnection {
   /// result of the newest.
   Future<ConnectionEndpoints> connect({bool useTestnet = false}) {
     final seq = ++_connectSeq;
-    final result = _connect(
-      seq,
-      useTestnet,
-    ).then((ep) => seq == _connectSeq ? ep : _latestConnect!);
+    final result = _connect(seq, useTestnet).then<ConnectionEndpoints>((ep) {
+      if (seq == _connectSeq) return ep;
+      return _latestConnect!;
+    });
     return _latestConnect = result;
   }
 
