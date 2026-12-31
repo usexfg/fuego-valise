@@ -438,6 +438,8 @@ class DaemonManager {
     _health = null;
     _monitor?.cancel();
     daemonErrors['walletd'] = 'wallet service stopped listening';
+    // Another program may take the old port; send it nothing.
+    walletdPort = 0;
     _scheduleRestart(generation);
     onDaemonsChanged?.call(replaced: false);
     unawaited(_updateStatus());
@@ -764,7 +766,10 @@ class DaemonManager {
     if (appExiting) {
       _swapd?.kill(ProcessSignal.sigterm);
       _swapd = null;
-      return _exit = _serialized(() => _stopService(exitTimeout));
+      // A slow mode switch ahead in the queue must not hold the window open.
+      return _exit = _serialized(
+        () => _stopService(exitTimeout),
+      ).timeout(exitTimeout * 2, onTimeout: () {});
     }
     return _serialized(() async {
       await _stopSwapdProcess();
