@@ -135,8 +135,11 @@ class DaemonManager {
 
   _SwapdLaunch? _swapdLaunch;
 
+  /// The user stopped swapd; only they start it again this session.
+  bool _swapdStopped = false;
+
   /// Unifyd event bus — single source of truth for daemon health.
-  final DaemonEventBus eventBus = DaemonEventBus();
+  late final DaemonEventBus eventBus = DaemonEventBus(watchSwaps: !isPhone);
 
   /// Human-readable error from last `startAll()` call.
   String? _lastStartError;
@@ -273,14 +276,14 @@ class DaemonManager {
   }
 
   Future<void> _updateStatus() async {
-    final swapdHealth = await _checkHealthDetailed(
-      'http://127.0.0.1:$swapdPort/health',
-    );
+    final swapdHealth = isPhone
+        ? null
+        : await _checkHealthDetailed('http://127.0.0.1:$swapdPort/health');
     final report = _health;
     final nodeOk = report?.nodeUp ?? false;
     String? nodeError;
     if (_walletdUp && !nodeOk) nodeError = report?.lastError ?? report?.phase;
-    final swapdOk = swapdHealth.ok;
+    final swapdOk = swapdHealth?.ok ?? false;
 
     status.value = DaemonStatus(
       fuegodRunning: _walletdUp && nodeOk,
@@ -291,7 +294,7 @@ class DaemonManager {
       swapdError:
           daemonErrors['swapd'] ??
           ((_swapd != null || _swapdExternallyRunning) && !swapdOk
-              ? swapdHealth.error
+              ? swapdHealth?.error
               : null),
     );
   }
@@ -350,7 +353,7 @@ class DaemonManager {
       }
 
       // Swaps run only on desktop, once they are set up.
-      if (startSwapd && !isPhone) {
+      if (startSwapd && !isPhone && !_swapdStopped) {
         final config = swapConfigPath ?? await _savedSwapConfig();
         if (config != null && generation == _generation) {
           await _launchSwapd(configPath: config, generation: generation);
@@ -615,6 +618,7 @@ class DaemonManager {
     bool useTestnet = false,
   }) {
     final generation = _generation;
+    _swapdStopped = false;
     return _serialized(() async {
       if (generation != _generation) return _superseded;
       if (isPhone) return 'Swaps run on desktop only';
@@ -804,11 +808,14 @@ class DaemonManager {
     });
   }
 
-  Future<void> stopSwapd() => _serialized(() async {
-    _swapdLaunch = null;
-    await _stopSwapdProcess();
-    await _updateStatus();
-  });
+  Future<void> stopSwapd() {
+    _swapdStopped = true;
+    return _serialized(() async {
+      _swapdLaunch = null;
+      await _stopSwapdProcess();
+      await _updateStatus();
+    });
+  }
 
   Future<void> _stopSwapdProcess() async {
     final process = _swapd;

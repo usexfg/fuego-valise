@@ -182,6 +182,10 @@ class FuegoDaemonClient {
     return r['address'] as String? ?? '';
   }
 
+  /// Whether walletd holds a wallet now.
+  Future<bool> walletStatus() async =>
+      (await _walletRpc('wallet_status'))['open'] == true;
+
   /// Stops walletd using the vault keys (vault locked).
   Future<void> closeWallet() => _walletRpc('close_wallet');
 

@@ -13,6 +13,8 @@ class StatusInput {
   final bool nodeUnconfirmed;
   final bool swapRunning;
   final bool swapFailed;
+  final bool walletLocked;
+  final bool walletOpen;
 
   const StatusInput({
     this.health,
@@ -24,7 +26,11 @@ class StatusInput {
     this.nodeUnconfirmed = false,
     this.swapRunning = false,
     this.swapFailed = false,
+    this.walletLocked = false,
+    this.walletOpen = false,
   });
+
+  bool get walletOpening => !walletLocked && !walletOpen;
 }
 
 class StatusLine {
@@ -72,6 +78,12 @@ StatusLine _walletLine(StatusInput input, bool ready) {
       : ready && input.swapRunning
       ? 'Swaps are on.'
       : 'Swaps are off.';
+  if (input.walletLocked) {
+    return StatusLine('The wallet is locked. $swaps', StatusLevel.off);
+  }
+  if (input.walletOpening) {
+    return StatusLine('The wallet is still opening. $swaps', StatusLevel.busy);
+  }
   if (ready) return StatusLine('Sending works. $swaps', StatusLevel.ok);
   if (input.serviceRunning &&
       !input.namedNodeDown &&

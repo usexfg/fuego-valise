@@ -16,6 +16,9 @@ class WalletState extends Equatable {
   final bool isConnected;
   final bool isSyncing;
   final bool isUnlocked;
+
+  /// What walletd's `wallet_status` last said.
+  final bool walletOpen;
   final String? error;
   final int balance;
   final int unlockedBalance;
@@ -47,6 +50,7 @@ class WalletState extends Equatable {
     this.isConnected = false,
     this.isSyncing = false,
     this.isUnlocked = false,
+    this.walletOpen = false,
     this.error,
     this.balance = 0,
     this.unlockedBalance = 0,
@@ -71,6 +75,7 @@ class WalletState extends Equatable {
     bool? isConnected,
     bool? isSyncing,
     bool? isUnlocked,
+    bool? walletOpen,
     String? error,
     bool clearError = false,
     int? balance,
@@ -94,6 +99,7 @@ class WalletState extends Equatable {
     isConnected: isConnected ?? this.isConnected,
     isSyncing: isSyncing ?? this.isSyncing,
     isUnlocked: isUnlocked ?? this.isUnlocked,
+    walletOpen: walletOpen ?? this.walletOpen,
     error: clearError ? null : (error ?? this.error),
     balance: balance ?? this.balance,
     unlockedBalance: unlockedBalance ?? this.unlockedBalance,
@@ -127,6 +133,7 @@ class WalletState extends Equatable {
     isConnected,
     isSyncing,
     isUnlocked,
+    walletOpen,
     error,
     balance,
     unlockedBalance,
@@ -155,6 +162,7 @@ class WalletCubit extends Cubit<WalletState> {
   final SecurityService _security;
   final SubaddressStore _subaddressStore = SubaddressStore();
   Timer? _pollTimer;
+  Timer? _openTimer;
 
   bool get _vaultUnlocked => _vault?.isUnlocked ?? false;
 
@@ -174,7 +182,27 @@ class WalletCubit extends Cubit<WalletState> {
        _security = security ?? SecurityService(),
        super(const WalletState()) {
     _vault?.addLockListener(_onVaultLocked);
+    // Separate from the status poll, which starts only after a first refresh.
+    _openTimer = Timer.periodic(
+      const Duration(seconds: 3),
+      (_) => checkWalletOpen(),
+    );
     _init();
+  }
+
+  Future<void> checkWalletOpen() async {
+    var open = false;
+    try {
+      open = await _daemon.walletStatus();
+    } catch (_) {}
+    if (!isClosed) emit(state.copyWith(walletOpen: open));
+  }
+
+  /// Hands walletd the seed again, also when it was thought to hold it.
+  Future<void> reopenWallet() async {
+    _walletdOpenFor = null;
+    await _ensureWalletdHasVault();
+    await checkWalletOpen();
   }
 
   void _onVaultLocked() {
@@ -665,6 +693,7 @@ class WalletCubit extends Cubit<WalletState> {
   @override
   Future<void> close() {
     _pollTimer?.cancel();
+    _openTimer?.cancel();
     return super.close();
   }
 }

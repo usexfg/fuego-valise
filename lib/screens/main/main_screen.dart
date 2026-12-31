@@ -1,7 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../bloc/wallet/wallet_cubit.dart';
 import '../../main.dart' as app;
+import '../../services/fuego_vault_service.dart';
 import '../../services/node_connection.dart';
 import '../../utils/theme.dart';
 import '../home/home_screen.dart';
@@ -132,6 +135,8 @@ class _MainScreenState extends State<MainScreen> {
       read: _readStatus,
       onRetry: () => _applyChoice(app.nodeConnection.choice),
       onChooseAutomatic: () => _applyChoice(const NodeChoice.automatic()),
+      onReopenWallet: () =>
+          unawaited(context.read<WalletCubit>().reopenWallet()),
       details: _statusDetails,
     );
   }
@@ -158,6 +163,8 @@ class _MainScreenState extends State<MainScreen> {
       nodeUnconfirmed: endpoints?.nodeUnconfirmed ?? false,
       swapRunning: swapRunning,
       swapFailed: daemons.daemonErrors['swapd'] != null,
+      walletLocked: !context.read<FuegoVaultService>().isUnlocked,
+      walletOpen: context.read<WalletCubit>().state.walletOpen,
     );
   }
 

@@ -11,6 +11,7 @@ class StatusPanel extends StatefulWidget {
   final StatusInput Function() read;
   final VoidCallback onRetry;
   final VoidCallback onChooseAutomatic;
+  final VoidCallback onReopenWallet;
   final List<String> Function() details;
 
   /// Keep showing the panel when everything works.
@@ -25,6 +26,7 @@ class StatusPanel extends StatefulWidget {
     required this.read,
     required this.onRetry,
     required this.onChooseAutomatic,
+    required this.onReopenWallet,
     required this.details,
     this.alwaysShow = true,
     this.interval = const Duration(seconds: 2),
@@ -36,7 +38,11 @@ class StatusPanel extends StatefulWidget {
 }
 
 class _StatusPanelState extends State<StatusPanel> {
+  static const _openingPatience = Duration(seconds: 30);
+
   Timer? _timer;
+  Timer? _openingTimer;
+  bool _openingTooLong = false;
 
   @override
   void initState() {
@@ -47,7 +53,21 @@ class _StatusPanelState extends State<StatusPanel> {
   @override
   void dispose() {
     _timer?.cancel();
+    _openingTimer?.cancel();
     super.dispose();
+  }
+
+  void _timeOpening(bool opening) {
+    if (!opening) {
+      _openingTimer?.cancel();
+      _openingTimer = null;
+      _openingTooLong = false;
+      return;
+    }
+    _openingTimer ??= Timer(
+      _openingPatience,
+      () => setState(() => _openingTooLong = true),
+    );
   }
 
   void _showDetails() {
@@ -102,14 +122,19 @@ class _StatusPanelState extends State<StatusPanel> {
   Widget? _panel(BuildContext context) {
     final input = widget.read();
     final view = describeStatus(input);
+    _timeOpening(input.walletOpening);
     final labelled =
         input.fallbackActive || input.namedNodeDown || input.nodeUnconfirmed;
-    final healthy = view.node.level == StatusLevel.ok && !labelled;
+    final healthy =
+        view.node.level == StatusLevel.ok &&
+        view.wallet.level == StatusLevel.ok &&
+        !labelled;
     if (healthy && !widget.alwaysShow) return null;
     final canRetry =
         !input.serviceRunning ||
         view.node.level == StatusLevel.problem ||
         input.fallbackActive;
+    final canReopen = !canRetry && _openingTooLong;
 
     return Material(
       color: AppTheme.surfaceColor,
@@ -142,9 +167,11 @@ class _StatusPanelState extends State<StatusPanel> {
                 Wrap(
                   alignment: WrapAlignment.end,
                   children: [
-                    if (canRetry)
+                    if (canRetry || canReopen)
                       TextButton(
-                        onPressed: widget.onRetry,
+                        onPressed: canRetry
+                            ? widget.onRetry
+                            : widget.onReopenWallet,
                         child: const Text('Retry'),
                       ),
                     TextButton(

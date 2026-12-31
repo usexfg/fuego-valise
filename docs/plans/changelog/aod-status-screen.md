@@ -18,3 +18,14 @@ Not covered: Hearth pool trades stay available on phones (they use the wallet se
 | Build compiles | Analyze job green on 0f1f85d (run 52894415793); platform builds cancelled, not run |
 | Tests pass | 254 passed; 3 mutations failed 13 tests and were reverted |
 | All tasks done | yes |
+
+## Review fixes, 2026-12-31
+
+| # | Task | Status |
+|---|------|--------|
+| 1 | Phones may claim, refund and approve zero; no screen reaches these yet | DONE |
+| 2 | "Sending works" needs walletd `wallet_status` to report an open wallet | DONE |
+| 3 | Swap Settings Stop holds for the session | DONE |
+| 4 | A tap outside no longer answers the desktop node question | DONE |
+| 5 | Phones poll neither `list_swaps` nor xfg-swapd health | DONE |
+| 6 | View-only line on the phone history and empty lists | DONE |

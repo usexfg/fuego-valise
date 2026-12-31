@@ -90,6 +90,50 @@ void main() {
     await cubit.close();
   });
 
+  test('a phone can still take money out', () async {
+    final cubit = DexCubit(viewOnly: true, httpClient: _recording([]));
+    final errors = <String?>[];
+    final watch = cubit.stream.listen((state) => errors.add(state.error));
+    await cubit.evmClaimHtlc(privateKey: 'k', htlcAddress: 'a', preimage: 'p');
+    await cubit.evmRefundHtlc(privateKey: 'k', htlcAddress: 'a');
+    await Future<void>.delayed(Duration.zero);
+    expect(errors, isNot(contains(swapsNeedDesktop)));
+
+    Future<Object?> approve(BigInt amount) async {
+      try {
+        await cubit.ensureErc20Allowance(
+          chain: 'eth',
+          tokenAddress: 't',
+          owner: 'o',
+          spender: 's',
+          privateKey: 'k',
+          amountBaseUnits: amount,
+        );
+      } on StateError catch (error) {
+        return error.message;
+      }
+      return null;
+    }
+
+    expect(await approve(BigInt.one), swapsNeedDesktop);
+    expect(await approve(BigInt.zero), isNot(swapsNeedDesktop));
+    await watch.cancel();
+    await cubit.close();
+  });
+
+  testWidgets('phone says view only over empty lists and history', (
+    tester,
+  ) async {
+    final cubit = DexCubit(viewOnly: true, httpClient: _recording([]));
+    await _pump(tester, cubit, const DexScreen(), const Size(1280, 900));
+    expect(find.text(swapsNeedDesktop), findsOneWidget);
+
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+    expect(find.text('No recent trades'), findsOneWidget);
+    expect(find.text(swapsNeedDesktop), findsOneWidget);
+  });
+
   test('a desktop is not refused', () async {
     final cubit = DexCubit(viewOnly: false, httpClient: _recording([]));
     await cubit.acceptSwap('s');

@@ -18,6 +18,8 @@ StatusInput _input(
   int? networkHeight,
   int? nextRetrySecs,
   String? lastError,
+  bool walletLocked = false,
+  bool walletOpen = true,
 }) => StatusInput(
   health: phase == null
       ? null
@@ -35,6 +37,8 @@ StatusInput _input(
   fallbackActive: fallbackActive,
   namedNodeDown: namedNodeDown,
   nodeUnconfirmed: nodeUnconfirmed,
+  walletLocked: walletLocked,
+  walletOpen: walletOpen,
 );
 
 Future<void> _pump(
@@ -43,6 +47,7 @@ Future<void> _pump(
   Size size = const Size(360, 720),
   VoidCallback? onRetry,
   VoidCallback? onChooseAutomatic,
+  VoidCallback? onReopenWallet,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -56,6 +61,7 @@ Future<void> _pump(
           read: read,
           onRetry: onRetry ?? () {},
           onChooseAutomatic: onChooseAutomatic ?? () {},
+          onReopenWallet: onReopenWallet ?? () {},
           details: () => ['Wallet service (walletd): port 40001'],
         ),
       ),
@@ -119,6 +125,40 @@ void main() {
       expect(view.node.level, isNot(StatusLevel.ok));
       expect(view.wallet.text, isNot(contains('Sending works')));
     }
+  });
+
+  testWidgets('sending needs an open wallet, with a late Retry', (tester) async {
+    var reopened = 0;
+    var open = false;
+    await _pump(
+      tester,
+      () => _input('ready', walletOpen: open),
+      onReopenWallet: () => reopened++,
+    );
+    expect(
+      find.text('Wallet: The wallet is still opening. Swaps are off.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Sending works'), findsNothing);
+    await tester.pump(const Duration(seconds: 29));
+    expect(find.text('Retry'), findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.tap(find.text('Retry'));
+    expect(reopened, 1);
+
+    open = true;
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.textContaining('Sending works'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+  });
+
+  testWidgets('a locked wallet is said to be locked', (tester) async {
+    await _pump(tester, () => _input('ready', walletLocked: true));
+    expect(
+      find.text('Wallet: The wallet is locked. Swaps are off.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Sending works'), findsNothing);
   });
 
   testWidgets('a phone says swaps are view only', (tester) async {
@@ -188,6 +228,7 @@ void main() {
             read: () => _input(phase),
             onRetry: () {},
             onChooseAutomatic: () {},
+            onReopenWallet: () {},
             details: () => const [],
             alwaysShow: false,
             child: const TextField(),

@@ -23,6 +23,11 @@ class DaemonEventBus {
   static const String eventOrderbook = 'orderbook';
   static const String eventError = 'error';
 
+  /// Off on phones, which run no xfg-swapd.
+  final bool watchSwaps;
+
+  DaemonEventBus({this.watchSwaps = true});
+
   // ── State ────────────────────────────────────────────────────────
   final StreamController<DaemonEvent> _controller =
       StreamController<DaemonEvent>.broadcast();
@@ -74,7 +79,7 @@ class DaemonEventBus {
     // Immediate first poll
     _pollFuegod();
     _pollWalletd();
-    _pollSwapd();
+    if (watchSwaps) _pollSwapd();
 
     // Then on timers (matches fuego-suite dashboard intervals)
     _fuegodTimer = Timer.periodic(
@@ -85,6 +90,7 @@ class DaemonEventBus {
       const Duration(seconds: 10),
       (_) => _pollWalletd(),
     );
+    if (!watchSwaps) return;
     _swapdTimer = Timer.periodic(
       const Duration(seconds: 5),
       (_) => _pollSwapd(),

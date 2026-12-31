@@ -45,6 +45,7 @@ Future<void> askNodeQuestionIfNeeded(
   _nodeDialogOpen = true;
   await showDialog<void>(
     context: context,
+    barrierDismissible: false,
     builder: (_) => OwnNodeQuestion(
       nodes: nodes,
       useTestnet: useTestnet,

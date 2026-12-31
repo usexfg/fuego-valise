@@ -235,6 +235,17 @@ void main() {
     });
   }
 
+  testWidgets('a tap outside does not answer the desktop question', (
+    tester,
+  ) async {
+    final nodes = FakeNodes(isPhone: false);
+    await _ask(tester, await _host(tester, _desktop), nodes);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(find.byType(OwnNodeQuestion), findsOneWidget);
+    expect(nodes.needsNodeQuestion, isTrue);
+  });
+
   testWidgets('desktop question: run my own node', (tester) async {
     final nodes = FakeNodes(isPhone: false);
     await _ask(tester, await _host(tester, _desktop), nodes);

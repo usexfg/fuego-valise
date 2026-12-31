@@ -122,10 +122,10 @@ class _DexScreenState extends State<DexScreen>
               child: TabBarView(
                 controller: _tabController,
                 children: [
-                  _buildOrderbook(state),
+                  _withPhoneNotice(_buildOrderbook(state)),
                   _buildTradeForm(state),
                   const PeerSwapScreen(),
-                  _buildRecentTrades(state),
+                  _withPhoneNotice(_buildRecentTrades(state)),
                 ],
               ),
             ),
@@ -692,7 +692,6 @@ class _DexScreenState extends State<DexScreen>
       );
     return Column(
       children: [
-        if (context.read<DexCubit>().viewOnly) _swapsNeedDesktopNotice(),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
           decoration: BoxDecoration(
@@ -960,6 +959,16 @@ class _DexScreenState extends State<DexScreen>
   }
 
   // ── Trade Form ───────────────────────────────────────────────────
+
+  Widget _withPhoneNotice(Widget list) {
+    if (!context.read<DexCubit>().viewOnly) return list;
+    return Column(
+      children: [
+        _swapsNeedDesktopNotice(),
+        Expanded(child: list),
+      ],
+    );
+  }
 
   Widget _swapsNeedDesktopNotice() => const Padding(
     padding: EdgeInsets.all(12),

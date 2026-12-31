@@ -171,7 +171,7 @@ class DexCubit extends Cubit<DexState> {
   Web3MultiChainService? _web3;
   String? _userAddress;
 
-  /// Phones show offers and prices but start no swap action.
+  /// Phones start no swap and put no money in. Claim and refund stay open.
   final bool viewOnly;
 
   DexCubit({bool? viewOnly, http.Client? httpClient})
@@ -275,7 +275,9 @@ class DexCubit extends Cubit<DexState> {
     required String privateKey,
     required BigInt amountBaseUnits,
   }) async {
-    if (_refuseOnPhone()) throw StateError(swapsNeedDesktop);
+    if (amountBaseUnits > BigInt.zero && _refuseOnPhone()) {
+      throw StateError(swapsNeedDesktop);
+    }
     if (_web3 == null) throw StateError('Web3 not configured');
     final current = await erc20Allowance(
       chain: chain,
@@ -1432,7 +1434,6 @@ class DexCubit extends Cubit<DexState> {
     required String preimage,
     String chain = 'eth',
   }) async {
-    if (_refuseOnPhone()) return;
     if (_web3 == null) return;
     emit(state.copyWith(isLoading: true, error: null));
     try {
@@ -1454,7 +1455,6 @@ class DexCubit extends Cubit<DexState> {
     required String htlcAddress,
     String chain = 'eth',
   }) async {
-    if (_refuseOnPhone()) return;
     if (_web3 == null) return;
     emit(state.copyWith(isLoading: true, error: null));
     try {
