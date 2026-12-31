@@ -127,7 +127,9 @@ void main() {
     }
   });
 
-  testWidgets('sending needs an open wallet, with a late Retry', (tester) async {
+  testWidgets('sending needs an open wallet, with a late Retry', (
+    tester,
+  ) async {
     var reopened = 0;
     var open = false;
     await _pump(
