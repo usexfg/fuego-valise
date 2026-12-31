@@ -3,7 +3,7 @@
 # Bundle macOS daemon dependencies into the app.
 #
 # The fuego-suite C++ daemons (fuegod, xfg-swapd) link against homebrew dylibs
-# at absolute paths (/opt/homebrew/opt/... on arm64, /usr/local/opt/... on Intel). End users do not have
+# at absolute paths (/opt/homebrew/opt/...). End users do not have
 # those paths — without this step every C++ daemon dies with "Library not
 # loaded" on a clean machine.
 #
@@ -34,7 +34,7 @@ DAEMONS=("$BIN_DIR/fuegod" "$BIN_DIR/xfg-swapd")
 # otool -L can contain no homebrew paths (no-match grep exits 1).
 # Under `set -o pipefail` that kills the script; `|| true` keeps going.
 homebrew_refs() {
-    otool -L "$1" | grep -oE '(/opt/homebrew|/usr/local/(opt|Cellar))/[^ ]*\.dylib' | sort -u || true
+    otool -L "$1" | grep -o '/opt/homebrew/[^ ]*\.dylib' | sort -u || true
 }
 
 for bin in "${DAEMONS[@]}"; do

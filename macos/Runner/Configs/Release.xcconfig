@@ -1,2 +1,4 @@
 #include "../../Flutter/Flutter-Release.xcconfig"
 #include "Warnings.xcconfig"
+// Apple silicon only: an Intel Mac must refuse the app, not half run it.
+ARCHS = arm64

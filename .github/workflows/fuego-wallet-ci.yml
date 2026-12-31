@@ -122,11 +122,9 @@ jobs:
 
   build-macos:
     name: Build macOS
-    # Intel image: the arm64 macOS runners are capacity-constrained (jobs queue
-    # until cancelled), and macos-13/macos-14 are retired labels.
-    runs-on: macos-26-intel
-    # A cold suite cache compiles Homebrew formulae from source on Intel.
-    timeout-minutes: 150
+    # macOS ships for Apple silicon only.
+    runs-on: macos-26
+    timeout-minutes: 60
     needs: analyze
 
     steps:
@@ -195,6 +193,15 @@ jobs:
 
       - name: Re-sign
         run: ./scripts/sign-macos-app.sh build/macos/Build/Products/Release/fuego-valise.app -
+
+      - name: Verify the shipped binaries are Apple silicon only
+        run: |
+          app=build/macos/Build/Products/Release/fuego-valise.app/Contents
+          for f in MacOS/fuego-valise MacOS/fuegod MacOS/xfg-swapd Frameworks/libfuego_ffi.dylib; do
+            archs=$(lipo -archs "$app/$f")
+            echo "$f: $archs"
+            if [ "$archs" != "arm64" ]; then echo "::error::$f is $archs, not arm64"; exit 1; fi
+          done
 
       - name: Smoke test the daemon lifecycle
         shell: bash
