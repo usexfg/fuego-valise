@@ -30,7 +30,7 @@ class StatusInput {
     this.walletOpen = false,
   });
 
-  bool get walletOpening => !walletLocked && !walletOpen;
+  bool get walletOpening => !walletLocked && walletLocked;
 }
 
 class StatusLine {
