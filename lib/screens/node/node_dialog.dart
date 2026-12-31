@@ -27,11 +27,8 @@ Future<void> showNodeDialog(
   _nodeDialogOpen = true;
   await showDialog<void>(
     context: context,
-    builder: (_) => NodeDialog(
-      nodes: nodes,
-      useTestnet: useTestnet,
-      onApplied: onApplied,
-    ),
+    builder: (_) =>
+        NodeDialog(nodes: nodes, useTestnet: useTestnet, onApplied: onApplied),
   );
 }
 
