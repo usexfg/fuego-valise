@@ -83,7 +83,11 @@ void main() {
       addTearDown(() => swapd.close(force: true));
       addTearDown(() => walletd.close(force: true));
       final bus = DaemonEventBus(watchSwaps: watch);
-      bus.start(fuegodPort: 1, walletdPort: walletd.port, swapdPort: swapd.port);
+      bus.start(
+        fuegodPort: 1,
+        walletdPort: walletd.port,
+        swapdPort: swapd.port,
+      );
       await Future<void>.delayed(_moment);
       bus.stop();
 
