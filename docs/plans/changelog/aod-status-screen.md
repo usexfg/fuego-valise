@@ -15,6 +15,6 @@ Not covered: Hearth pool trades stay available on phones (they use the wallet se
 
 | Sign-off | Result |
 |----------|--------|
-| Build compiles | pending CI |
-| Tests pass | pending CI |
+| Build compiles | Analyze job green on 0f1f85d (run 52894415793); platform builds cancelled, not run |
+| Tests pass | 254 passed; 3 mutations failed 13 tests and were reverted |
 | All tasks done | yes |
