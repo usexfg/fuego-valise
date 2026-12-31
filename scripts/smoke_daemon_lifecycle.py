@@ -4,8 +4,10 @@
 Usage: smoke_daemon_lifecycle.py BUNDLE_DIR [--logs DIR] [--only S1,S2] [--cycles N]
 """
 import argparse
+import ctypes
 import json
 import os
+import queue
 import shutil
 import signal
 import socket
@@ -21,7 +23,10 @@ WINDOWS = os.name == "nt"
 MACOS = sys.platform == "darwin"
 EXE = ".exe" if WINDOWS else ""
 PORTS = range(38000, 39000)
-TESTNET_P2P_PORTS = (10808, 20808)
+LINUX = sys.platform.startswith("linux")
+STOP_WAIT_MS = 120000
+PID_FILE = "walletd-node.json"
+FORCED_EXIT = {True: (1,), False: (-9,)}[WINDOWS]
 HEALTH_DEADLINE = 15
 NODE_DEADLINE = 90
 RESTART_DEADLINE = 60
@@ -284,59 +289,186 @@ class PortPool:
         raise Failure("no free test port in %d-%d" % (PORTS.start, PORTS.stop))
 
 
-def data_dir_for(home):
-    if WINDOWS:
-        return home / "AppData" / "Local" / "usexfg" / "fuego-wallet" / "data"
+def adopt_orphans():
+    """Lets this script collect the exit status of a node that outlives its host."""
+    if LINUX:
+        ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)
+
+
+class ExitWatch:
+    """How a process ended: an exit code, -signal, or None where the OS hides it."""
+
+    def __init__(self, pid):
+        self.pid = pid
+        self.code = None
+        self.handle = None
+        if WINDOWS:
+            self.kernel = ctypes.WinDLL("kernel32")
+            self.kernel.OpenProcess.restype = ctypes.c_void_p
+            self.handle = self.kernel.OpenProcess(0x1000, False, pid)
+
+    def status(self):
+        if WINDOWS:
+            code = ctypes.c_ulong()
+            if (self.handle and self.kernel.GetExitCodeProcess(
+                    ctypes.c_void_p(self.handle), ctypes.byref(code))
+                    and code.value != 259):
+                self.code = code.value
+        elif LINUX and self.code is None:
+            try:
+                pid, raw = os.waitpid(self.pid, os.WNOHANG)
+            except ChildProcessError:
+                return None
+            if pid:
+                self.code = (-os.WTERMSIG(raw) if os.WIFSIGNALED(raw)
+                             else os.WEXITSTATUS(raw))
+        return self.code
+
+
+def set_frozen(pid, frozen):
+    if not WINDOWS:
+        os.kill(pid, signal.SIGSTOP if frozen else signal.SIGCONT)
+        return
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    handle = ctypes.c_void_p(kernel.OpenProcess(0x0800, False, pid))
+    require(handle.value, "could not open the node to suspend it")
+    ntdll = ctypes.WinDLL("ntdll")
+    call = ntdll.NtSuspendProcess if frozen else ntdll.NtResumeProcess
+    require(call(handle) == 0, "could not suspend or resume the node")
+    kernel.CloseHandle(handle)
+
+
+def library_path(bundle):
     if MACOS:
-        return home / "Library" / "Application Support" / "org.usexfg.fuego-wallet"
-    return home / ".local" / "share" / "fuego-wallet"
+        return bundle / "Contents" / "Frameworks" / "libfuego_ffi.dylib"
+    if WINDOWS:
+        return bundle / "libfuego_ffi.dll"
+    return bundle / "lib" / "libfuego_ffi.so"
 
 
-def binary_dir(bundle):
-    macos = bundle / "Contents" / "MacOS"
-    return macos if macos.is_dir() else bundle
+def node_path(bundle):
+    folder = bundle / "Contents" / "MacOS" if MACOS else bundle
+    return folder / ("fuegod" + EXE)
+
+
+def host_main():
+    """Stands in for the app: loads the packaged library and obeys its parent."""
+    spec = json.loads(sys.stdin.readline())
+    library = ctypes.CDLL(spec["library"])
+    library.fuego_string_free.argtypes = [ctypes.c_void_p]
+
+    def call(name, *args, argtypes=()):
+        function = getattr(library, name)
+        function.restype = ctypes.c_void_p
+        function.argtypes = list(argtypes)
+        pointer = function(*args)
+        try:
+            reply = ctypes.string_at(pointer).decode()
+        finally:
+            library.fuego_string_free(pointer)
+        print("@" + reply, flush=True)
+
+    call("fuego_walletd_start", json.dumps(spec["config"]).encode(),
+         argtypes=[ctypes.c_char_p])
+    for line in sys.stdin:
+        command = line.split()
+        if command[0] == "exit":
+            break
+        if command[0] == "stop":
+            call("fuego_walletd_stop", int(command[1]),
+                 argtypes=[ctypes.c_uint64])
+
+
+class Host:
+    """One run of the app."""
+
+    def __init__(self, stack):
+        self.opened_at = time.monotonic()
+        with open(stack.log_file(), "wb") as log:
+            self.proc = subprocess.Popen(
+                [sys.executable, str(Path(__file__).resolve()), "--host"],
+                env=stack.env(), cwd=stack.root, stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=log, text=True,
+                encoding="utf-8", errors="replace")
+        stack.tracker.adopt(self.proc.pid)
+        stack.hosts.append(self)
+        self.replies = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+        self.send(json.dumps({"library": str(library_path(stack.bundle)),
+                              "config": stack.config()}))
+        reply = self.reply(HEALTH_DEADLINE, "start")
+        require(reply.get("ok"), "start failed: %s" % reply.get("error"))
+        self.port, self.token = reply["port"], reply["token"]
+
+    def _read(self):
+        for line in self.proc.stdout:
+            if line.startswith("@"):
+                self.replies.put(json.loads(line[1:]))
+        self.replies.put(None)
+
+    def send(self, line):
+        self.proc.stdin.write(line + "\n")
+        self.proc.stdin.flush()
+
+    def reply(self, seconds, what):
+        try:
+            reply = self.replies.get(timeout=seconds)
+        except queue.Empty:
+            raise Failure("%s did not return within %d s" % (what, seconds))
+        if reply is None:
+            raise Failure("the host died during %s (code %s)"
+                          % (what, self.proc.wait(5)))
+        return reply
+
+    def stop(self, wait_ms=STOP_WAIT_MS):
+        self.send("stop %d" % wait_ms)
+        reply = self.reply(wait_ms // 1000 + 10, "stop(%d)" % wait_ms)
+        require(reply.get("ok"), "stop failed: %s" % reply.get("error"))
+        return reply
+
+    def exit(self):
+        self.send("exit")
+        code = self.proc.wait(20)
+        require(code == 0, "host exited with code %s" % code)
+
+    def kill(self):
+        self.proc.kill()
+        self.proc.wait(10)
 
 
 class Stack:
-    """One isolated install: bundle copy, home directory, ports and processes."""
+    """One isolated install: bundle copy, data directory, ports and processes."""
 
-    def __init__(self, name, bundle, logs, ports, pin_p2p=True):
-        self.name = name
+    def __init__(self, name, bundle, logs, ports):
         self.logs = logs / name
         self.logs.mkdir(parents=True, exist_ok=True)
         self.root = Path(tempfile.mkdtemp(prefix="fuego-smoke-")).resolve()
         self.bundle = self.root / "bundle"
         shutil.copytree(bundle, self.bundle, symlinks=True)
-        self.bin = binary_dir(self.bundle)
+        self.fuegod = node_path(self.bundle)
         self.home = self.root / "home"
         for sub in ("AppData/Local", "AppData/Roaming", ".local/share",
                     ".config", "Library/Application Support"):
             (self.home / sub).mkdir(parents=True)
-        self.data = data_dir_for(self.home)
+        self.data = self.home / "Library" / "Application Support" / "wallet"
         self.node_data = self.data / "fuegod"
         self.node_data.mkdir(parents=True)
-        self.http_port = ports.take()
         self.daemon_port = ports.take(21)
+        self.p2p_port = ports.take(21)
         conf = ["add-exclusive-node=127.0.0.1:1", "p2p-bind-ip=127.0.0.1",
                 "hide-my-port=1"]
-        if pin_p2p:
-            conf.append("p2p-bind-port=%d" % ports.take(21))
         (self.node_data / "fuego.conf").write_text("\n".join(conf) + "\n")
-        self.token = os.urandom(24).hex()
-        self.token_file = self.root / "token"
-        self.token_file.write_text(self.token)
-        os.chmod(self.token_file, 0o600)
         self.trap = ProxyTrap(ports.take())
         self.tracker = Tracker()
-        self.procs = []
-        help_text = subprocess.run(
-            [str(self.walletd_path()), "serve", "--help"], env=self.env(),
-            cwd=self.root, capture_output=True, text=True,
-            errors="replace", timeout=30).stdout
-        self.has_exit_with_parent = "--exit-with-parent" in help_text
+        self.hosts = []
+        self.host = None
+        self.logged = 0
 
-    def walletd_path(self):
-        return self.bin / ("fuego_walletd" + EXE)
+    def config(self):
+        return {"data_dir": str(self.data), "mode": "local", "testnet": True,
+                "fuegod_path": str(self.fuegod), "rpc_port": self.daemon_port,
+                "p2p_port": self.p2p_port}
 
     def env(self):
         env = {k: v for k, v in os.environ.items()
@@ -360,33 +492,27 @@ class Stack:
                        no_proxy="127.0.0.1,localhost")
         return env
 
-    def command(self):
-        cmd = [str(self.walletd_path()), "-P", str(self.http_port), "serve",
-               "--daemon-host", "127.0.0.1",
-               "--daemon-port", str(self.daemon_port),
-               "--await-wallet", "--testnet", "--local",
-               "--auth-token-file", str(self.token_file), "--no-swapd"]
-        if self.has_exit_with_parent:
-            cmd.append("--exit-with-parent")
-        return cmd
-
     def log_file(self):
-        return self.logs / ("walletd-%02d.log" % (len(self.procs) + 1))
+        self.logged += 1
+        return self.logs / ("host-%02d.log" % self.logged)
 
     def open(self):
-        with open(self.log_file(), "wb") as log:
-            proc = subprocess.Popen(
-                self.command(), env=self.env(), cwd=self.root,
-                stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT)
-        self.tracker.adopt(proc.pid)
-        self.procs.append(proc)
-        proc.opened_at = time.monotonic()
-        return proc
+        self.host = Host(self)
+        reply = wait_until(self.health, max(
+            0.1, HEALTH_DEADLINE - (time.monotonic() - self.host.opened_at)))
+        require(reply, "walletd did not answer /health within %d s"
+                % HEALTH_DEADLINE)
+        require(reply.get("contract") == 1,
+                "health reply has no contract 1: %s" % sorted(reply))
+        require(reply.get("phase") in PHASES - {"stopping"},
+                "unexpected phase %r" % reply.get("phase"))
+        require(isinstance(reply.get("node"), dict), "health reply has no node")
+        return self.host
 
-    def get_json(self, port, path, timeout=2):
+    def get_json(self, port, path, token=None, timeout=2):
+        headers = {"Authorization": "Bearer " + token} if token else {}
         request = urllib.request.Request(
-            "http://127.0.0.1:%d%s" % (port, path),
-            headers={"Authorization": "Bearer " + self.token})
+            "http://127.0.0.1:%d%s" % (port, path), headers=headers)
         try:
             with DIRECT.open(request, timeout=timeout) as reply:
                 return json.load(reply)
@@ -394,41 +520,20 @@ class Stack:
             return None
 
     def health(self):
-        return self.get_json(self.http_port, "/health")
+        return self.get_json(self.host.port, "/health", self.host.token)
 
     def node_field(self, key):
-        node = (self.health() or {}).get("node")
-        return node.get(key) if isinstance(node, dict) else None
-
-    def expect_health(self, proc):
-        left = max(0.1, HEALTH_DEADLINE - (time.monotonic() - proc.opened_at))
-        reply = wait_until(
-            lambda: self.health() if proc.poll() is None else {"exited": True},
-            left)
-        require(reply, "walletd did not answer /health within %d s"
-                % HEALTH_DEADLINE)
-        require(proc.poll() is None,
-                "walletd exited with code %s on start" % proc.poll())
-        return reply
-
-    def require_contract(self, reply):
-        require(reply.get("contract") == 1,
-                "health reply has no contract 1: %s" % sorted(reply))
-        require(reply.get("phase") in PHASES - {"stopping"},
-                "unexpected phase %r" % reply.get("phase"))
-        require(isinstance(reply.get("node"), dict), "health reply has no node")
-
-    def node_port(self):
-        port = self.node_field("rpc_port")
-        return port if isinstance(port, int) and port else self.daemon_port
+        return ((self.health() or {}).get("node") or {}).get(key)
 
     def node_info(self):
-        return self.get_json(self.node_port(), "/getinfo")
+        return self.get_json(self.node_field("rpc_port") or self.daemon_port,
+                             "/getinfo")
 
-    def expect_node(self, seconds=NODE_DEADLINE):
+    def expect_node(self):
         info = wait_until(
-            lambda: self.tracker.nodes() and self.node_info(), seconds)
-        require(info, "no node process answering RPC within %d s" % seconds)
+            lambda: self.tracker.nodes() and self.node_info(), NODE_DEADLINE)
+        require(info, "no node process answering RPC within %d s"
+                % NODE_DEADLINE)
         nodes = self.tracker.nodes()
         require(len(nodes) == 1, "expected one node process, found %s" % nodes)
         peers = (info.get("outgoing_connections_count", 0)
@@ -436,41 +541,50 @@ class Stack:
         require(peers == 0, "node is not isolated: %d peer connections" % peers)
         require(any(p.name != "fuego.conf" for p in self.node_data.iterdir()),
                 "isolation failed: node wrote nothing in the temporary data dir")
+        require(wait_until(lambda: self.node_field("running") is True, 10),
+                "health does not report the node as running")
+        # fuegod installs its stop handler just after the RPC server is up.
+        time.sleep(1)
         return nodes[0]
-
-    def expect_running_reported(self):
-        if (self.health() or {}).get("contract") == 1:
-            require(wait_until(lambda: self.node_field("running") is True, 10),
-                    "health does not report the node as running")
 
     def forget_clean_stop(self):
         for path in self.node_data.glob(CLEAN_STOP_MARKER):
             path.unlink()
 
-    def stopped_cleanly(self):
-        return any(self.node_data.glob(CLEAN_STOP_MARKER))
+    def expect_clean_end(self, watch, what):
+        """fuegod writes its peer state as the last step of an orderly exit."""
+        require(any(self.node_data.glob(CLEAN_STOP_MARKER)),
+                "%s: fuegod ended without finishing its shutdown (no %s)"
+                % (what, CLEAN_STOP_MARKER))
+        status = watch.status()
+        require(status in (None, 0),
+                "%s: fuegod ended with status %s" % (what, status))
+        print("  %s: fuegod saved its state, exit status %s"
+              % (what, "not observable" if status is None else status),
+              flush=True)
 
     def expect_nothing_left(self, what):
-        if wait_until(lambda: not self.tracker.scan(), EXIT_DEADLINE, 0.3):
-            require(wait_until(lambda: port_is_free(self.daemon_port), 5),
-                    "%s: node port %d is still in use" % (what, self.daemon_port))
-            return
-        left = ["%d %s" % (pid, os.path.basename(argv[0]))
-                for pid, argv in self.tracker.scan().items()]
-        raise Failure("%s: still running after %d s: %s"
-                      % (what, EXIT_DEADLINE, ", ".join(left)))
+        def only_hosts():
+            alive = self.tracker.scan()
+            running = {h.proc.pid for h in self.hosts if h.proc.poll() is None}
+            return all(pid in running for pid in alive)
 
-    def close(self, proc, what="close"):
-        proc.stdin.close()
-        if not self.has_exit_with_parent:
-            try:
-                proc.wait(10)
-            except subprocess.TimeoutExpired:
-                raise Failure(
-                    "%s: walletd has no --exit-with-parent and survived the "
-                    "closed stdin" % what)
+        if not wait_until(only_hosts, EXIT_DEADLINE, 0.3):
+            left = ["%d %s" % (pid, os.path.basename(argv[0]))
+                    for pid, argv in self.tracker.scan().items()]
+            raise Failure("%s: still running after %d s: %s"
+                          % (what, EXIT_DEADLINE, ", ".join(left)))
+        require(wait_until(lambda: port_is_free(self.daemon_port), 5),
+                "%s: node port %d is still in use" % (what, self.daemon_port))
+
+    def close(self, host, what="close"):
+        reply = host.stop()
+        require(reply.get("node_stopped") is True,
+                "%s: stop reports the node still running" % what)
+        require(not self.tracker.nodes(), "%s: a node process survived stop: %s"
+                % (what, self.tracker.nodes()))
+        host.exit()
         self.expect_nothing_left(what)
-        proc.wait(5)
 
     def kill_and_expect_return(self):
         old = self.expect_node()
@@ -483,13 +597,14 @@ class Stack:
 
     def dispose(self):
         self.tracker.close()
-        for proc in self.procs:
+        for host in self.hosts:
             try:
-                proc.wait(5)
+                host.proc.wait(5)
             except subprocess.TimeoutExpired:
                 pass
         self.trap.close()
-        for folder, prefix in ((self.bin, "bundle"), (self.node_data, "data")):
+        for folder, prefix in ((self.fuegod.parent, "bundle"),
+                               (self.node_data, "data")):
             for log in folder.glob("*.log"):
                 shutil.copy(log, self.logs / ("%s-%s" % (prefix, log.name)))
         (self.logs / "proxy-requests.txt").write_text("\n".join(self.trap.hits))
@@ -499,59 +614,52 @@ class Stack:
 def s1_open_close(stack, args):
     for cycle in range(1, args.cycles + 1):
         try:
-            proc = stack.open()
-            stack.require_contract(stack.expect_health(proc))
+            host = stack.open()
             if cycle % 2:
-                stack.expect_node()
-                stack.expect_running_reported()
-            stack.close(proc)
+                node = stack.expect_node()
+                watch = ExitWatch(node)
+                stack.forget_clean_stop()
+                stack.close(host)
+                stack.expect_clean_end(watch, "cycle %d" % cycle)
+            else:
+                stack.close(host, "close during start")
         except Failure as failure:
             raise Failure("cycle %d of %d: %s" % (cycle, args.cycles, failure))
 
 
 def s2_node_killed(stack, args):
-    proc = stack.open()
-    stack.expect_health(proc)
+    host = stack.open()
     for _ in range(2):
         stack.kill_and_expect_return()
-    stack.expect_running_reported()
-    if (stack.health() or {}).get("contract") == 1:
-        require(wait_until(lambda: (stack.node_field("restarts") or 0) >= 2, 10),
-                "health did not count two restarts")
-    stack.close(proc)
+    require(wait_until(lambda: (stack.node_field("restarts") or 0) >= 2, 10),
+            "health did not count two restarts")
+    stack.close(host)
 
 
-def s3_walletd_killed(stack, args):
+def s3_host_killed(stack, args):
     first = stack.open()
-    stack.expect_health(first)
     orphan = stack.expect_node()
-    stack.forget_clean_stop()
+    watch = ExitWatch(orphan)
     first.kill()
-    first.wait(10)
-    time.sleep(1)
-    orphan_survived = orphan in stack.tracker.nodes()
+    time.sleep(2)
+    require(orphan in stack.tracker.nodes(),
+            "the node died with the host (status %s)" % watch.status())
     second = stack.open()
-    stack.expect_health(second)
     time.sleep(5)
     node = stack.expect_node()
-    if orphan_survived and node != orphan:
-        require(stack.stopped_cleanly(),
-                "the orphaned node was replaced without a clean stop")
-    stack.expect_running_reported()
-    stack.kill_and_expect_return()
-    stack.close(second)
+    require(node == orphan, "the running node was replaced instead of adopted "
+            "(status of the old one: %s)" % watch.status())
+    require(watch.status() is None, "the adopted node has ended")
+    stack.forget_clean_stop()
+    stack.close(second, "stop of the adopted node")
+    stack.expect_clean_end(watch, "adopted node")
 
 
 def s4_ports_taken(stack, args):
-    blockers = [bind_listener(stack.daemon_port)]
-    require(blockers[0], "could not occupy the RPC port")
-    for port in TESTNET_P2P_PORTS:
-        sock = bind_listener(port)
-        require(sock, "could not occupy P2P port %d" % port)
-        blockers.append(sock)
+    blockers = [bind_listener(p) for p in (stack.daemon_port, stack.p2p_port)]
+    require(all(blockers), "could not occupy the node ports")
     try:
-        proc = stack.open()
-        stack.require_contract(stack.expect_health(proc))
+        host = stack.open()
 
         def moved():
             port = stack.node_field("rpc_port")
@@ -564,56 +672,35 @@ def s4_ports_taken(stack, args):
                 "node.rpc_port is %r"
                 % (stack.daemon_port, stack.node_field("rpc_port")))
         stack.expect_node()
-        stack.expect_running_reported()
-        for blocker in blockers:
-            require(blocker.fileno() >= 0, "a blocking listener was closed")
-        proc.stdin.close()
-        require(wait_until(lambda: not stack.tracker.scan(), EXIT_DEADLINE),
-                "processes left after close")
-        require(wait_until(lambda: port_is_free(port), 5),
+        require(stack.host.stop().get("node_stopped") is True,
+                "stop reports the node still running")
+        host.exit()
+        require(wait_until(lambda: port_is_free(port), 10),
                 "node port %d is still in use" % port)
+        require(not stack.tracker.nodes(), "a node process is left")
     finally:
         for blocker in blockers:
-            blocker.close()
+            if blocker:
+                blocker.close()
 
 
-def parent_helper(spec_file):
-    spec = json.loads(Path(spec_file).read_text())
-    with open(spec["log"], "wb") as log:
-        child = subprocess.Popen(
-            spec["cmd"], env=spec["env"], cwd=spec["cwd"],
-            stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT)
-    while child.poll() is None:
-        time.sleep(0.2)
-
-
-def s5_parent_dies(stack, args):
-    spec = stack.root / "parent.json"
-    spec.write_text(json.dumps({
-        "cmd": stack.command(), "env": stack.env(), "cwd": str(stack.root),
-        "log": str(stack.log_file())}))
-    helper = subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()),
-         "--parent-helper", str(spec)])
-    stack.tracker.adopt(helper.pid)
-    stack.procs.append(helper)
-    require(wait_until(stack.health, HEALTH_DEADLINE),
-            "walletd did not answer /health within %d s" % HEALTH_DEADLINE)
-    stack.expect_node()
-    time.sleep(2)
+def s5_host_closes(stack, args):
+    host = stack.open()
+    node = stack.expect_node()
+    watch = ExitWatch(node)
     stack.forget_clean_stop()
-    helper.kill()
-    helper.wait(10)
-    stack.expect_nothing_left("parent killed")
-    require(stack.stopped_cleanly(),
-            "the node exited without a clean stop (no %s written)"
-            % CLEAN_STOP_MARKER)
+    reply = host.stop(500)
+    host.exit()
+    if reply.get("node_stopped"):
+        print("  note: fuegod ended within 500 ms, before the host left",
+              flush=True)
+    stack.expect_nothing_left("host closed")
+    stack.expect_clean_end(watch, "host closed")
 
 
 def s6_node_missing(stack, args):
-    fuegod = stack.bin / ("fuegod" + EXE)
-    require(fuegod.is_file(), "bundle has no fuegod to remove")
-    fuegod.unlink()
+    require(stack.fuegod.is_file(), "bundle has no fuegod to remove")
+    stack.fuegod.unlink()
 
     def daemon_files():
         return {str(p) for p in stack.root.rglob("*")
@@ -622,14 +709,10 @@ def s6_node_missing(stack, args):
                 and p.is_file()}
 
     before = daemon_files()
-    proc = stack.open()
-    problems = []
-    reply = wait_until(stack.health, HEALTH_DEADLINE)
-    if not reply:
-        problems.append("walletd did not answer /health within %d s"
-                        % HEALTH_DEADLINE)
+    host = stack.open()
     time.sleep(15)
-    reply = stack.health() or reply
+    reply = stack.health() or {}
+    problems = []
     if stack.trap.hits:
         problems.append("network request attempted: %s" % stack.trap.hits[0])
     added = daemon_files() - before
@@ -637,31 +720,95 @@ def s6_node_missing(stack, args):
         problems.append("binaries appeared: %s" % sorted(added))
     if stack.tracker.nodes():
         problems.append("a node process is running")
-    if reply:
-        node = reply.get("node") or {}
-        if "missing" not in str(node.get("last_error") or ""):
-            problems.append("health does not name the fault, last_error is %r"
-                            % node.get("last_error"))
-        if reply.get("phase") != "degraded":
-            problems.append("phase is %r, not degraded" % reply.get("phase"))
-    require(proc.poll() is None, "walletd exited with code %s" % proc.poll())
+    node = reply.get("node") or {}
+    if "missing" not in str(node.get("last_error") or ""):
+        problems.append("health does not name the fault, last_error is %r"
+                        % node.get("last_error"))
+    if reply.get("phase") != "degraded":
+        problems.append("phase is %r, not degraded" % reply.get("phase"))
     require(not problems, "; ".join(problems))
-    stack.close(proc)
+    stack.close(host)
+
+
+def s7_stop_during_load(stack, args):
+    """A node frozen while loading stands for a chain load of any length."""
+    host = stack.host = Host(stack)
+    found = wait_until(stack.tracker.nodes, 30, 0.02)
+    require(found, "no node process appeared")
+    node = found[0]
+    watch = ExitWatch(node)
+    set_frozen(node, True)
+    try:
+        phase = (stack.health() or {}).get("phase")
+        require(phase in ("starting", "loading"),
+                "node was not caught during its load, phase %r" % phase)
+        began = time.monotonic()
+        reply = host.stop(2000)
+        took = time.monotonic() - began
+        require(took < 8, "stop(2000) took %.1f s" % took)
+        require(reply.get("node_stopped") is False,
+                "stop claims a frozen node stopped")
+        time.sleep(3)
+        require(node in stack.tracker.nodes(),
+                "the loading node was force-killed (status %s)"
+                % watch.status())
+        if LINUX:
+            host.exit()
+        set_frozen(node, False)
+    except BaseException:
+        stack.tracker.kill(node)
+        raise
+
+    def ended():
+        watch.status()
+        return node not in stack.tracker.nodes()
+
+    require(wait_until(ended, EXIT_DEADLINE),
+            "the node ignored the stop request after its load")
+    status = watch.status()
+    require(status not in FORCED_EXIT, "the node was force-killed: %s" % status)
+    print("  loading node survived stop, then ended with status %s"
+          % ("not observable" if status is None else status), flush=True)
+    if not LINUX:
+        host.exit()
+    stack.expect_nothing_left("stop during load")
+
+
+def s8_pid_file_lost(stack, args):
+    first = stack.open()
+    orphan = stack.expect_node()
+    record = stack.node_data / PID_FILE
+    require(record.is_file(), "no pid file at %s" % record.name)
+    record.unlink()
+    first.kill()
+    time.sleep(2)
+    require(orphan in stack.tracker.nodes(), "the node died with the host")
+    second = stack.open()
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        nodes = stack.tracker.nodes()
+        require(len(nodes) <= 1,
+                "two nodes run on one data directory: %s" % nodes)
+        time.sleep(0.2)
+    stack.expect_node()
+    stack.close(second)
 
 
 SCENARIOS = {
     "S1": (s1_open_close, "open and close cycles"),
     "S2": (s2_node_killed, "node force-killed"),
-    "S3": (s3_walletd_killed, "walletd force-killed, then reopened"),
+    "S3": (s3_host_killed, "app force-killed, then reopened"),
     "S4": (s4_ports_taken, "node ports taken by another program"),
-    "S5": (s5_parent_dies, "parent dies without warning"),
+    "S5": (s5_host_closes, "app closes while the node is still saving"),
     "S6": (s6_node_missing, "fuegod missing from the bundle"),
+    "S7": (s7_stop_during_load, "stop during a slow chain load"),
+    "S8": (s8_pid_file_lost, "pid file lost and app force-killed"),
 }
 
 
 def main():
-    if sys.argv[1:2] == ["--parent-helper"]:
-        parent_helper(sys.argv[2])
+    if sys.argv[1:2] == ["--host"]:
+        host_main()
         return 0
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
@@ -670,9 +817,9 @@ def main():
     parser.add_argument("--cycles", type=int, default=20)
     args = parser.parse_args()
     bundle = args.bundle.resolve()
-    for name in ("fuego_walletd", "fuegod"):
-        if not (binary_dir(bundle) / (name + EXE)).is_file():
-            parser.error("bundle has no %s in %s" % (name, binary_dir(bundle)))
+    for path in (library_path(bundle), node_path(bundle)):
+        if not path.is_file():
+            parser.error("bundle has no %s" % path)
     wanted = args.only.split(",")
     unknown = [n for n in wanted if n not in SCENARIOS]
     if unknown or args.cycles < 2:
@@ -680,6 +827,7 @@ def main():
 
     logs = args.logs.resolve()
     logs.mkdir(parents=True, exist_ok=True)
+    adopt_orphans()
     ports = PortPool()
     results = []
     for name in wanted:
@@ -687,7 +835,7 @@ def main():
         started = time.monotonic()
         stack = None
         try:
-            stack = Stack(name, bundle, logs, ports, pin_p2p=name != "S4")
+            stack = Stack(name, bundle, logs, ports)
             run(stack, args)
             verdict = "PASS"
         except Exception as error:
