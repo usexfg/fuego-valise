@@ -8,11 +8,33 @@ description: >-
 runs:
   using: composite
   steps:
+    - name: Identify the suite build
+      id: pin
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "sha=$(git rev-parse HEAD:fuego-suite)" >> "$GITHUB_OUTPUT"
+        echo "image=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
+
+    # Exact key only: a partial restore would ship binaries of another pin.
+    - name: Restore suite binaries
+      id: suite
+      uses: actions/cache/restore@v4
+      with:
+        path: suite-bin
+        key: suite-bin-${{ runner.os }}-${{ runner.arch }}-${{ steps.pin.outputs.image }}-${{ steps.pin.outputs.sha }}-${{ hashFiles('.github/actions/build-desktop-backends/action.yml') }}
+
     - name: Install suite build dependencies
+      if: runner.os == 'Linux' || steps.suite.outputs.cache-hit != 'true'
       shell: bash
       run: |
         if [ "$RUNNER_OS" = "macOS" ]; then
-          brew install boost openssl icu4c jsoncpp cmake ninja
+          # An index update makes brew upgrade preinstalled tools, and Intel has
+          # no new bottles: cmake alone then takes 30 minutes to compile.
+          export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          for f in boost openssl icu4c jsoncpp cmake ninja; do
+            brew list --versions "$f" >/dev/null || brew install "$f"
+          done
         elif [ "$RUNNER_OS" = "Windows" ]; then
           :
         else
@@ -22,7 +44,7 @@ runs:
         fi
 
     - name: Install Windows Boost + OpenSSL + vcpkg deps
-      if: runner.os == 'Windows'
+      if: runner.os == 'Windows' && steps.suite.outputs.cache-hit != 'true'
       shell: pwsh
       run: |
         choco install boost-msvc-14.3 -y --no-progress
@@ -73,6 +95,7 @@ runs:
         fi
 
     - name: Build fuegod and xfg-swapd
+      if: steps.suite.outputs.cache-hit != 'true'
       shell: bash
       run: |
         set -euo pipefail
@@ -112,5 +135,51 @@ runs:
           echo "::error::fuegod or xfg-swapd missing after build"
           exit 1
         fi
-        cp "$FUEGOD" "$SWAPD" backends/
+        mkdir -p suite-bin
+        cp "$FUEGOD" "$SWAPD" suite-bin/
+        if [ "$RUNNER_OS" = "Windows" ]; then
+          # vcpkg puts the DLLs each daemon loads beside it.
+          find "$(dirname "$FUEGOD")" "$(dirname "$SWAPD")" -maxdepth 1 -name '*.dll' -exec cp {} suite-bin/ \;
+        elif [ "$RUNNER_OS" = "macOS" ]; then
+          # Keep the Homebrew dylibs too, so a cache hit needs no brew at all.
+          mkdir -p suite-bin/dylibs
+          refs() { otool -L "$1" | grep -oE '(/opt/homebrew|/usr/local/(opt|Cellar))/[^ ]*\.dylib' || true; }
+          keep() {
+            local dylib copy
+            for dylib in $(refs "$1"); do
+              copy="suite-bin/dylibs/${dylib//\//%}"
+              if [ ! -f "$copy" ] && [ -f "$dylib" ]; then
+                cp -L "$dylib" "$copy"
+                keep "$dylib"
+              fi
+            done
+          }
+          keep "$FUEGOD"
+          keep "$SWAPD"
+        fi
+
+    # Saved at once, so a later failure or time limit does not discard the build.
+    - name: Save suite binaries
+      if: steps.suite.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: suite-bin
+        key: ${{ steps.suite.outputs.cache-primary-key }}
+
+    - name: Place suite binaries
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p backends
+        find suite-bin -maxdepth 1 -type f -exec cp {} backends/ \;
+        if [ "$RUNNER_OS" != "Windows" ]; then chmod +x backends/fuegod backends/xfg-swapd; fi
+        if [ -d suite-bin/dylibs ]; then
+          for copy in suite-bin/dylibs/*; do
+            [ -f "$copy" ] || continue
+            name="${copy##*/}"
+            dylib="${name//%//}"
+            sudo mkdir -p "$(dirname "$dylib")"
+            [ -f "$dylib" ] || sudo cp "$copy" "$dylib"
+          done
+        fi
         ls -la backends

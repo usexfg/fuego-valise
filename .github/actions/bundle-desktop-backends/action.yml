@@ -28,7 +28,7 @@ runs:
           for b in fuegod xfg-swapd; do
             cp "backends/$b.exe" "$APP/$b.exe"
           done
-          cp backends/libfuego_ffi.dll "$APP/libfuego_ffi.dll"
+          cp backends/*.dll "$APP/"
         else
           for b in fuegod xfg-swapd; do
             install -m 755 "backends/$b" "$APP/$b"

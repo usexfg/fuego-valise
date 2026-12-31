@@ -122,7 +122,8 @@ jobs:
     # Intel image: the arm64 macOS runners are capacity-constrained (jobs queue
     # until cancelled), and macos-13/macos-14 are retired labels.
     runs-on: macos-26-intel
-    timeout-minutes: 60
+    # A cold suite cache compiles Homebrew formulae from source on Intel.
+    timeout-minutes: 150
     needs: analyze
 
     steps:
