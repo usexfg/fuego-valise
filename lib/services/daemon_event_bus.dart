@@ -675,7 +675,7 @@ class WalletdHealth {
   final String? phase;
   final String? nodeMode;
   final int? nodeRpcPort;
-  final int restarts;
+  final int consecutiveFailures;
   final String? lastError;
 
   const WalletdHealth({
@@ -683,7 +683,7 @@ class WalletdHealth {
     this.phase,
     this.nodeMode,
     this.nodeRpcPort,
-    this.restarts = 0,
+    this.consecutiveFailures = 0,
     this.lastError,
   });
 
@@ -712,7 +712,7 @@ class WalletdHealth {
       phase: read<String>(data['phase']),
       nodeMode: read<String>(node['mode']),
       nodeRpcPort: port != null && port > 0 && port <= 65535 ? port : null,
-      restarts: read<int>(node['restarts']) ?? 0,
+      consecutiveFailures: read<int>(node['consecutive_failures']) ?? 0,
       lastError: read<String>(node['last_error']),
     );
   }

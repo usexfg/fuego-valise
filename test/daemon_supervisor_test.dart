@@ -20,6 +20,7 @@ class FakeService implements WalletdService {
   int port = 40000;
   String phase = 'ready';
   int restarts = 0;
+  int consecutiveFailures = 0;
 
   Map<String, dynamic> get _bound => {
     'ok': true,
@@ -47,7 +48,11 @@ class FakeService implements WalletdService {
     'contract': 1,
     'phase': phase,
     'listening': listening,
-    'node': {'rpc_port': 18180, 'restarts': restarts},
+    'node': {
+      'rpc_port': 18180,
+      'restarts': restarts,
+      'consecutive_failures': consecutiveFailures,
+    },
   };
 
   @override
@@ -78,14 +83,19 @@ const _net = NetworkConfig(
   seedNodes: ['seed-a:18180', 'seed-b:18180'],
 );
 
-DaemonManager _manager(FakeService service, {bool isPhone = false}) =>
+DaemonManager _manager(
+  FakeService service, {
+  bool isPhone = false,
+  Duration monitorInterval = const Duration(milliseconds: 20),
+}) =>
     DaemonManager(
       config: _net,
       service: service,
       dataDir: () async => '/data',
+      swapConfig: () async => '/no/swap_config.json',
       isPhone: isPhone,
       restartDelays: const [Duration(milliseconds: 10)],
-      monitorInterval: const Duration(milliseconds: 20),
+      monitorInterval: monitorInterval,
     )..swapdPort = 1;
 
 NodeCandidate _node(
@@ -210,30 +220,87 @@ void main() {
       await manager.startAll(startSwapd: false);
       await manager.stopAll(appExiting: true);
       expect(service.stopWaits.single, manager.exitTimeout);
+      expect(manager.exitTimeout, lessThan(const Duration(seconds: 5)));
+    });
+
+    test('closing the app calls stop once, with the short wait', () async {
+      final nodes = connection();
+      await nodes.connect();
+      await nodes.disconnect(appExiting: true);
+      await nodes.disconnect(appExiting: true);
+      expect(service.stopWaits, [manager.exitTimeout]);
+    });
+
+    test('resume rebinds a listener the system closed', () async {
+      manager = _manager(service, monitorInterval: const Duration(hours: 1));
+      await manager.startAll(startSwapd: false);
+      await manager.resume();
+      expect(service.calls, ['start']);
+      service.listening = false;
+      await manager.resume();
+      expect(service.calls, ['start', 'relisten']);
+      expect(manager.walletdRunning, isTrue);
+      expect(manager.walletdPort, service.port);
+    });
+
+    test('overlapping connect calls start the service once', () async {
+      final nodes = connection();
+      final results = await Future.wait([
+        nodes.connect(),
+        nodes.connect(),
+        nodes.connect(),
+      ]);
+      expect(service.calls, ['start']);
+      expect(results[0], same(results[2]));
+      expect(results[1], same(results[2]));
+      await nodes.disconnect();
     });
   });
 
   group('NodeChoice', () {
-    test('automatic takes the fastest node that is current', () {
-      NodeCandidate? pick(List<NodeCandidate> nodes) =>
-          NodeConnection.pickAutomatic(nodes, network: 'mainnet');
-      expect(
-        pick([_node('slow', ms: 90), _node('fast', ms: 5)])!.host,
-        'fast',
-      );
-      expect(
-        pick([_node('ok', height: 100), _node('six', height: 94, ms: 1)])!.host,
-        'ok',
-      );
-      expect(
-        pick([_node('ok', height: 100), _node('five', height: 95, ms: 1)])!.host,
-        'five',
-      );
-      expect(
-        pick([_node('ok'), _node('test', network: 'testnet', ms: 1)])!.host,
-        'ok',
-      );
+    ({NodeCandidate node, bool confirmed})? pick(List<NodeCandidate> nodes) =>
+        NodeConnection.pickAutomatic(nodes, network: 'mainnet');
+
+    test('automatic takes the fastest node near the median height', () {
+      String? host(List<NodeCandidate> nodes) => pick(nodes)?.node.host;
+      expect(host([_node('slow', ms: 90), _node('fast', ms: 5)]), 'fast');
+      final two = [_node('a'), _node('b', ms: 50)];
+      expect(host([...two, _node('six', height: 94, ms: 1)]), 'a');
+      expect(host([...two, _node('five', height: 95, ms: 1)]), 'five');
+      expect(host([_node('ok'), _node('t', network: 'testnet', ms: 1)]), 'ok');
       expect(pick([_node('down', reachable: false)]), isNull);
+    });
+
+    test('one false height among three does not exclude the others', () {
+      for (final lie in [999999, 0]) {
+        final choice = pick([
+          _node('honest', ms: 20),
+          _node('other', ms: 30),
+          _node('liar', height: lie, ms: 1),
+        ])!;
+        expect(choice.node.host, 'honest');
+        expect(choice.confirmed, isTrue);
+      }
+    });
+
+    test('one false height among five does not exclude the others', () {
+      for (final lie in [999999, 0]) {
+        final choice = pick([
+          _node('liar', height: lie, ms: 1),
+          _node('a', height: 99, ms: 40),
+          _node('b', height: 100, ms: 20),
+          _node('c', height: 101, ms: 30),
+          _node('d', height: 102, ms: 50),
+        ])!;
+        expect(choice.node.host, 'b');
+      }
+    });
+
+    test('one or two answers are accepted but unconfirmed', () {
+      expect(pick([_node('a')])!.confirmed, isFalse);
+      final choice = pick([_node('a'), _node('b', height: 9999, ms: 1)])!;
+      expect(choice.node.host, 'b');
+      expect(choice.confirmed, isFalse);
     });
 
     test('typed addresses are checked', () {
@@ -282,7 +349,7 @@ void main() {
     test('a fallback lasts one session and is not saved', () async {
       service
         ..phase = 'degraded'
-        ..restarts = 3;
+        ..consecutiveFailures = 3;
       final nodes = connection();
       await nodes.connect();
       await _until(() => nodes.lastEndpoints?.fallbackActive ?? false);
@@ -290,6 +357,18 @@ void main() {
       expect(service.configs.last['mode'], 'remote');
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.getKeys(), isEmpty);
+      await nodes.disconnect();
+    });
+
+    test('a lifetime restart count does not cause a fallback', () async {
+      service
+        ..phase = 'degraded'
+        ..restarts = 50
+        ..consecutiveFailures = 2;
+      final nodes = connection();
+      await nodes.connect();
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(nodes.fallbackActive, isFalse);
       await nodes.disconnect();
     });
 
@@ -307,6 +386,7 @@ void main() {
       final nodes = connection(isPhone: true);
       await nodes.connect();
       expect(nodes.lastEndpoints!.chainHost, 'seed-a');
+      expect(nodes.lastEndpoints!.nodeUnconfirmed, isTrue);
       reachable['seed-a'] = false;
       await _until(() => nodes.lastEndpoints!.chainHost == 'seed-b');
       await nodes.disconnect();

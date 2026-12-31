@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'daemon_event_bus.dart';
+import 'swap_config_service.dart';
 import 'walletd_auth.dart';
 import 'walletd_service.dart';
 import '../models/network_config.dart';
@@ -24,7 +25,7 @@ class DaemonManager {
     Duration(seconds: 60),
   ];
 
-  static const int _failedRestartsBeforeFallback = 3;
+  static const int _failedAttemptsBeforeFallback = 3;
   static const String _superseded = 'superseded by a newer start or stop';
 
   int fuegodPort;
@@ -35,6 +36,7 @@ class DaemonManager {
 
   final WalletdService service;
   final Future<String> Function() _dataDir;
+  final Future<String> Function() _swapConfig;
   final bool isPhone;
   final List<Duration> restartDelays;
 
@@ -55,6 +57,7 @@ class DaemonManager {
     NetworkConfig? config,
     this.service = const FfiWalletdService(),
     Future<String> Function()? dataDir,
+    Future<String> Function()? swapConfig,
     bool? isPhone,
     this.restartDelays = defaultRestartDelays,
     this.stopTimeout = const Duration(seconds: 130),
@@ -62,6 +65,7 @@ class DaemonManager {
     this.monitorInterval = const Duration(seconds: 3),
     this.stableAfter = const Duration(minutes: 10),
   }) : _dataDir = dataDir ?? _defaultDataDir,
+       _swapConfig = swapConfig ?? SwapConfigService().configPath,
        isPhone = isPhone ?? (Platform.isAndroid || Platform.isIOS),
        fuegodPort = config?.daemonRpcPort ?? 18180,
        walletdPort = config?.walletRpcPort ?? 18189,
@@ -347,7 +351,10 @@ class DaemonManager {
 
       // Swaps run only on desktop, once they are set up.
       if (startSwapd && !isPhone) {
-        await _launchSwapd(configPath: swapConfigPath, generation: generation);
+        final config = swapConfigPath ?? await _savedSwapConfig();
+        if (config != null && generation == _generation) {
+          await _launchSwapd(configPath: config, generation: generation);
+        }
         if (generation != _generation) return _superseded;
       }
 
@@ -369,18 +376,34 @@ class DaemonManager {
     );
   }
 
+  /// The swap config the user saved; null when swaps are not set up.
+  Future<String?> _savedSwapConfig() async {
+    try {
+      final path = await _swapConfig();
+      return File(path).existsSync() ? path : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   // ── Wallet service ───────────────────────────────────────────────
 
   Future<String?> _launchWalletd(int generation) async {
     try {
-      final reply = await service.start({
+      final config = <String, Object?>{
         'data_dir': await _dataDir(),
         'mode': _useLocalNode ? 'local' : 'remote',
         'remote_host': _useLocalNode ? '' : _chainHost,
         'remote_port': _useLocalNode ? 0 : _remoteChainPort,
         'testnet': _useTestnet,
         if (_useLocalNode) 'fuegod_path': _fuegodPath(),
-      });
+      };
+      var reply = await service.start(config);
+      // A service left by an earlier Dart isolate runs an old config.
+      if (reply['error'] == 'already running') {
+        await service.stop(stopTimeout);
+        reply = await service.start(config);
+      }
       _started = reply['ok'] == true;
       if (!_started) {
         walletdPort = 0;
@@ -465,7 +488,9 @@ class DaemonManager {
       try {
         rebound = _accept(await service.relisten());
         if (rebound) {
-          _markUp(WalletdHealth.fromMap(await service.status()), generation);
+          final status = await service.status();
+          if (generation != _generation) return;
+          _markUp(WalletdHealth.fromMap(status), generation);
         }
       } catch (e) {
         debugPrint('[daemon] relisten failed: $e');
@@ -534,7 +559,7 @@ class DaemonManager {
       if (_useLocalNode &&
           !_nodeFailureReported &&
           report.phase == 'degraded' &&
-          report.restarts >= _failedRestartsBeforeFallback) {
+          report.consecutiveFailures >= _failedAttemptsBeforeFallback) {
         _nodeFailureReported = true;
         onLocalNodeFailed?.call();
       }

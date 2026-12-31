@@ -93,6 +93,9 @@ class ConnectionEndpoints {
   /// still the user's choice.
   final bool fallbackActive;
 
+  /// Too few nodes answered to check the chosen node's height against others.
+  final bool nodeUnconfirmed;
+
   /// The named node stopped answering. Offer automatic selection.
   final bool namedNodeDown;
 
@@ -110,6 +113,7 @@ class ConnectionEndpoints {
     this.fallbackActive = false,
     this.walletdReplaced = false,
     this.namedNodeDown = false,
+    this.nodeUnconfirmed = false,
   });
 
   /// Base URL for all wallet JSON-RPC (always the proxy when it is up).
@@ -137,7 +141,8 @@ class NodeConnection {
   static const prefsNetworkKey = 'node_network';
   static const _prefsChoiceKey = 'node_remote_choice';
   static const _prefsAskedKey = 'node_question_answered';
-  static const int _maxBlocksBehind = 5;
+  static const int _maxBlocksFromMedian = 5;
+  static const int _answersForMajority = 3;
   static const int _missedProbesBeforeDown = 3;
 
   final DaemonManager daemonManager;
@@ -154,6 +159,7 @@ class NodeConnection {
   Timer? _nodeWatch;
   int _missedProbes = 0;
   bool _namedNodeDown = false;
+  bool _nodeUnconfirmed = false;
   String _remoteHost;
   int _remotePort;
   ConnectionEndpoints? _last;
@@ -408,8 +414,11 @@ class NodeConnection {
     _seedCandidates().map((c) => _probe(c.host, c.port)),
   );
 
-  /// The fastest node on [network] that is at most 5 blocks behind the best.
-  static NodeCandidate? pickAutomatic(
+  /// The fastest node on [network] whose height is within 5 blocks of the
+  /// median answer, so one false height cannot exclude the honest nodes. With
+  /// fewer than three answers there is no majority: all are accepted and the
+  /// choice is not [confirmed].
+  static ({NodeCandidate node, bool confirmed})? pickAutomatic(
     List<NodeCandidate> nodes, {
     required String network,
   }) {
@@ -419,20 +428,29 @@ class NodeConnection {
         )
         .toList();
     if (usable.isEmpty) return null;
-    final best = usable.map((n) => n.height).reduce(max);
-    usable.removeWhere((n) => best - n.height > _maxBlocksBehind);
+    final confirmed = usable.length >= _answersForMajority;
+    if (confirmed) {
+      final heights = usable.map((n) => n.height).toList()..sort();
+      // The lower median is always one of the answers, so a node survives.
+      final median = heights[(heights.length - 1) ~/ 2];
+      usable.removeWhere(
+        (n) => (n.height - median).abs() > _maxBlocksFromMedian,
+      );
+    }
     usable.sort((a, b) => a.responseTime.compareTo(b.responseTime));
-    return usable.first;
+    return (node: usable.first, confirmed: confirmed);
   }
 
   String get _network => networkConfig.isTestnet ? 'testnet' : 'mainnet';
 
   Future<({String host, int port})> _resolveRemote() async {
+    _nodeUnconfirmed = false;
     if (!_fallbackActive && _remoteKind == NodeChoiceKind.named) {
       return (host: _remoteHost, port: _remotePort);
     }
     final best = pickAutomatic(await candidates(), network: _network);
-    if (best != null) return (host: best.host, port: best.port);
+    _nodeUnconfirmed = !(best?.confirmed ?? false);
+    if (best != null) return (host: best.node.host, port: best.node.port);
     // Still start the wallet; the node watch moves on when one answers.
     return _seedCandidates(includeSaved: false).firstOrNull ??
         (host: _remoteHost, port: _remotePort);
@@ -477,7 +495,10 @@ class NodeConnection {
 
   Future<void> _moveToAnotherNode() async {
     final seq = _connectSeq;
-    final best = pickAutomatic(await candidates(), network: _network);
+    final best = pickAutomatic(
+      await candidates(),
+      network: _network,
+    )?.node;
     if (seq != _connectSeq || best == null) return;
     if (best.host == _activeHost && best.port == _activePort) return;
     await connect(useTestnet: _useTestnet);
@@ -566,6 +587,7 @@ class NodeConnection {
       error: error,
       fallbackActive: _fallbackActive,
       namedNodeDown: _namedNodeDown,
+      nodeUnconfirmed: !local && _nodeUnconfirmed,
       walletdReplaced: up && replaced,
     );
     if (up) _hadProxy = true;
