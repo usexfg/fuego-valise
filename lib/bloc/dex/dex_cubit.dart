@@ -1434,7 +1434,6 @@ class DexCubit extends Cubit<DexState> {
     required String preimage,
     String chain = 'eth',
   }) async {
-    if (_refuseOnPhone()) return;
     if (_web3 == null) return;
     emit(state.copyWith(isLoading: true, error: null));
     try {
@@ -1456,7 +1455,6 @@ class DexCubit extends Cubit<DexState> {
     required String htlcAddress,
     String chain = 'eth',
   }) async {
-    if (_refuseOnPhone()) return;
     if (_web3 == null) return;
     emit(state.copyWith(isLoading: true, error: null));
     try {
