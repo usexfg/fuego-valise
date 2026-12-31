@@ -20,12 +20,7 @@ MockClient _recording(List<String> calls) => MockClient((request) async {
       'result': {
         if (method == 'getswapoffers' && body!['params']['pair'] == 1)
           'offers': [
-            {
-              'offerId': 'offer-1',
-              'pair': 1,
-              'amount': 20000000,
-              'rateNum': 5,
-            },
+            {'offerId': 'offer-1', 'pair': 1, 'amount': 20000000, 'rateNum': 5},
           ],
       },
     }),

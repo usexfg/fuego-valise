@@ -326,6 +326,12 @@ class _NodeDialogState extends State<NodeDialog> {
     return [for (final node in found) _nodeTile(node, enabled)];
   }
 
+  String _probeSummary(NodeCandidate node) {
+    if (!node.reachable) return 'Not reachable';
+    final time = node.responseTime.inMilliseconds;
+    return 'Reachable · height ${node.height} · $time ms';
+  }
+
   Widget _nodeTile(NodeCandidate node, bool enabled) {
     final choice = NodeChoice.named(node.host, node.port);
     final selected = _address.text.trim().isEmpty && _picked == choice;
@@ -338,12 +344,7 @@ class _NodeDialogState extends State<NodeDialog> {
         selected ? Icons.radio_button_checked : Icons.radio_button_off,
       ),
       title: Text('${node.host}:${node.port}'),
-      subtitle: Text(
-        node.reachable
-            ? 'Reachable · height ${node.height} · '
-                  '${node.responseTime.inMilliseconds} ms'
-            : 'Not reachable',
-      ),
+      subtitle: Text(_probeSummary(node)),
       onTap: () => setState(() {
         _picked = choice;
         _address.clear();
