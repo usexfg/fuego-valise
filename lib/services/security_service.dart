@@ -460,19 +460,6 @@ class SecurityService {
     return password;
   }
 
-  /// Bearer token the walletd API requires on every state-changing call.
-  /// Persisted so a walletd the app adopts rather than starts still knows the
-  /// token; rotating it would lock the running daemon out.
-  Future<String> getOrCreateWalletdAuthToken() async {
-    try {
-      final existing = await _read(_walletdAuthTokenKey);
-      if (existing != null && existing.isNotEmpty) return existing;
-    } catch (_) {}
-    final token = base64UrlEncode(_secureRandomBytes(32));
-    await _write(_walletdAuthTokenKey, token);
-    return token;
-  }
-
   // ── Encrypt / decrypt helpers ────────────────────────────────────────
 
   Future<String> encryptString(String data, String pin) async {

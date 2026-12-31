@@ -1,52 +1,20 @@
-import 'dart:convert';
-import 'dart:io';
-import 'dart:math';
-
 import 'package:dio/dio.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
-import 'security_service.dart';
-
-/// Bearer token holder for the walletd HTTP API.
+/// Bearer token holder for the wallet service's HTTP API.
 ///
-/// walletd requires `Authorization: Bearer <token>` on every state-changing
-/// call. Without it any local process can drive the wallet while it is open,
-/// and on Android any app holding the INTERNET permission can reach the
-/// loopback port.
-///
-/// The token is the same value [SecurityService.getOrCreateWalletdAuthToken]
-/// hands to the spawned walletd via a 0600 file, so it never appears in argv.
-/// Desktop caveat: the token lives in the user's own data directory, so it is
-/// not a boundary against other processes running as that same user. It is a
-/// real boundary on Android, where app-private storage is unreadable by other
-/// apps.
+/// The service makes a new token for each start and hands it over through FFI.
+/// It lives in memory only and is sent to loopback only.
 class WalletdAuth {
   WalletdAuth._();
 
   static String? _token;
 
-  /// The token, or null before [load] has run.
+  /// The token, or null while the service is not running.
   static String? get token => _token;
 
   static bool get hasToken => (_token ?? '').isNotEmpty;
 
-  /// Read the token written by the spawn path. Failure is not fatal: a walletd
-  /// started without `--auth-token-file` accepts unauthenticated calls.
-  static Future<void> load() async {
-    try {
-      _token = await SecurityService().getOrCreateWalletdAuthToken();
-    } catch (_) {
-      _token = null;
-    }
-    if (_token == null || _token!.isEmpty) {
-      // The keyring is locked, so there is no saved token and none was ever
-      // a user password. Mint a session token so walletd can start; the
-      // spawn path writes it to a 0600 file and the HTTP client sends it.
-      final bytes = List<int>.generate(32, (_) => Random.secure().nextInt(256));
-      _token = base64UrlEncode(bytes);
-    }
-  }
+  static void use(String? token) => _token = token;
 
   /// Headers to merge into a request. Empty when no token is available.
   static Map<String, String> headers() {
@@ -90,12 +58,4 @@ class WalletdAuth {
   /// allowed mid-list.
   static Dio dio(BaseOptions options) =>
       Dio(options)..interceptors.add(interceptor());
-
-  /// Path of the token file, for the spawn path to write.
-  static Future<String> tokenFilePath() async {
-    final dir = await getApplicationSupportDirectory();
-    final walletDir = p.join(dir.path, 'wallet');
-    await Directory(walletDir).create(recursive: true);
-    return p.join(walletDir, '.walletd_auth_token');
-  }
 }

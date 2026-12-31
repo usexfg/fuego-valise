@@ -134,7 +134,7 @@ class DaemonEventBus {
         if (resp.statusCode == 200) {
           final data = jsonDecode(body) as Map<String, dynamic>;
           final report = WalletdHealth.parse(body);
-          if (report != null && report.isContract) {
+          if (report != null) {
             if (report.nodeUp) {
               blockInfo.value = data;
               _emit(eventBlock, data);
@@ -678,9 +678,6 @@ class WalletdHealth {
   final int restarts;
   final String? lastError;
 
-  /// The `daemon`/`fuego` flag of a walletd without the contract.
-  final bool? legacyNodeOk;
-
   const WalletdHealth({
     this.contract,
     this.phase,
@@ -688,43 +685,35 @@ class WalletdHealth {
     this.nodeRpcPort,
     this.restarts = 0,
     this.lastError,
-    this.legacyNodeOk,
   });
 
-  bool get isContract => contract != null;
   bool get isStopping => phase == 'stopping';
 
-  bool get nodeUp => isContract
-      ? phase == 'syncing' || phase == 'ready'
-      : legacyNodeOk == true;
+  bool get nodeUp => phase == 'syncing' || phase == 'ready';
 
-  /// Null when [body] is not a walletd health reply.
+  /// Null when [body] is not a health contract reply.
   static WalletdHealth? parse(String body) {
-    Object? data;
     try {
-      data = jsonDecode(body);
+      final data = jsonDecode(body);
+      return data is Map ? fromMap(data) : null;
     } catch (_) {
       return null;
     }
-    if (data is! Map) return null;
+  }
+
+  static WalletdHealth? fromMap(Map<Object?, Object?> data) {
     final contract = data['contract'];
-    final flag = data['daemon'] ?? data['fuego'];
-    if (contract is! int &&
-        !(data['status'] is String &&
-            (flag is bool || data.containsKey('wallet')))) {
-      return null;
-    }
+    if (contract is! int) return null;
     final node = data['node'] is Map ? data['node'] as Map : const {};
     T? read<T>(Object? value) => value is T ? value : null;
     final port = read<int>(node['rpc_port']);
     return WalletdHealth(
-      contract: read<int>(contract),
+      contract: contract,
       phase: read<String>(data['phase']),
       nodeMode: read<String>(node['mode']),
       nodeRpcPort: port != null && port > 0 && port <= 65535 ? port : null,
       restarts: read<int>(node['restarts']) ?? 0,
       lastError: read<String>(node['last_error']),
-      legacyNodeOk: read<bool>(flag),
     );
   }
 }

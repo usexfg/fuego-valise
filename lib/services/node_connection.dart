@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -18,6 +19,66 @@ enum ConnectionMode {
   remote,
 }
 
+enum NodeChoiceKind { ownNode, automatic, named }
+
+/// Which node the user wants.
+class NodeChoice {
+  final NodeChoiceKind kind;
+
+  /// Set for [NodeChoiceKind.named] only.
+  final String? host;
+  final int? port;
+
+  const NodeChoice.ownNode()
+    : kind = NodeChoiceKind.ownNode,
+      host = null,
+      port = null;
+  const NodeChoice.automatic()
+    : kind = NodeChoiceKind.automatic,
+      host = null,
+      port = null;
+  const NodeChoice.named(String this.host, int this.port)
+    : kind = NodeChoiceKind.named;
+
+  @override
+  bool operator ==(Object other) =>
+      other is NodeChoice &&
+      other.kind == kind &&
+      other.host == host &&
+      other.port == port;
+
+  @override
+  int get hashCode => Object.hash(kind, host, port);
+
+  @override
+  String toString() => kind == NodeChoiceKind.named
+      ? 'NodeChoice.named($host:$port)'
+      : 'NodeChoice.${kind.name}';
+}
+
+/// A known node as last probed.
+class NodeCandidate {
+  final String host;
+  final int port;
+  final bool reachable;
+  final int height;
+
+  /// `mainnet` or `testnet` as the node reports it; null when it does not.
+  final String? network;
+  final Duration responseTime;
+
+  const NodeCandidate({
+    required this.host,
+    required this.port,
+    this.reachable = false,
+    this.height = 0,
+    this.network,
+    this.responseTime = Duration.zero,
+  });
+}
+
+typedef NodeProbe = Future<NodeCandidate> Function(String host, int port);
+
 /// Resolved endpoints after connection setup.
 class ConnectionEndpoints {
   final ConnectionMode mode;
@@ -32,6 +93,9 @@ class ConnectionEndpoints {
   /// still the user's choice.
   final bool fallbackActive;
 
+  /// The named node stopped answering. Offer automatic selection.
+  final bool namedNodeDown;
+
   /// This walletd replaced an earlier one, so it holds no wallet yet.
   final bool walletdReplaced;
 
@@ -45,6 +109,7 @@ class ConnectionEndpoints {
     this.error,
     this.fallbackActive = false,
     this.walletdReplaced = false,
+    this.namedNodeDown = false,
   });
 
   /// Base URL for all wallet JSON-RPC (always the proxy when it is up).
@@ -58,12 +123,11 @@ class ConnectionEndpoints {
 
 /// Single source of truth for local vs remote daemon connection.
 ///
-/// Platform defaults:
-/// - Desktop (macOS / Linux / Windows): [ConnectionMode.local]
-/// - Mobile (iOS / Android): [ConnectionMode.remote]
+/// Desktop defaults to its own node, phones to automatic remote selection.
+/// Phones never run a node.
 ///
 /// Overrides (priority high → low):
-/// 1. `FUEGO_USE_LOCAL_NODE` env (`1`/`true` or `0`/`false`)
+/// 1. `FUEGO_USE_LOCAL_NODE` env (`1`/`true` or `0`/`false`), desktop only
 /// 2. User preference in SharedPreferences
 /// 3. Platform default
 class NodeConnection {
@@ -71,12 +135,25 @@ class NodeConnection {
   static const _prefsHostKey = 'node_remote_host';
   static const _prefsPortKey = 'node_remote_port';
   static const prefsNetworkKey = 'node_network';
+  static const _prefsChoiceKey = 'node_remote_choice';
+  static const _prefsAskedKey = 'node_question_answered';
+  static const int _maxBlocksBehind = 5;
+  static const int _missedProbesBeforeDown = 3;
 
   final DaemonManager daemonManager;
   final FuegoRPCService rpcService;
   NetworkConfig _networkConfig;
 
+  final bool isPhone;
+  final NodeProbe _probe;
+  final Duration nodeCheckInterval;
+
   ConnectionMode _mode;
+  NodeChoiceKind _remoteKind;
+  bool _needsNodeQuestion = false;
+  Timer? _nodeWatch;
+  int _missedProbes = 0;
+  bool _namedNodeDown = false;
   String _remoteHost;
   int _remotePort;
   ConnectionEndpoints? _last;
@@ -98,10 +175,19 @@ class NodeConnection {
     ConnectionMode? mode,
     String? remoteHost,
     int? remotePort,
+    bool? isPhone,
+    NodeProbe? probe,
+    this.nodeCheckInterval = const Duration(seconds: 15),
   }) : _networkConfig = networkConfig,
+       isPhone = isPhone ?? daemonManager.isPhone,
+       _probe = probe ?? probeNode,
        _mode = mode ?? platformDefaultMode(),
+       _remoteKind = remoteHost == null
+           ? NodeChoiceKind.automatic
+           : NodeChoiceKind.named,
        _remoteHost = remoteHost ?? _defaultRemoteHost(networkConfig),
        _remotePort = remotePort ?? networkConfig.daemonRpcPort {
+    if (this.isPhone) _mode = ConnectionMode.remote;
     daemonManager
       ..onDaemonsChanged = _onDaemonsChanged
       ..onLocalNodeFailed = _fallBackToRemote;
@@ -114,6 +200,22 @@ class NodeConnection {
   ConnectionEndpoints? get lastEndpoints => _last;
   bool get useLocalNode => _mode == ConnectionMode.local;
   bool get fallbackActive => _fallbackActive;
+
+  NodeChoice get choice => _mode == ConnectionMode.local
+      ? const NodeChoice.ownNode()
+      : _remoteKind == NodeChoiceKind.named
+      ? NodeChoice.named(_remoteHost, _remotePort)
+      : const NodeChoice.automatic();
+
+  /// Whether to put the node question to the user: once for a desktop user
+  /// whose saved mode is remote, once on a phone's first run.
+  bool get needsNodeQuestion => _needsNodeQuestion;
+
+  Future<void> markNodeQuestionAnswered() async {
+    _needsNodeQuestion = false;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_prefsAskedKey, true);
+  }
 
   static bool get isDesktop =>
       !kIsWeb && (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
@@ -185,6 +287,7 @@ class NodeConnection {
     } else {
       _mode = platformDefaultMode();
     }
+    if (isPhone) _mode = ConnectionMode.remote;
 
     final host = prefs.getString(_prefsHostKey);
     if (host != null && host.isNotEmpty) {
@@ -200,6 +303,27 @@ class NodeConnection {
       _remotePort = _defaultRemotePort(networkConfig);
     }
 
+    final savedKind = prefs.getString(_prefsChoiceKey);
+    final envHost = Platform.environment['FUEGO_DAEMON_HOST'] ?? '';
+    if (envHost.isNotEmpty || savedKind == 'named') {
+      _remoteKind = NodeChoiceKind.named;
+    } else if (savedKind == 'auto') {
+      _remoteKind = NodeChoiceKind.automatic;
+    } else {
+      // Saved before choices existed: only a host that is not a seed was
+      // certainly typed by the user.
+      final isSeed = _seedCandidates(
+        includeSaved: false,
+      ).any((c) => c.host == _remoteHost && c.port == _remotePort);
+      _remoteKind = isSeed
+          ? NodeChoiceKind.automatic
+          : NodeChoiceKind.named;
+    }
+
+    _needsNodeQuestion =
+        !(prefs.getBool(_prefsAskedKey) ?? false) &&
+        (isPhone || prefs.getString(_prefsModeKey) == 'remote');
+
     debugPrint(
       '[node] prefs loaded mode=$_mode host=$_remoteHost:$_remotePort '
       '(platformDefault=${platformDefaultMode()})',
@@ -214,10 +338,14 @@ class NodeConnection {
     );
     await prefs.setString(_prefsHostKey, _remoteHost);
     await prefs.setInt(_prefsPortKey, _remotePort);
+    await prefs.setString(
+      _prefsChoiceKey,
+      _remoteKind == NodeChoiceKind.named ? 'named' : 'auto',
+    );
   }
 
-  /// Ordered seed candidates: preferred remote first, then NetworkConfig list.
-  List<({String host, int port})> _seedCandidates() {
+  /// Saved node first, then the network's seeds.
+  List<({String host, int port})> _seedCandidates({bool includeSaved = true}) {
     final seen = <String>{};
     final out = <({String host, int port})>[];
 
@@ -228,7 +356,7 @@ class NodeConnection {
       out.add((host: host, port: port));
     }
 
-    add(_remoteHost, _remotePort);
+    if (includeSaved) add(_remoteHost, _remotePort);
     for (final seed in networkConfig.seedNodes) {
       if (seed.contains(':')) {
         final parts = seed.split(':');
@@ -241,64 +369,118 @@ class NodeConnection {
     return out;
   }
 
-  /// Probe whether a seed node answers getinfo with a daemon-shaped body
-  /// (3s timeout).
-  Future<bool> _probeSeed(String host, int port) async {
+  /// Asks a node for `getinfo` (3s timeout).
+  static Future<NodeCandidate> probeNode(String host, int port) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    final watch = Stopwatch()..start();
     try {
       final req = await client.getUrl(Uri.parse('http://$host:$port/getinfo'));
       final resp = await req.close().timeout(const Duration(seconds: 3));
-      if (resp.statusCode != 200) return false;
       final body = await resp
           .transform(utf8.decoder)
           .join()
           .timeout(const Duration(seconds: 3));
-      if (body.length > 65536) return false; // cap probe body
-      Object? decoded;
-      try {
-        decoded = jsonDecode(body);
-      } catch (_) {
-        decoded = null;
+      if (resp.statusCode != 200 || body.length > 65536) {
+        return NodeCandidate(host: host, port: port);
       }
-      if (decoded is Map &&
-          (decoded.containsKey('height') ||
-              decoded.containsKey('status') ||
-              decoded.containsKey('version'))) {
-        return true;
+      final data = jsonDecode(body);
+      if (data is! Map || data['height'] is! int) {
+        return NodeCandidate(host: host, port: port);
       }
-      return body.contains('"status"');
+      final network = data['network'];
+      return NodeCandidate(
+        host: host,
+        port: port,
+        reachable: true,
+        height: data['height'] as int,
+        network: network is String ? network : null,
+        responseTime: watch.elapsed,
+      );
     } catch (_) {
-      return false;
+      return NodeCandidate(host: host, port: port);
     } finally {
       client.close(force: true);
     }
   }
 
-  /// Probe all seed candidates in parallel; pick the first reachable one in
-  /// preference order. When every probe fails (probes are flaky — a timeout
-  /// does not prove the node is down), fall back to the preferred seed so
-  /// remote mode still attempts a real connection instead of dead-ending.
-  Future<({String host, int port})> _resolveReachableSeed() async {
-    final candidates = _seedCandidates();
-    final results = await Future.wait(
-      candidates.map((c) async {
-        debugPrint('[node] probing seed ${c.host}:${c.port}…');
-        final reachable = await _probeSeed(c.host, c.port);
-        return (candidate: c, reachable: reachable);
-      }),
-    );
-    for (final r in results) {
-      if (r.reachable) {
-        debugPrint(
-          '[node] seed reachable: ${r.candidate.host}:${r.candidate.port}',
-        );
-        return r.candidate;
-      }
+  /// Each known node with its reachability, height and response time.
+  Future<List<NodeCandidate>> candidates() => Future.wait(
+    _seedCandidates().map((c) => _probe(c.host, c.port)),
+  );
+
+  /// The fastest node on [network] that is at most 5 blocks behind the best.
+  static NodeCandidate? pickAutomatic(
+    List<NodeCandidate> nodes, {
+    required String network,
+  }) {
+    final usable = nodes
+        .where(
+          (n) => n.reachable && (n.network == null || n.network == network),
+        )
+        .toList();
+    if (usable.isEmpty) return null;
+    final best = usable.map((n) => n.height).reduce(max);
+    usable.removeWhere((n) => best - n.height > _maxBlocksBehind);
+    usable.sort((a, b) => a.responseTime.compareTo(b.responseTime));
+    return usable.first;
+  }
+
+  String get _network => networkConfig.isTestnet ? 'testnet' : 'mainnet';
+
+  Future<({String host, int port})> _resolveRemote() async {
+    if (!_fallbackActive && _remoteKind == NodeChoiceKind.named) {
+      return (host: _remoteHost, port: _remotePort);
     }
-    debugPrint(
-      '[node] no seed answered probe — using preferred $_remoteHost:$_remotePort',
-    );
-    return (host: _remoteHost, port: _remotePort);
+    final best = pickAutomatic(await candidates(), network: _network);
+    if (best != null) return (host: best.host, port: best.port);
+    // Still start the wallet; the node watch moves on when one answers.
+    return _seedCandidates(includeSaved: false).firstOrNull ??
+        (host: _remoteHost, port: _remotePort);
+  }
+
+  void _watchNode() {
+    _nodeWatch?.cancel();
+    _missedProbes = 0;
+    var probing = false;
+    final seq = _connectSeq;
+    _nodeWatch = Timer.periodic(nodeCheckInterval, (_) async {
+      if (probing) return;
+      probing = true;
+      final node = await _probe(_activeHost, _activePort);
+      probing = false;
+      if (seq != _connectSeq) return;
+      _onNodeProbed(node.reachable);
+    });
+  }
+
+  void _onNodeProbed(bool reachable) {
+    final named = !_fallbackActive && _remoteKind == NodeChoiceKind.named;
+    if (reachable) {
+      _missedProbes = 0;
+      if (_namedNodeDown) {
+        _namedNodeDown = false;
+        _publish(replaced: false);
+      }
+      return;
+    }
+    if (++_missedProbes < _missedProbesBeforeDown) return;
+    _missedProbes = 0;
+    if (named) {
+      if (!_namedNodeDown) {
+        _namedNodeDown = true;
+        _publish(replaced: false);
+      }
+    } else {
+      unawaited(_moveToAnotherNode());
+    }
+  }
+
+  Future<void> _moveToAnotherNode() async {
+    final seq = _connectSeq;
+    final best = pickAutomatic(await candidates(), network: _network);
+    if (seq != _connectSeq || best == null) return;
+    if (best.host == _activeHost && best.port == _activePort) return;
+    await connect(useTestnet: _useTestnet);
   }
 
   /// Start daemons for the current mode and point [rpcService] at the wallet proxy.
@@ -321,6 +503,8 @@ class NodeConnection {
   Future<ConnectionEndpoints> _connect(int seq, bool useTestnet) async {
     debugPrint('[node] === connect mode=$_mode testnet=$useTestnet ===');
     _useTestnet = useTestnet;
+    _nodeWatch?.cancel();
+    _namedNodeDown = false;
     _connecting++;
     try {
       await daemonManager.stopAll();
@@ -330,15 +514,10 @@ class NodeConnection {
       var host = '127.0.0.1';
       var port = networkConfig.daemonRpcPort;
       if (!local) {
-        final seed = await _resolveReachableSeed();
+        final seed = await _resolveRemote();
         if (seq != _connectSeq) return _stopped();
         host = seed.host;
         port = seed.port;
-        // A fallback's seed must not become the saved remote node.
-        if (!_fallbackActive) {
-          _remoteHost = host;
-          _remotePort = port;
-        }
       }
 
       final startErr = await daemonManager.startAll(
@@ -351,6 +530,7 @@ class NodeConnection {
       if (seq != _connectSeq) return _stopped();
       _activeHost = host;
       _activePort = port;
+      if (!local) _watchNode();
       return _publish(replaced: _hadProxy, startError: startErr);
     } finally {
       _connecting--;
@@ -373,6 +553,8 @@ class NodeConnection {
       error =
           'Local node failed; using remote $_activeHost:$_activePort '
           'for this session';
+    } else if (_namedNodeDown) {
+      error = 'Your node $_activeHost:$_activePort is not answering';
     }
     final ep = ConnectionEndpoints(
       mode: _mode,
@@ -383,6 +565,7 @@ class NodeConnection {
       proxyRunning: up,
       error: error,
       fallbackActive: _fallbackActive,
+      namedNodeDown: _namedNodeDown,
       walletdReplaced: up && replaced,
     );
     if (up) _hadProxy = true;
@@ -415,96 +598,71 @@ class NodeConnection {
     unawaited(connect(useTestnet: _useTestnet));
   }
 
-  /// User switches to built-in local node.
-  Future<ConnectionEndpoints> switchToLocal({bool useTestnet = false}) async {
-    _mode = ConnectionMode.local;
+  /// Saves [choice] and connects with it.
+  Future<ConnectionEndpoints> setNodeChoice(
+    NodeChoice choice, {
+    bool useTestnet = false,
+  }) async {
+    if (choice.kind == NodeChoiceKind.named) {
+      return switchToRemote(
+        host: choice.host!,
+        port: choice.port,
+        useTestnet: useTestnet,
+      );
+    }
+    final own = choice.kind == NodeChoiceKind.ownNode;
+    if (own && isPhone) return _rejected('Phones use a remote node');
+    _mode = own ? ConnectionMode.local : ConnectionMode.remote;
+    if (!own) _remoteKind = NodeChoiceKind.automatic;
     _fallbackActive = false;
+    await markNodeQuestionAnswered();
     await _savePreferences();
     return connect(useTestnet: useTestnet);
   }
 
-  /// User switches to a remote seed node (still prefers local proxy).
+  ConnectionEndpoints _rejected(String error) => ConnectionEndpoints(
+    mode: ConnectionMode.remote,
+    walletHost: '127.0.0.1',
+    walletPort: daemonManager.walletdPort,
+    chainHost: _remoteHost,
+    chainPort: _remotePort,
+    proxyRunning: false,
+    error: error,
+  );
+
+  /// The node a typed `host` or `host:port` names, or null when the address is
+  /// malformed or blocked (SSRF guard, ADV-01).
+  static NodeChoice? parseNodeAddress(String input, {required int port}) {
+    var host = input.trim();
+    var number = port;
+    if (host.contains(':') && !host.startsWith('[')) {
+      final parts = host.split(':');
+      if (parts.length != 2) return null;
+      host = parts.first.trim();
+      number = int.tryParse(parts.last.trim()) ?? 0;
+    }
+    if (number < 1 || number > 65535 || !_isValidRemoteHost(host)) return null;
+    return NodeChoice.named(host, number);
+  }
+
+  /// User switches to built-in local node.
+  Future<ConnectionEndpoints> switchToLocal({bool useTestnet = false}) =>
+      setNodeChoice(const NodeChoice.ownNode(), useTestnet: useTestnet);
+
+  /// User names a remote node (still through the wallet service).
   Future<ConnectionEndpoints> switchToRemote({
     required String host,
     int? port,
     bool useTestnet = false,
   }) async {
-    final h = host.trim();
-    if (h.isEmpty) {
-      return ConnectionEndpoints(
-        mode: ConnectionMode.remote,
-        walletHost: '127.0.0.1',
-        walletPort: daemonManager.walletdPort,
-        chainHost: _remoteHost,
-        chainPort: _remotePort,
-        proxyRunning: false,
-        error: 'Remote host is empty',
-      );
-    }
-
-    // Accept "host:port" or bare host — validated to prevent SSRF (ADV-01)
-    String newHost;
-    int newPort = port ?? _remotePort;
-    if (h.contains(':') && !h.startsWith('[')) {
-      final parts = h.split(':');
-      if (parts.length != 2) {
-        return ConnectionEndpoints(
-          mode: ConnectionMode.remote,
-          walletHost: '127.0.0.1',
-          walletPort: daemonManager.walletdPort,
-          chainHost: _remoteHost,
-          chainPort: _remotePort,
-          proxyRunning: false,
-          error: 'Invalid host:port format',
-        );
-      }
-      newHost = parts.first.trim();
-      final parsed = int.tryParse(parts.last.trim());
-      if (parsed == null || parsed < 1 || parsed > 65535) {
-        return ConnectionEndpoints(
-          mode: ConnectionMode.remote,
-          walletHost: '127.0.0.1',
-          walletPort: daemonManager.walletdPort,
-          chainHost: _remoteHost,
-          chainPort: _remotePort,
-          proxyRunning: false,
-          error: 'Invalid port (1-65535)',
-        );
-      }
-      newPort = parsed;
-    } else {
-      newHost = h;
-      if (port != null) {
-        if (port < 1 || port > 65535) {
-          return ConnectionEndpoints(
-            mode: ConnectionMode.remote,
-            walletHost: '127.0.0.1',
-            walletPort: daemonManager.walletdPort,
-            chainHost: _remoteHost,
-            chainPort: _remotePort,
-            proxyRunning: false,
-            error: 'Invalid port (1-65535)',
-          );
-        }
-        newPort = port;
-      }
-    }
-    if (!_isValidRemoteHost(newHost)) {
-      return ConnectionEndpoints(
-        mode: ConnectionMode.remote,
-        walletHost: '127.0.0.1',
-        walletPort: daemonManager.walletdPort,
-        chainHost: _remoteHost,
-        chainPort: _remotePort,
-        proxyRunning: false,
-        error: 'Invalid or blocked host (SSRF guard)',
-      );
-    }
-    _remoteHost = newHost;
-    _remotePort = newPort;
-
+    final node = parseNodeAddress(host, port: port ?? _remotePort);
+    if (node == null) return _rejected('Invalid or blocked node address');
+    _remoteHost = node.host!;
+    _remotePort = node.port!;
+    _remoteKind = NodeChoiceKind.named;
     _mode = ConnectionMode.remote;
     _fallbackActive = false;
+    await markNodeQuestionAnswered();
     await _savePreferences();
     return connect(useTestnet: useTestnet);
   }
@@ -515,6 +673,8 @@ class NodeConnection {
     _networkConfig = config;
     _fallbackActive = false;
     rpcService.updateNetworkConfig(config);
+    // A named node belongs to the network it was named on.
+    _remoteKind = NodeChoiceKind.automatic;
     _remoteHost = _defaultRemoteHost(config);
     _remotePort = _defaultRemotePort(config);
     final prefs = await SharedPreferences.getInstance();
@@ -556,8 +716,12 @@ class NodeConnection {
     return true;
   }
 
+  /// Rebinds the wallet service after the app was suspended.
+  Future<void> resume() => daemonManager.resume();
+
   Future<void> disconnect({bool appExiting = false}) async {
     _connectSeq++;
+    _nodeWatch?.cancel();
     _latestConnect = Future.value(_stopped());
     _last = null;
     await daemonManager.stopAll(appExiting: appExiting);

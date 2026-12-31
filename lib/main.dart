@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:device_preview/device_preview.dart';
 import 'package:flutter/foundation.dart';
@@ -267,6 +268,9 @@ class _FuegoAppState extends State<FuegoApp> with WidgetsBindingObserver {
       }
       _lockedInBackground = true;
     }
+    if (state == AppLifecycleState.resumed) {
+      unawaited(nodeConnection.resume());
+    }
     if (state == AppLifecycleState.resumed && _lockedInBackground) {
       _lockedInBackground = false;
       unawaited(_requireUnlock());
@@ -274,6 +278,12 @@ class _FuegoAppState extends State<FuegoApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.detached) {
       unawaited(stopBackend());
     }
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    await stopBackend();
+    return AppExitResponse.exit;
   }
 
   /// After a background lock, nothing wallet-related may show until the PIN is
