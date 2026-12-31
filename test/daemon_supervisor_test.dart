@@ -87,16 +87,15 @@ DaemonManager _manager(
   FakeService service, {
   bool isPhone = false,
   Duration monitorInterval = const Duration(milliseconds: 20),
-}) =>
-    DaemonManager(
-      config: _net,
-      service: service,
-      dataDir: () async => '/data',
-      swapConfig: () async => '/no/swap_config.json',
-      isPhone: isPhone,
-      restartDelays: const [Duration(milliseconds: 10)],
-      monitorInterval: monitorInterval,
-    )..swapdPort = 1;
+}) => DaemonManager(
+  config: _net,
+  service: service,
+  dataDir: () async => '/data',
+  swapConfig: () async => '/no/swap_config.json',
+  isPhone: isPhone,
+  restartDelays: const [Duration(milliseconds: 10)],
+  monitorInterval: monitorInterval,
+)..swapdPort = 1;
 
 NodeCandidate _node(
   String host, {
@@ -372,7 +371,7 @@ void main() {
       await nodes.disconnect();
     });
 
-    test('a named node that stops answering is reported, not replaced', () async {
+    test('a named node that goes quiet is reported, not replaced', () async {
       final nodes = connection(host: 'mine');
       await nodes.connect();
       reachable['mine'] = false;

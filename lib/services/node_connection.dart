@@ -321,9 +321,7 @@ class NodeConnection {
       final isSeed = _seedCandidates(
         includeSaved: false,
       ).any((c) => c.host == _remoteHost && c.port == _remotePort);
-      _remoteKind = isSeed
-          ? NodeChoiceKind.automatic
-          : NodeChoiceKind.named;
+      _remoteKind = isSeed ? NodeChoiceKind.automatic : NodeChoiceKind.named;
     }
 
     _needsNodeQuestion =
@@ -495,10 +493,7 @@ class NodeConnection {
 
   Future<void> _moveToAnotherNode() async {
     final seq = _connectSeq;
-    final best = pickAutomatic(
-      await candidates(),
-      network: _network,
-    )?.node;
+    final best = pickAutomatic(await candidates(), network: _network)?.node;
     if (seq != _connectSeq || best == null) return;
     if (best.host == _activeHost && best.port == _activePort) return;
     await connect(useTestnet: _useTestnet);

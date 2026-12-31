@@ -470,8 +470,7 @@ class DaemonManager {
 
   void _scheduleRestart(int generation) {
     if (generation != _generation) return;
-    final delay =
-        restartDelays[min(_restartAttempt, restartDelays.length - 1)];
+    final delay = restartDelays[min(_restartAttempt, restartDelays.length - 1)];
     // Rebinding keeps the node and the open wallet; try it once first.
     final rebind = _started && _restartAttempt == 0;
     _restartAttempt++;
@@ -611,7 +610,10 @@ class DaemonManager {
 
   /// Starts xfg-swapd only, against the node of the last [startAll]. walletd
   /// and the node mode are left as they are.
-  Future<String?> startSwapdOnly({String? configPath, bool useTestnet = false}) {
+  Future<String?> startSwapdOnly({
+    String? configPath,
+    bool useTestnet = false,
+  }) {
     final generation = _generation;
     return _serialized(() async {
       if (generation != _generation) return _superseded;
@@ -764,10 +766,7 @@ class DaemonManager {
       return;
     }
     await _stopSwapdProcess();
-    await _launchSwapd(
-      configPath: launch.configPath,
-      generation: generation,
-    );
+    await _launchSwapd(configPath: launch.configPath, generation: generation);
   }
 
   // ── Stop all daemons ─────────────────────────────────────────────
