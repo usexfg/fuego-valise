@@ -32,9 +32,17 @@ runs:
           # An index update makes brew upgrade preinstalled tools, and Intel has
           # no new bottles: cmake alone then takes 30 minutes to compile.
           export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
-          for f in boost openssl icu4c jsoncpp cmake ninja; do
+          for f in openssl jsoncpp cmake ninja; do
             brew list --versions "$f" >/dev/null || brew install "$f"
           done
+          if [ "$(uname -m)" = "x86_64" ]; then
+            # Plain install would also rebuild the preinstalled cmake, xz, lz4
+            # and zstd from source, which these two do not need.
+            brew install --ignore-dependencies icu4c@79
+            brew install --ignore-dependencies boost
+          else
+            brew install boost icu4c
+          fi
         elif [ "$RUNNER_OS" = "Windows" ]; then
           :
         else
@@ -103,6 +111,8 @@ runs:
         # time; shipped daemons would then die with SIGILL on CPUs older than the runner.
         portable_cmake() { env -u CI -u GITHUB_ACTIONS -u GITHUB_REF -u GITHUB_RUN_ID cmake "$@"; }
         if [ "$RUNNER_OS" = "macOS" ]; then
+          # Intel Homebrew lives in /usr/local, which the SDK build does not search.
+          export CPATH="$(brew --prefix)/include" LIBRARY_PATH="$(brew --prefix)/lib"
           portable_cmake -S fuego-suite -B fuego-suite/build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES="$(uname -m)" -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0
         elif [ "$RUNNER_OS" = "Windows" ]; then
