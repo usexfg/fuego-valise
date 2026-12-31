@@ -29,3 +29,10 @@ Not covered: Hearth pool trades stay available on phones (they use the wallet se
 | 4 | A tap outside no longer answers the desktop node question | DONE |
 | 5 | Phones poll neither `list_swaps` nor xfg-swapd health | DONE |
 | 6 | View-only line on the phone history and empty lists | DONE |
+
+| Sign-off | Result |
+|----------|--------|
+| Build compiles | Analyze job green on 69f857d (run 52901037193); platform builds cancelled, not run |
+| Tests pass | 264 passed, 0 format changes |
+| Mutation check | Review fixes 1 and 2 broken on purpose (run 52900326331): one test failed for each, then reverted. The summary counts 3 failures; the log names only those 2 |
+| All tasks done | yes |
