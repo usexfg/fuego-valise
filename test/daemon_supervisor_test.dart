@@ -133,11 +133,8 @@ void main() {
       mode: host == null ? null : ConnectionMode.remote,
       remoteHost: host,
       nodeCheckInterval: const Duration(milliseconds: 10),
-      probe: (h, p) async => _node(
-        h,
-        ms: h == 'seed-a' ? 5 : 50,
-        reachable: reachable[h] ?? true,
-      ),
+      probe: (h, p) async =>
+          _node(h, ms: h == 'seed-a' ? 5 : 50, reachable: reachable[h] ?? true),
     );
   }
 

@@ -408,9 +408,8 @@ class NodeConnection {
   }
 
   /// Each known node with its reachability, height and response time.
-  Future<List<NodeCandidate>> candidates() => Future.wait(
-    _seedCandidates().map((c) => _probe(c.host, c.port)),
-  );
+  Future<List<NodeCandidate>> candidates() =>
+      Future.wait(_seedCandidates().map((c) => _probe(c.host, c.port)));
 
   /// The fastest node on [network] whose height is within 5 blocks of the
   /// median answer, so one false height cannot exclude the honest nodes. With
