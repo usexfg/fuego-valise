@@ -13,37 +13,40 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 pub const SWAPD_RPC_PORT: u16 = 18902;
+const STOP_GRACE: Duration = Duration::from_secs(10);
 
 pub struct SwapdProcess {
     child: Child,
 }
 
 fn find_swapd_binary() -> Option<PathBuf> {
-    if let Ok(b) = std::env::var("XFG_SWAPD_BIN") {
+    if let Some(b) = std::env::var_os("XFG_SWAPD_BIN") {
         let p = PathBuf::from(b);
         if p.exists() {
             return Some(p);
         }
     }
-    // Sibling of the current executable (bundle layout).
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sibling = dir.join("xfg-swapd");
-            if sibling.exists() {
-                return Some(sibling);
-            }
-        }
-    }
-    // PATH.
-    if let Ok(path) = std::env::var("PATH") {
-        for dir in path.split(':') {
-            let p = PathBuf::from(dir).join("xfg-swapd");
-            if p.is_file() {
-                return Some(p);
-            }
-        }
-    }
-    None
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(PathBuf::from));
+    find_swapd_in(exe_dir, std::env::var_os("PATH"))
+}
+
+/// The bundle directory first, then every `PATH` entry.
+fn find_swapd_in(
+    exe_dir: Option<PathBuf>,
+    path: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let name = format!("xfg-swapd{}", std::env::consts::EXE_SUFFIX);
+    let on_path = path
+        .iter()
+        .flat_map(std::env::split_paths)
+        .collect::<Vec<_>>();
+    exe_dir
+        .into_iter()
+        .chain(on_path)
+        .map(|dir| dir.join(&name))
+        .find(|candidate| candidate.is_file())
 }
 
 /// Locate the swap config written by the GUI (SwapConfigService), or a
@@ -126,13 +129,17 @@ impl SwapdProcess {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        crate::fuegod::detach_from_terminal_signals(&mut cmd);
 
-        let child = cmd.spawn().map_err(|e| format!("spawn xfg-swapd: {e}"))?;
+        let mut child = cmd.spawn().map_err(|e| format!("spawn xfg-swapd: {e}"))?;
+        let tail = crate::fuegod::LogTail::default();
+        crate::fuegod::drain_async(child.stdout.take(), "swapd:out", tail.clone());
+        crate::fuegod::drain_async(child.stderr.take(), "swapd:err", tail);
         Ok(Self { child })
     }
 
     /// Wait for the swap daemon to answer on its RPC port.
-    pub async fn wait_ready(&self, timeout: Duration) -> bool {
+    pub async fn wait_ready(timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             if swapd_healthy(SWAPD_RPC_PORT).await {
@@ -144,14 +151,33 @@ impl SwapdProcess {
     }
 
     pub fn stop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        crate::fuegod::stop_child(&mut self.child, STOP_GRACE);
     }
 }
 
 impl Drop for SwapdProcess {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swapd_is_found_with_the_platform_suffix_and_path_separator() {
+        let empty = tempfile::tempdir().unwrap();
+        let bin = tempfile::tempdir().unwrap();
+        let expected = bin
+            .path()
+            .join(format!("xfg-swapd{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&expected, b"").unwrap();
+        let path = std::env::join_paths([empty.path(), bin.path()]).unwrap();
+        assert_eq!(find_swapd_in(None, Some(path)), Some(expected.clone()));
+        assert_eq!(
+            find_swapd_in(Some(bin.path().into()), None),
+            Some(expected)
+        );
     }
 }

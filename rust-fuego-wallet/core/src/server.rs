@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+use crate::supervisor::{NodeStatus, Phase};
 use crate::wallet_service::WalletService;
 use crate::wallet_slot::WalletSlot;
 use fuego_sdk::chain::{BitcoinChain, ChainSpv, ChainType, EvmChain, PaymentProof};
@@ -23,6 +24,7 @@ pub struct AppState {
     /// process — that is the pre-token behaviour and is not a safe default on
     /// a shared host, but it keeps a bare `fuego_walletd serve` usable.
     pub auth_token: Option<Arc<str>>,
+    pub node: Arc<NodeStatus>,
 }
 
 /// Error for wallet methods called while no wallet is open (walletd started with
@@ -1068,6 +1070,8 @@ async fn status_handler(
     .into_response()
 }
 
+const HEALTH_PART_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(500);
+
 async fn health_check(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
@@ -1080,34 +1084,43 @@ async fn health_check(
     // included when the caller presents the token — otherwise any local
     // process, and on Android any app with INTERNET, could read them.
     let authorized = require_token(&state, &headers).is_none();
-    let client = reqwest::Client::new();
-    let fuegod_ok = client.get(format!("{}/getinfo", state.fuegod_url))
-        .send().await
-        .map(|r| r.status().is_success())
-        .unwrap_or(false);
+    let (phase, node) = state.node.report(authorized);
+    let fuegod_ok = matches!(phase, Phase::Syncing | Phase::Ready);
 
-    let (wallet_json, scanned) = match state.slot.current().await {
-        Some(wallet) => {
-            let wallet = wallet.lock().await;
-            let status = wallet.sync_status();
-            (
-                serde_json::json!({
-                    "address": wallet.address().await,
-                    "balance": wallet.balance().await,
-                    "height": status.current_height,
-                    "syncing": status.is_syncing,
-                }),
-                serde_json::json!(wallet.height().await),
-            )
-        }
-        None => (serde_json::Value::Null, serde_json::Value::Null),
-    };
+    // Liveness must not wait on a busy wallet or a hung swap daemon.
+    let wallet = tokio::time::timeout(HEALTH_PART_TIMEOUT, async {
+        let wallet = state.slot.current().await?;
+        let wallet = wallet.lock().await;
+        let status = wallet.sync_status();
+        Some((
+            serde_json::json!({
+                "address": wallet.address().await,
+                "balance": wallet.balance().await,
+                "height": status.current_height,
+                "syncing": status.is_syncing,
+            }),
+            serde_json::json!(wallet.height().await),
+        ))
+    })
+    .await
+    .ok()
+    .flatten();
+    let (wallet_json, scanned) = wallet.unwrap_or_default();
+    let swap = tokio::time::timeout(
+        HEALTH_PART_TIMEOUT,
+        crate::swapd::swapd_healthy(crate::swapd::SWAPD_RPC_PORT),
+    )
+    .await
+    .unwrap_or(false);
 
     Json(serde_json::json!({
         "status": if fuegod_ok { "ok" } else { "degraded" },
+        "contract": 1,
+        "phase": phase,
+        "node": node,
         "fuego": fuegod_ok,
         "daemon": fuegod_ok,
-        "swap": crate::swapd::swapd_healthy(crate::swapd::SWAPD_RPC_PORT).await,
+        "swap": swap,
         "wallet": if authorized { wallet_json } else { serde_json::Value::Null },
         "scanned_height": if authorized { scanned } else { serde_json::Value::Null },
     }))
@@ -1318,17 +1331,10 @@ async fn verify_payment_handler(
 }
 
 pub async fn run_server(
-    slot: Arc<WalletSlot>,
-    fuegod_url: &str,
-    bind_addr: &str,
-    auth_token: Option<String>,
+    state: Arc<AppState>,
+    listener: tokio::net::TcpListener,
+    shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> Result<(), String> {
-    let state = Arc::new(AppState {
-        slot,
-        fuegod_url: fuegod_url.to_string(),
-        auth_token: auth_token.map(Arc::from),
-    });
-
     let cors = tower_http::cors::CorsLayer::new()
         .allow_origin([
             "http://localhost:18189".parse().unwrap(),
@@ -1375,15 +1381,10 @@ pub async fn run_server(
         .layer(cors)
         .with_state(state);
 
-    let listener = tokio::net::TcpListener::bind(bind_addr).await
-        .map_err(|e| format!("bind {}: {}", bind_addr, e))?;
-
-    log::info!("fuego-wallet listening on {}", bind_addr);
-
-    axum::serve(listener, app).await
-        .map_err(|e| format!("server: {}", e))?;
-
-    Ok(())
+    axum::serve(listener, app)
+        .with_graceful_shutdown(shutdown)
+        .await
+        .map_err(|e| format!("server: {}", e))
 }
 
 #[cfg(test)]
@@ -1469,6 +1470,7 @@ mod dispatch_tests {
             slot: Arc::new(WalletSlot::new(dir, "http://127.0.0.1:1", false)),
             fuegod_url: "http://127.0.0.1:1".to_string(),
             auth_token: Some(Arc::from("correct-token")),
+            node: Arc::new(NodeStatus::new(crate::supervisor::Mode::Local, 1)),
         };
 
         assert!(require_token(&state, &auth_headers("Bearer correct-token")).is_none());
@@ -1477,7 +1479,7 @@ mod dispatch_tests {
         assert!(require_token(&state, &axum::http::HeaderMap::new()).is_some());
 
         let open = AppState { auth_token: None, ..state };
-        assert!(require_token(&open, &axum::http::HeaderMap::new()).is_none());
+        assert!(require_token(&open, &axum::http::HeaderMap::new()).is_some());
         drop(svc);
     }
 

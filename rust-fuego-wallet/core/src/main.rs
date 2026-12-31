@@ -8,6 +8,7 @@ mod keystore;
 mod release;
 mod scanner;
 mod server;
+mod supervisor;
 mod swapd;
 mod wallet_service;
 mod wallet_slot;
@@ -17,6 +18,11 @@ use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use crate::wallet_slot::WalletSlot;
+use supervisor::{LocalConfig, Mode, NodeStatus, Supervisor};
+use tokio::sync::watch;
+
+pub const DEFAULT_P2P_PORT: u16 = 10808;
+const SERVER_DRAIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 fn default_wallet_dir() -> PathBuf {
     directories::ProjectDirs::from("org", "usexfg", "fuego-wallet")
@@ -72,6 +78,14 @@ enum Commands {
         /// Path to a file containing the bearer token for walletd HTTP auth.
         #[arg(long)]
         auth_token_file: Option<PathBuf>,
+
+        /// Port the local node listens on for peers.
+        #[arg(long, default_value_t = DEFAULT_P2P_PORT)]
+        p2p_port: u16,
+
+        /// Stop, with the local node, when stdin reaches end of file.
+        #[arg(long)]
+        exit_with_parent: bool,
     },
     Status,
 }
@@ -111,6 +125,97 @@ fn load_or_create_seed(wallet_dir: &PathBuf) -> Result<[u8; 32], Box<dyn std::er
     Ok(seed)
 }
 
+/// Turns true on the first request to stop: a signal, a Windows console event,
+/// or end of file on stdin with `--exit-with-parent`.
+fn stop_requests(
+    exit_with_parent: bool,
+) -> std::io::Result<(Arc<watch::Sender<bool>>, watch::Receiver<bool>)> {
+    let (tx, rx) = watch::channel(false);
+    let tx = Arc::new(tx);
+    listen_for_signals(&tx)?;
+    if exit_with_parent {
+        let tx = Arc::clone(&tx);
+        // A plain thread: a blocked read must not keep the runtime from exiting.
+        std::thread::spawn(move || {
+            let _ = std::io::copy(&mut std::io::stdin().lock(), &mut std::io::sink());
+            log::info!("parent closed stdin; stopping");
+            let _ = tx.send(true);
+        });
+    }
+    Ok((tx, rx))
+}
+
+macro_rules! stop_on {
+    ($tx:expr, $($stream:expr),+) => {$({
+        let mut stream = $stream;
+        let tx = Arc::clone($tx);
+        tokio::spawn(async move {
+            while stream.recv().await.is_some() {
+                log::info!("stop requested");
+                let _ = tx.send(true);
+            }
+        });
+    })+};
+}
+
+#[cfg(unix)]
+fn listen_for_signals(tx: &Arc<watch::Sender<bool>>) -> std::io::Result<()> {
+    use tokio::signal::unix::{signal, SignalKind};
+    stop_on!(
+        tx,
+        signal(SignalKind::terminate())?,
+        signal(SignalKind::interrupt())?
+    );
+    Ok(())
+}
+
+#[cfg(windows)]
+fn listen_for_signals(tx: &Arc<watch::Sender<bool>>) -> std::io::Result<()> {
+    use tokio::signal::windows;
+    stop_on!(
+        tx,
+        windows::ctrl_c()?,
+        windows::ctrl_break()?,
+        windows::ctrl_close()?,
+        windows::ctrl_logoff()?,
+        windows::ctrl_shutdown()?
+    );
+    Ok(())
+}
+
+/// Starts xfg-swapd once the node first answers, and stops it with walletd.
+async fn run_swapd(
+    config: PathBuf,
+    host: String,
+    port: u16,
+    testnet: bool,
+    node: Arc<NodeStatus>,
+    mut stop: watch::Receiver<bool>,
+) {
+    while !node.answers() {
+        tokio::select! {
+            _ = stop.wait_for(|s| *s) => return,
+            _ = tokio::time::sleep(std::time::Duration::from_secs(1)) => {}
+        }
+    }
+    let process = match swapd::SwapdProcess::start(&config, &host, port, testnet) {
+        Ok(process) => process,
+        Err(e) => return log::warn!("xfg-swapd not started: {}", e),
+    };
+    tokio::select! {
+        _ = stop.wait_for(|s| *s) => {}
+        ready = swapd::SwapdProcess::wait_ready(std::time::Duration::from_secs(15)) => {
+            if ready {
+                log::info!("xfg-swapd started, rpc {}", swapd::SWAPD_RPC_PORT);
+            } else {
+                log::warn!("xfg-swapd did not become ready within 15s");
+            }
+            let _ = stop.wait_for(|s| *s).await;
+        }
+    }
+    let _ = tokio::task::spawn_blocking(move || drop(process)).await;
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -120,29 +225,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&wallet_dir)?;
 
     match cli.command.unwrap_or(Commands::Status) {
-        Commands::Serve { daemon_host, daemon_port, testnet, local, swapd_config, no_swapd, await_wallet, auth_token_file } => {
-            let (actual_host, actual_port, _daemon_guard) = if local {
-                log::info!("--local: starting embedded fuegod...");
-                let data_dir = wallet_dir.join("fuegod");
-                let mut daemon = fuegod::DaemonProcess::new(daemon_port);
-                match daemon.start(testnet, data_dir.to_str().unwrap_or("fuegod")).await {
-                    Ok(url) => {
-                        log::info!("Embedded fuegod ready at {}", url);
-                        ("127.0.0.1".to_string(), daemon_port, Some(daemon))
-                    }
-                    Err(e) => {
-                        // Local chain unavailable (e.g. corrupt DB mid-resync):
-                        // stay up on the remote seed so the wallet keeps working.
-                        log::warn!("Embedded fuegod unavailable: {} — falling back to remote {}:{}",
-                            e, daemon_host, daemon_port);
-                        (daemon_host.clone(), daemon_port, None)
-                    }
-                }
-            } else {
-                (daemon_host.clone(), daemon_port, None)
+        Commands::Serve { daemon_host, daemon_port, testnet, local, swapd_config, no_swapd, await_wallet, auth_token_file, p2p_port, exit_with_parent } => {
+            let auth_token = match &auth_token_file {
+                Some(p) => Some(read_auth_token_file(p)?),
+                None => None,
             };
+            let auth_token = auth_token.ok_or(
+                "auth token required: pass --auth-token-file. refusing to serve unauthenticated",
+            )?;
+            // Signals are caught before anything is started that they must stop.
+            let (request_stop, stop) = stop_requests(exit_with_parent)?;
+            // Bound before the node is touched: a second walletd on this port
+            // fails here and leaves the running node alone.
+            let bind = format!("{}:{}", cli.host, cli.port);
+            let listener = tokio::net::TcpListener::bind(&bind)
+                .await
+                .map_err(|e| format!("bind {}: {}", bind, e))?;
 
+            let supervisor = local.then(|| {
+                Supervisor::prepare(
+                    LocalConfig {
+                        data_dir: wallet_dir.join("fuegod"),
+                        rpc_port: daemon_port,
+                        p2p_port,
+                        testnet,
+                    },
+                    &[cli.port, swapd::SWAPD_RPC_PORT],
+                )
+            });
+            let (actual_host, actual_port, mode) = match &supervisor {
+                Some(s) => ("127.0.0.1".to_string(), s.rpc_port(), Mode::Local),
+                None => (daemon_host.clone(), daemon_port, Mode::Remote),
+            };
             let daemon_url = format!("http://{}:{}", actual_host, actual_port);
+            let node = Arc::new(NodeStatus::new(mode, actual_port));
 
             // 2. Wallet. Its state lives in the wallet dir root for the headless
             // --seed / master_seed.bin wallet (as before), under wallets/<id>/ otherwise.
@@ -182,49 +298,57 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
 
-            // 2.5 Launch xfg-swapd when a swap config is available (unified
-            // launcher; the GUI's Swap Settings screen writes the same config
-            // path, so both flows interoperate).
-            let mut _swapd_guard: Option<swapd::SwapdProcess> = None;
-            if !no_swapd {
-                let config = match &swapd_config {
-                    Some(p) => Some(p.clone()),
-                    None => swapd::find_swap_config(&wallet_dir),
-                };
-                match config {
-                    Some(cfg) => match swapd::SwapdProcess::start(&cfg, &actual_host, daemon_port, testnet) {
-                        Ok(proc) => {
-                            let ready = proc.wait_ready(std::time::Duration::from_secs(15)).await;
-                            if ready {
-                                log::info!(
-                                    "xfg-swapd started (config {}, rpc {})",
-                                    cfg.display(),
-                                    swapd::SWAPD_RPC_PORT
-                                );
-                            } else {
-                                log::warn!(
-                                    "xfg-swapd did not become ready within 15s (config {})",
-                                    cfg.display()
-                                );
-                            }
-                            _swapd_guard = Some(proc);
-                        }
-                        Err(e) => log::warn!("xfg-swapd not started: {}", e),
-                    },
-                    None => log::debug!("no swap config found; xfg-swapd not launched"),
-                }
-            }
-
-            // 4. Start Axum server
-            let auth_token = match &auth_token_file {
-                Some(p) => Some(read_auth_token_file(p)?),
-                None => None,
+            let swapd_config = (!no_swapd)
+                .then(|| swapd_config.or_else(|| swapd::find_swap_config(&wallet_dir)))
+                .flatten();
+            let swapd_task = swapd_config.map(|config| {
+                tokio::spawn(run_swapd(
+                    config,
+                    actual_host.clone(),
+                    actual_port,
+                    testnet,
+                    Arc::clone(&node),
+                    stop.clone(),
+                ))
+            });
+            let node_task = match supervisor {
+                Some(s) => tokio::spawn(s.run(Arc::clone(&node), stop.clone())),
+                None => tokio::spawn(supervisor::watch_remote(
+                    daemon_url.clone(),
+                    Arc::clone(&node),
+                    stop.clone(),
+                )),
             };
-            let auth_token = auth_token.ok_or(
-                "auth token required: pass --auth-token-file. refusing to serve unauthenticated",
-            )?;
-            let bind = format!("{}:{}", cli.host, cli.port);
-            server::run_server(slot, &daemon_url, &bind, Some(auth_token)).await?;
+
+            let state = Arc::new(server::AppState {
+                slot,
+                fuegod_url: daemon_url,
+                auth_token: Some(auth_token.into()),
+                node: Arc::clone(&node),
+            });
+            let (close_server, server_closed) = tokio::sync::oneshot::channel::<()>();
+            let mut server = tokio::spawn(server::run_server(state, listener, async {
+                let _ = server_closed.await;
+            }));
+
+            let mut stop_wanted = stop.clone();
+            // The server only ends early on failure; the node must still stop.
+            let server_failure = tokio::select! {
+                _ = stop_wanted.wait_for(|s| *s) => None,
+                served = &mut server => Some(format!("server ended: {:?}", served)),
+            };
+            let _ = request_stop.send(true);
+            // /health keeps answering `stopping` while the daemons save.
+            node.set_stopping();
+            if let Some(task) = swapd_task {
+                let _ = task.await;
+            }
+            let _ = node_task.await;
+            if let Some(failure) = server_failure {
+                return Err(failure.into());
+            }
+            let _ = close_server.send(());
+            let _ = tokio::time::timeout(SERVER_DRAIN, server).await;
         }
 
         Commands::Status => {
