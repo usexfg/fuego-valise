@@ -58,7 +58,7 @@ jobs:
           exit $EXIT
 
       - name: Check formatting
-        run: dart format --set-exit-if-changed lib/ test/
+        run: dart format --set-exit-if-changed lib/ test/ || { git diff -U2; exit 1; }
 
       - name: Chain registry is in sync with chains.yaml
         run: |
