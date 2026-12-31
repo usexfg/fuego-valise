@@ -8,7 +8,11 @@ permissions:
 
 jobs:
   windows-stop:
-    name: Windows stop loop
+    name: Windows stop loop (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [unfixed, fixed]
     runs-on: windows-latest
     timeout-minutes: 150
     env:
@@ -19,17 +23,29 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Pin the unfixed suite
+        if: matrix.suite == 'unfixed'
+        shell: bash
+        run: |
+          git update-index --cacheinfo 160000,3afe5ebfcdef3afa684b179349ecf19e77278345,fuego-suite
+          git -c user.name=fuego-agent -c user.email=agent@local commit -qm "unfixed pin"
+          git submodule update --init --recursive
+
       - uses: dtolnay/rust-toolchain@v1
         with: { toolchain: stable }
 
       - name: Build backends
         uses: ./.github/actions/build-desktop-backends
 
+      - name: Suite under test
+        shell: bash
+        run: git rev-parse HEAD:fuego-suite
+
       - name: Stop loop
         timeout-minutes: 90
         run: python scripts/diag_stop_loop.py backends/fuegod.exe
         env:
-          ROUNDS: "4"
+          ROUNDS: "7"
 
       - name: Lifecycle smoke S1 S2 S7
         if: always()

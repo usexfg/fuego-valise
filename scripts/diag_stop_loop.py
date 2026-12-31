@@ -39,7 +39,29 @@ def show(path, lines):
         print("    " + line[:200])
 
 
+def cpu_seconds(proc):
+    t = [ctypes.c_ulonglong() for _ in range(4)]
+    k32.GetProcessTimes(wintypes.HANDLE(int(proc._handle)), *[ctypes.byref(x) for x in t])
+    return (t[2].value + t[3].value) / 1e7
+
+
+def cdb(proc, command):
+    r = subprocess.run([CDB, "-pv", "-p", str(proc.pid), "-c", command + "; qd"],
+                       capture_output=True, text=True, errors="replace", timeout=600)
+    return r.stdout.splitlines()
+
+
+dumped = 0
+
+
 def evidence(proc, port, out, tag):
+    global dumped
+    before = cpu_seconds(proc)
+    time.sleep(5)
+    print("  cpu used in 5 s after the hang: %.1f s" % (cpu_seconds(proc) - before))
+    dumped += 1
+    if dumped > 2:
+        return
     print("::group::HANG %s" % tag)
     print("  rpc now:", http(port, "/getinfo"))
     text = open(out, errors="replace").read()
@@ -50,10 +72,12 @@ def evidence(proc, port, out, tag):
         print("  mark %-28s %d" % (mark, text.count(mark)))
     show(out, 45)
     if os.path.exists(CDB):
-        r = subprocess.run([CDB, "-pv", "-p", str(proc.pid), "-c", "~*kn 25; qd"],
-                           capture_output=True, text=True, timeout=600)
-        keep = [l for l in r.stdout.splitlines() if l[:1] in " .#0123456789" and "ModLoad" not in l]
-        print("\n".join(keep[-400:]))
+        found = cdb(proc, '.foreach (a {s -[1]a 0 L?0x7fffffffffff "Accept failed: "}) {da ${a}}')
+        hits = [l.split('"', 1)[1] for l in found if '"Accept failed: ' in l]
+        for text in sorted(set(hits)):
+            print('  memory: "%s  (x%d)' % (text, hits.count(text)))
+        stack = cdb(proc, "~0kn 20")
+        print("\n".join([l for l in stack if "ntdll!" in l or "fuegod" in l or "KERNEL" in l][-20:]))
     else:
         print("  no cdb")
     print("::endgroup::", flush=True)
