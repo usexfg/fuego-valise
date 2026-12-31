@@ -43,7 +43,8 @@ struct Service {
     state: Arc<AppState>,
     token: Arc<str>,
     port: u16,
-    server: JoinHandle<()>,
+    /// `None` after a rebind that failed.
+    server: Option<JoinHandle<()>>,
     stop: watch::Sender<bool>,
     node: JoinHandle<Stopped>,
 }
@@ -181,7 +182,7 @@ fn launch(config_json: &str) -> Result<Service, String> {
         auth_token: Some(Arc::clone(&token)),
         node: status,
     });
-    let server = serve(&runtime, Arc::clone(&state), listener);
+    let server = Some(serve(&runtime, Arc::clone(&state), listener));
     Ok(Service {
         runtime,
         state,
@@ -234,11 +235,13 @@ pub fn relisten() -> Value {
     let Instance::Running(service) = &mut *instance else {
         return failure("not running");
     };
-    service.server.abort();
-    let old = &mut service.server;
+    let old = service.server.take();
     let port = service.port;
     let listener = service.runtime.block_on(async {
-        let _ = old.await;
+        if let Some(old) = old {
+            old.abort();
+            let _ = old.await;
+        }
         match bind(port).await {
             Ok(listener) => Ok(listener),
             Err(_) => bind(0).await,
@@ -252,7 +255,11 @@ pub fn relisten() -> Value {
         return failure("listen");
     };
     service.port = address.port();
-    service.server = serve(&service.runtime, Arc::clone(&service.state), listener);
+    service.server = Some(serve(
+        &service.runtime,
+        Arc::clone(&service.state),
+        listener,
+    ));
     started(service.port, &service.token)
 }
 
@@ -287,7 +294,9 @@ pub fn stop(wait: Duration) -> Value {
     } = *service;
     let deadline = Instant::now() + wait;
     state.node.set_stopping();
-    server.abort();
+    if let Some(server) = server {
+        server.abort();
+    }
     let _ = stop.send(true);
     let node_stopped = runtime.block_on(async {
         state.slot.close().await;
