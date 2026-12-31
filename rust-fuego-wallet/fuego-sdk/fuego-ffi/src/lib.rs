@@ -6,6 +6,47 @@ use std::os::raw::{c_char, c_int};
 use std::ptr;
 use std::slice;
 
+// ── Wallet service (walletd in this process) ──
+//
+// Each returns JSON to be released with `fuego_string_free`, and never unwinds
+// into the caller.
+
+fn service_reply(call: impl FnOnce() -> serde_json::Value) -> *mut c_char {
+    let reply = std::panic::catch_unwind(std::panic::AssertUnwindSafe(call))
+        .unwrap_or_else(|_| serde_json::json!({ "ok": false, "error": "wallet service fault" }));
+    CString::new(reply.to_string())
+        .map(CString::into_raw)
+        .unwrap_or(ptr::null_mut())
+}
+
+/// Starts the wallet service from a JSON config. See `rust_fuego_wallet::embedded`.
+#[no_mangle]
+pub unsafe extern "C" fn fuego_walletd_start(config_json: *const c_char) -> *mut c_char {
+    service_reply(|| {
+        let config = (!config_json.is_null()).then(|| CStr::from_ptr(config_json).to_str());
+        match config {
+            Some(Ok(config)) => rust_fuego_wallet::embedded::start(config),
+            _ => serde_json::json!({ "ok": false, "error": "invalid config" }),
+        }
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn fuego_walletd_status() -> *mut c_char {
+    service_reply(rust_fuego_wallet::embedded::status)
+}
+
+#[no_mangle]
+pub extern "C" fn fuego_walletd_relisten() -> *mut c_char {
+    service_reply(rust_fuego_wallet::embedded::relisten)
+}
+
+/// Blocks for at most about `wait_ms` while fuegod saves.
+#[no_mangle]
+pub extern "C" fn fuego_walletd_stop(wait_ms: u64) -> *mut c_char {
+    service_reply(|| rust_fuego_wallet::embedded::stop(std::time::Duration::from_millis(wait_ms)))
+}
+
 // ── Memory management ──
 
 /// Free a string returned by fuego_ffi functions. Returned strings can carry seeds

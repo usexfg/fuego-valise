@@ -85,6 +85,9 @@ fn is_plain_host(host: &str) -> bool {
 }
 
 pub fn start(config_json: &str) -> Value {
+    // Keeps a logger the host already installed.
+    let _ = env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"))
+        .try_init();
     let mut instance = instance();
     match *instance {
         Instance::Idle => {}

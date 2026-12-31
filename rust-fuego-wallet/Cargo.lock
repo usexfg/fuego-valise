@@ -806,6 +806,7 @@ dependencies = [
  "fuego-vault",
  "hex",
  "rand",
+ "rust_fuego_wallet",
  "serde",
  "serde_json",
 ]
