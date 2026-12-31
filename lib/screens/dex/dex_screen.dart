@@ -913,13 +913,13 @@ class _DexScreenState extends State<DexScreen>
           ),
           if (!context.read<DexCubit>().viewOnly)
             ElevatedButton(
-            onPressed: () => Navigator.pop(dialogContext, 'accept'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.successColor,
-              foregroundColor: Colors.white,
+              onPressed: () => Navigator.pop(dialogContext, 'accept'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.successColor,
+                foregroundColor: Colors.white,
+              ),
+              child: const Text('Accept offer'),
             ),
-            child: const Text('Accept offer'),
-          ),
         ],
       ),
     );
@@ -986,69 +986,16 @@ class _DexScreenState extends State<DexScreen>
           if (context.read<DexCubit>().viewOnly)
             _swapsNeedDesktopNotice()
           else ...[
-          const SizedBox(height: 16),
-          TextField(
-            controller: _amountController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: 'XFG Amount',
-              labelStyle: const TextStyle(color: AppTheme.textSecondary),
-              hintText: '100.00',
-              hintStyle: TextStyle(
-                color: AppTheme.textSecondary.withValues(alpha: 0.5),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderSide: BorderSide(
-                  color: AppTheme.textSecondary.withValues(alpha: 0.3),
-                ),
-              ),
-              focusedBorder: const OutlineInputBorder(
-                borderSide: BorderSide(color: AppTheme.primaryColor),
-              ),
-            ),
-            style: const TextStyle(color: AppTheme.textPrimary),
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _rateController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: InputDecoration(
-              labelText: 'Rate (${state.selectedPair.ticker} per XFG)',
-              labelStyle: const TextStyle(color: AppTheme.textSecondary),
-              hintText: state.price?.ask ?? '0.00',
-              hintStyle: TextStyle(
-                color: AppTheme.textSecondary.withValues(alpha: 0.5),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderSide: BorderSide(
-                  color: AppTheme.textSecondary.withValues(alpha: 0.3),
-                ),
-              ),
-              focusedBorder: const OutlineInputBorder(
-                borderSide: BorderSide(color: AppTheme.primaryColor),
-              ),
-            ),
-            style: const TextStyle(color: AppTheme.textPrimary),
-          ),
-          const SizedBox(height: 12),
-          // Taker key: the funded chain address's private key, used to build the
-          // reserve proof (proof-of-funds) when taking an offer. Never persisted.
-          // Monero is the exception: no private key ever leaves the user's node —
-          // the wallet bridges the proof through monero-wallet-rpc, so only the
-          // user's XMR address is needed here.
-          if (state.selectedChain != ChainTypeSdk.monero)
+            const SizedBox(height: 16),
             TextField(
-              controller: _takerKeyController,
-              obscureText: true,
+              controller: _amountController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: InputDecoration(
-                labelText:
-                    'Your ${state.selectedChain.symbol} private key (for reserve proof)',
+                labelText: 'XFG Amount',
                 labelStyle: const TextStyle(color: AppTheme.textSecondary),
-                hintText: state.selectedChain.isEvm
-                    ? '64-hex ETH key'
-                    : state.selectedChain == ChainTypeSdk.solana
-                    ? 'SOL keypair hex'
-                    : 'WIF private key',
+                hintText: '100.00',
                 hintStyle: TextStyle(
                   color: AppTheme.textSecondary.withValues(alpha: 0.5),
                 ),
@@ -1063,14 +1010,16 @@ class _DexScreenState extends State<DexScreen>
               ),
               style: const TextStyle(color: AppTheme.textPrimary),
             ),
-          if (state.selectedChain == ChainTypeSdk.monero)
+            const SizedBox(height: 12),
             TextField(
-              controller: _xmrAddressController,
+              controller: _rateController,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: InputDecoration(
-                labelText:
-                    'Your XMR address (never leaves your wallet — only a proof is sent)',
+                labelText: 'Rate (${state.selectedPair.ticker} per XFG)',
                 labelStyle: const TextStyle(color: AppTheme.textSecondary),
-                hintText: '4… (primary address)',
+                hintText: state.price?.ask ?? '0.00',
                 hintStyle: TextStyle(
                   color: AppTheme.textSecondary.withValues(alpha: 0.5),
                 ),
@@ -1085,131 +1034,191 @@ class _DexScreenState extends State<DexScreen>
               ),
               style: const TextStyle(color: AppTheme.textPrimary),
             ),
-          const SizedBox(height: 12),
-          if (state.selectedChain.isEvm) _buildErc20Balances(state),
-          const SizedBox(height: 12),
-          // PTLC toggle
-          Semantics(
-            label: 'Require PTLC toggle',
-            child: Container(
-              decoration: BoxDecoration(
-                color: AppTheme.surfaceColor.withValues(alpha: 0.4),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: AppTheme.surfaceColor),
-              ),
-              child: SwitchListTile(
-                title: const Text(
-                  'Require PTLC (no HTLC fallback)',
-                  style: TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
+            const SizedBox(height: 12),
+            // Taker key: the funded chain address's private key, used to build the
+            // reserve proof (proof-of-funds) when taking an offer. Never persisted.
+            // Monero is the exception: no private key ever leaves the user's node —
+            // the wallet bridges the proof through monero-wallet-rpc, so only the
+            // user's XMR address is needed here.
+            if (state.selectedChain != ChainTypeSdk.monero)
+              TextField(
+                controller: _takerKeyController,
+                obscureText: true,
+                decoration: InputDecoration(
+                  labelText:
+                      'Your ${state.selectedChain.symbol} private key (for reserve proof)',
+                  labelStyle: const TextStyle(color: AppTheme.textSecondary),
+                  hintText: state.selectedChain.isEvm
+                      ? '64-hex ETH key'
+                      : state.selectedChain == ChainTypeSdk.solana
+                      ? 'SOL keypair hex'
+                      : 'WIF private key',
+                  hintStyle: TextStyle(
+                    color: AppTheme.textSecondary.withValues(alpha: 0.5),
                   ),
-                ),
-                subtitle: Text(
-                  ChainInfo.isPtlcSupported(state.selectedPair.ticker)
-                      ? 'Enforces per-hop decorrelation + scriptless'
-                      : 'This chain is HTLC-only — will abort if on',
-                  style: const TextStyle(
-                    color: AppTheme.textMuted,
-                    fontSize: 10,
-                  ),
-                ),
-                value: state.requirePtlc,
-                activeThumbColor: AppTheme.primaryColor,
-                onChanged: (v) => context.read<DexCubit>().toggleRequirePtlc(v),
-              ),
-            ),
-          ),
-          if (state.requirePtlc &&
-              !ChainInfo.isPtlcSupported(state.selectedPair.ticker) &&
-              state.selectedPair.ticker != 'XMR' &&
-              state.selectedPair.ticker != 'ZANO')
-            const Padding(
-              padding: EdgeInsets.only(top: 6, left: 4),
-              child: Text(
-                'This chain will abort when Require PTLC is on — turn it off for BRIDGE mode.',
-                style: TextStyle(color: AppTheme.errorColor, fontSize: 10),
-              ),
-            ),
-          if (state.lastPtlcPoint.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8, left: 4, right: 4),
-              child: Row(
-                children: [
-                  const Icon(Icons.key, size: 12, color: AppTheme.textMuted),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      'T: ${state.lastPtlcPoint}  •  ${state.lastLockType}',
-                      style: const TextStyle(
-                        color: AppTheme.textMuted,
-                        fontSize: 9,
-                        fontFamily: 'IBMPlexMono',
-                      ),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                  enabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide(
+                      color: AppTheme.textSecondary.withValues(alpha: 0.3),
                     ),
                   ),
-                ],
+                  focusedBorder: const OutlineInputBorder(
+                    borderSide: BorderSide(color: AppTheme.primaryColor),
+                  ),
+                ),
+                style: const TextStyle(color: AppTheme.textPrimary),
+              ),
+            if (state.selectedChain == ChainTypeSdk.monero)
+              TextField(
+                controller: _xmrAddressController,
+                decoration: InputDecoration(
+                  labelText:
+                      'Your XMR address (never leaves your wallet — only a proof is sent)',
+                  labelStyle: const TextStyle(color: AppTheme.textSecondary),
+                  hintText: '4… (primary address)',
+                  hintStyle: TextStyle(
+                    color: AppTheme.textSecondary.withValues(alpha: 0.5),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide(
+                      color: AppTheme.textSecondary.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  focusedBorder: const OutlineInputBorder(
+                    borderSide: BorderSide(color: AppTheme.primaryColor),
+                  ),
+                ),
+                style: const TextStyle(color: AppTheme.textPrimary),
+              ),
+            const SizedBox(height: 12),
+            if (state.selectedChain.isEvm) _buildErc20Balances(state),
+            const SizedBox(height: 12),
+            // PTLC toggle
+            Semantics(
+              label: 'Require PTLC toggle',
+              child: Container(
+                decoration: BoxDecoration(
+                  color: AppTheme.surfaceColor.withValues(alpha: 0.4),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: AppTheme.surfaceColor),
+                ),
+                child: SwitchListTile(
+                  title: const Text(
+                    'Require PTLC (no HTLC fallback)',
+                    style: TextStyle(
+                      color: AppTheme.textPrimary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  subtitle: Text(
+                    ChainInfo.isPtlcSupported(state.selectedPair.ticker)
+                        ? 'Enforces per-hop decorrelation + scriptless'
+                        : 'This chain is HTLC-only — will abort if on',
+                    style: const TextStyle(
+                      color: AppTheme.textMuted,
+                      fontSize: 10,
+                    ),
+                  ),
+                  value: state.requirePtlc,
+                  activeThumbColor: AppTheme.primaryColor,
+                  onChanged: (v) =>
+                      context.read<DexCubit>().toggleRequirePtlc(v),
+                ),
               ),
             ),
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: state.isLoading ? null : () => _submitOffer(state),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primaryColor,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                  ),
-                  child: state.isLoading
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text(
-                          'POST OFFER',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
+            if (state.requirePtlc &&
+                !ChainInfo.isPtlcSupported(state.selectedPair.ticker) &&
+                state.selectedPair.ticker != 'XMR' &&
+                state.selectedPair.ticker != 'ZANO')
+              const Padding(
+                padding: EdgeInsets.only(top: 6, left: 4),
+                child: Text(
+                  'This chain will abort when Require PTLC is on — turn it off for BRIDGE mode.',
+                  style: TextStyle(color: AppTheme.errorColor, fontSize: 10),
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: ElevatedButton(
-                  onPressed: state.isLoading ? null : () => _requestSwap(state),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.successColor,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                  ),
-                  child: state.isLoading
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
-                        )
-                      : const Text(
-                          'REQUEST SWAP',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
-                          ),
+            if (state.lastPtlcPoint.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8, left: 4, right: 4),
+                child: Row(
+                  children: [
+                    const Icon(Icons.key, size: 12, color: AppTheme.textMuted),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: Text(
+                        'T: ${state.lastPtlcPoint}  •  ${state.lastLockType}',
+                        style: const TextStyle(
+                          color: AppTheme.textMuted,
+                          fontSize: 9,
+                          fontFamily: 'IBMPlexMono',
                         ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
+            const SizedBox(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: state.isLoading
+                        ? null
+                        : () => _submitOffer(state),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primaryColor,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: state.isLoading
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text(
+                            'POST OFFER',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: ElevatedButton(
+                    onPressed: state.isLoading
+                        ? null
+                        : () => _requestSwap(state),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.successColor,
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                    ),
+                    child: state.isLoading
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text(
+                            'REQUEST SWAP',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                  ),
+                ),
+              ],
+            ),
           ],
           const SizedBox(height: 16),
           if (state.price != null) ...[

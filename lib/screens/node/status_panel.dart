@@ -63,10 +63,7 @@ class _StatusPanelState extends State<StatusPanel> {
         content: SingleChildScrollView(
           child: SelectableText(
             text,
-            style: const TextStyle(
-              color: AppTheme.textSecondary,
-              fontSize: 12,
-            ),
+            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
           ),
         ),
         actions: [

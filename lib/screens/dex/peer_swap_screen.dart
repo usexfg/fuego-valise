@@ -210,10 +210,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
               if (viewOnly)
                 const Text(
                   swapsNeedDesktop,
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 13,
-                  ),
+                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
                 )
               else ...[
                 _chainSelector(state),

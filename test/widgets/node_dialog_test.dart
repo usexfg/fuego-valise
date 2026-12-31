@@ -222,10 +222,7 @@ void main() {
       final nodes = FakeNodes(isPhone: false);
       final context = await _host(tester, size);
       await _ask(tester, context, nodes);
-      expect(
-        find.text('Run your own node on this computer?'),
-        findsOneWidget,
-      );
+      expect(find.text('Run your own node on this computer?'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       await tester.tap(find.text('Keep using a remote node'));

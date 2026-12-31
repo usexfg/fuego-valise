@@ -154,10 +154,7 @@ StatusLine _swapLine(StatusInput input, bool ready) {
       StatusLevel.problem,
     );
   }
-  return const StatusLine(
-    'Off. Set up swaps in Settings.',
-    StatusLevel.off,
-  );
+  return const StatusLine('Off. Set up swaps in Settings.', StatusLevel.off);
 }
 
 /// The splash warning. A node that is only slow gets none.

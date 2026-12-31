@@ -105,10 +105,7 @@ void main() {
 
   testWidgets('ready says what works now', (tester) async {
     await _pump(tester, () => _input('ready'));
-    expect(
-      find.text('Wallet: Sending works. Swaps are off.'),
-      findsOneWidget,
-    );
+    expect(find.text('Wallet: Sending works. Swaps are off.'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
   });
 

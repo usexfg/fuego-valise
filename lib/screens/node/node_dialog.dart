@@ -244,10 +244,7 @@ class _NodeDialogState extends State<NodeDialog> {
               children: [
                 const Text(
                   nodePrivacyLine,
-                  style: TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 12,
-                  ),
+                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                 ),
                 if (!widget.nodes.isPhone)
                   _checkbox(
