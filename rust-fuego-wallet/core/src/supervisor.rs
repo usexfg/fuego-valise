@@ -150,6 +150,12 @@ impl NodeStatus {
         });
     }
 
+    /// `restarts` counts every attempt to bring fuegod up that failed: a missing
+    /// binary, a spawn error, or a process that ended.
+    fn failed_attempt(&self) {
+        self.update(|s| s.restarts += 1);
+    }
+
     fn degraded(&self, error: String, retry_in: Duration) {
         log::warn!("{}; retrying in {}s", error, retry_in.as_secs());
         self.update(|s| {
@@ -380,7 +386,6 @@ pub struct Supervisor {
     node: Option<Node>,
     /// A left over node that cannot be adopted and must stop first.
     unwanted: Option<Node>,
-    spawned_before: bool,
     index_quarantined: bool,
 }
 
@@ -408,7 +413,6 @@ impl Supervisor {
             lock,
             node,
             unwanted,
-            spawned_before: false,
             index_quarantined: false,
         }
     }
@@ -477,6 +481,7 @@ impl Supervisor {
                     Ok(node) => self.node = Some(node),
                     Err(error) => {
                         let wait = backoff.next(Duration::ZERO);
+                        status.failed_attempt();
                         status.degraded(error, wait);
                         if stopped_within(stop, wait).await {
                             break;
@@ -508,6 +513,7 @@ impl Supervisor {
                     }
                     let storage_error = !answered && node.output_has_storage_error();
                     self.node = None;
+                    status.failed_attempt();
                     if storage_error
                         && !self.index_quarantined
                         && fuegod::quarantine_blockindexes(
@@ -545,12 +551,10 @@ impl Supervisor {
         })
         .map_err(|e| format!("fuegod could not be started ({})", e.kind()))?;
         write_record(&self.config.data_dir, &node);
-        let restarted = std::mem::replace(&mut self.spawned_before, true);
         status.update(|s| {
             s.phase = Phase::Loading;
             s.running = true;
             s.retry_at = None;
-            s.restarts += u64::from(restarted);
         });
         Ok(node)
     }
