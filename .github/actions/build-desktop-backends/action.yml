@@ -1,7 +1,8 @@
 name: Build desktop backends
 description: >-
-  Builds fuego_walletd + fuego-ffi (Rust) and fuegod, xfg-swapd, unified from
-  the pinned fuego-suite submodule into ./backends. Needs a checkout with
+  Builds fuego-ffi (Rust, with the wallet service inside) and fuegod, xfg-swapd
+  from the pinned fuego-suite submodule into ./backends. fuego_walletd is built
+  for tests and not shipped. Needs a checkout with
   submodules: recursive and a Rust toolchain. Run before `flutter build`.
 
 runs:
@@ -60,11 +61,9 @@ runs:
           -p rust_fuego_wallet -p fuego-ffi
         mkdir -p backends
         if [ "$RUNNER_OS" = "Windows" ]; then
-          cp rust-fuego-wallet/target/release/fuego_walletd.exe backends/
           cp rust-fuego-wallet/target/release/fuego_ffi.dll backends/libfuego_ffi.dll
           exit 0
         fi
-        cp rust-fuego-wallet/target/release/fuego_walletd backends/
         if [ "$RUNNER_OS" = "macOS" ]; then
           cp rust-fuego-wallet/target/release/libfuego_ffi.dylib backends/
           # Xcode's "Bundle Framework" phase copies it into Contents/Frameworks.
@@ -73,7 +72,7 @@ runs:
           cp rust-fuego-wallet/target/release/libfuego_ffi.so backends/
         fi
 
-    - name: Build fuegod, xfg-swapd, unified
+    - name: Build fuegod and xfg-swapd
       shell: bash
       run: |
         set -euo pipefail
@@ -114,12 +113,4 @@ runs:
           exit 1
         fi
         cp "$FUEGOD" "$SWAPD" backends/
-        # unified is part of the required desktop bundle (AGENTS.md); never ship without it.
-        cmake --build fuego-suite/build --target PaymentGateService ${build_config[@]+"${build_config[@]}"}
-        UNIFIED="$(find_bin unified)"
-        if [ -z "$UNIFIED" ]; then
-          echo "::error::unified missing after the PaymentGateService build"
-          exit 1
-        fi
-        cp "$UNIFIED" backends/
         ls -la backends

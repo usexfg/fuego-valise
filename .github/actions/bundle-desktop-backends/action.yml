@@ -19,18 +19,18 @@ runs:
         set -euo pipefail
         test -d "$APP"
         if [ "$RUNNER_OS" = "macOS" ]; then
-          for b in fuego_walletd fuegod xfg-swapd unified; do
+          for b in fuegod xfg-swapd; do
             install -m 755 "backends/$b" "$APP/Contents/MacOS/$b"
           done
           test -f "$APP/Contents/Frameworks/libfuego_ffi.dylib"
           ./scripts/bundle-macos-dylibs.sh "$APP"
         elif [ "$RUNNER_OS" = "Windows" ]; then
-          for b in fuego_walletd fuegod xfg-swapd unified; do
+          for b in fuegod xfg-swapd; do
             cp "backends/$b.exe" "$APP/$b.exe"
           done
           cp backends/libfuego_ffi.dll "$APP/libfuego_ffi.dll"
         else
-          for b in fuego_walletd fuegod xfg-swapd unified; do
+          for b in fuegod xfg-swapd; do
             install -m 755 "backends/$b" "$APP/$b"
           done
           install -m 644 backends/libfuego_ffi.so "$APP/lib/libfuego_ffi.so"

@@ -69,7 +69,7 @@ jobs:
       - name: Enable Android support
         run: flutter config --enable-android
 
-      - name: Build Android natives (fuego-ffi, fuego_walletd)
+      - name: Build Android natives (fuego-ffi)
         uses: ./.github/actions/build-android-natives
 
       - name: Install dependencies

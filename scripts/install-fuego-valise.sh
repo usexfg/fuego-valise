@@ -40,7 +40,7 @@ cp -a "$SRC"/. "$APP_DIR"/
 
 # Artifact downloads lose the executable bit.
 chmod +x "$APP_DIR/fuego-valise"
-for b in fuego_walletd fuegod xfg-swapd unified; do
+for b in fuegod xfg-swapd; do
   if [ -f "$APP_DIR/$b" ]; then
     chmod +x "$APP_DIR/$b"
   fi
