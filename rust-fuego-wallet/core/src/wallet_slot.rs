@@ -56,6 +56,14 @@ pub struct WalletSlot {
     state: Mutex<SlotState>,
 }
 
+/// The 32 byte `master_seed.bin` in `dir`, if there is one.
+pub fn read_seed_file(dir: &Path) -> Option<[u8; 32]> {
+    let mut data = std::fs::read(dir.join("master_seed.bin")).ok()?;
+    let seed = <[u8; 32]>::try_from(data.as_slice()).ok();
+    data.zeroize();
+    seed
+}
+
 fn id_for_seed(seed: &[u8; 32]) -> Result<String, String> {
     let wallet = fuego_sdk::Wallet::from_seed(*seed).map_err(|e| e.to_string())?;
     Ok(wallet_id(&wallet.wallet_keys()))
@@ -68,6 +76,17 @@ impl WalletSlot {
             daemon_url: daemon_url.to_string(),
             testnet,
             state: Mutex::new(SlotState::default()),
+        }
+    }
+
+    /// A master_seed.bin left by an older walletd held a wallet the GUI never
+    /// showed; keep syncing it so its funds can be swept (sweep_legacy_wallet).
+    pub async fn open_legacy(&self) {
+        if let Some(seed) = read_seed_file(&self.root) {
+            match self.open_at(seed, &self.root, true).await {
+                Ok(id) => log::info!("legacy walletd wallet {} found (master_seed.bin)", id),
+                Err(e) => log::warn!("legacy master_seed.bin wallet not opened: {}", e),
+            }
         }
     }
 

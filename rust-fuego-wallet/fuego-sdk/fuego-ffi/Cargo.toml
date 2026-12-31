@@ -11,6 +11,7 @@ crate-type = ["cdylib", "staticlib"]
 fuego-crypto = { path = "../fuego-crypto" }
 fuego-vault = { path = "../fuego-vault" }
 fuego-sdk = { path = "../fuego-sdk" }
+rust_fuego_wallet = { path = "../../core" }
 ed25519-dalek = "2.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
