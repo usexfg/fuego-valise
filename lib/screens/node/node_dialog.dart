@@ -4,10 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../../services/node_connection.dart';
 import '../../utils/theme.dart';
+import 'known_nodes.dart';
+import 'own_node_question.dart';
 
-const nodePrivacyLine =
-    'The node operator can see your IP address and requests, '
-    'and the connection is not encrypted.';
 const nodeAddressError =
     'Enter a host name or IP address with an optional port, '
     'for example node.example.com:18180.';
@@ -49,79 +48,12 @@ Future<void> askNodeQuestionIfNeeded(
   _nodeDialogOpen = true;
   await showDialog<void>(
     context: context,
-    builder: (_) => OwnNodeQuestion(nodes: nodes, useTestnet: useTestnet),
+    builder: (_) => OwnNodeQuestion(
+      nodes: nodes,
+      useTestnet: useTestnet,
+      onClosed: () => _nodeDialogOpen = false,
+    ),
   );
-}
-
-class OwnNodeQuestion extends StatefulWidget {
-  final NodeConnection nodes;
-  final bool useTestnet;
-
-  const OwnNodeQuestion({
-    super.key,
-    required this.nodes,
-    required this.useTestnet,
-  });
-
-  @override
-  State<OwnNodeQuestion> createState() => _OwnNodeQuestionState();
-}
-
-class _OwnNodeQuestionState extends State<OwnNodeQuestion> {
-  @override
-  void dispose() {
-    _nodeDialogOpen = false;
-    super.dispose();
-  }
-
-  void _keepRemote() {
-    unawaited(widget.nodes.markNodeQuestionAnswered());
-    Navigator.of(context).pop();
-  }
-
-  void _runOwn() {
-    Navigator.of(context).pop();
-    unawaited(
-      widget.nodes.setNodeChoice(
-        const NodeChoice.ownNode(),
-        useTestnet: widget.useTestnet,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _keepRemote();
-      },
-      child: AlertDialog(
-        backgroundColor: AppTheme.cardColor,
-        title: const Text(
-          'Run your own node on this computer?',
-          style: TextStyle(color: AppTheme.textPrimary),
-        ),
-        content: const Text(
-          'With a remote node: $nodePrivacyLine',
-          style: TextStyle(color: AppTheme.textSecondary),
-        ),
-        actions: [
-          TextButton(
-            onPressed: _keepRemote,
-            child: const Text(
-              'Keep using a remote node',
-              style: TextStyle(color: AppTheme.textSecondary),
-            ),
-          ),
-          ElevatedButton(
-            onPressed: _runOwn,
-            child: const Text('Run my own node'),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 class NodeDialog extends StatefulWidget {
@@ -257,7 +189,16 @@ class _NodeDialogState extends State<NodeDialog> {
                   _automatic,
                   _own ? null : (value) => setState(() => _automatic = value),
                 ),
-                ..._nodeList(manual),
+                KnownNodes(
+                  candidates: _candidates,
+                  selected: _address.text.trim().isEmpty ? _picked : null,
+                  enabled: manual,
+                  onPicked: (choice) => setState(() {
+                    _picked = choice;
+                    _address.clear();
+                    _error = null;
+                  }),
+                ),
                 const SizedBox(height: 8),
                 TextField(
                   controller: _address,
@@ -298,58 +239,6 @@ class _NodeDialogState extends State<NodeDialog> {
       title: Text(title, style: const TextStyle(color: AppTheme.textPrimary)),
       value: value,
       onChanged: onChanged == null ? null : (v) => onChanged(v ?? false),
-    );
-  }
-
-  List<Widget> _nodeList(bool enabled) {
-    final found = _candidates;
-    if (found == null) {
-      return const [
-        Row(
-          children: [
-            SizedBox(
-              width: 16,
-              height: 16,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Checking known nodes...',
-                style: TextStyle(color: AppTheme.textSecondary),
-              ),
-            ),
-          ],
-        ),
-      ];
-    }
-    return [for (final node in found) _nodeTile(node, enabled)];
-  }
-
-  String _probeSummary(NodeCandidate node) {
-    if (!node.reachable) return 'Not reachable';
-    final time = node.responseTime.inMilliseconds;
-    return 'Reachable · height ${node.height} · $time ms';
-  }
-
-  Widget _nodeTile(NodeCandidate node, bool enabled) {
-    final choice = NodeChoice.named(node.host, node.port);
-    final selected = _address.text.trim().isEmpty && _picked == choice;
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      enabled: enabled,
-      selected: selected,
-      selectedColor: AppTheme.primaryColor,
-      leading: Icon(
-        selected ? Icons.radio_button_checked : Icons.radio_button_off,
-      ),
-      title: Text('${node.host}:${node.port}'),
-      subtitle: Text(_probeSummary(node)),
-      onTap: () => setState(() {
-        _picked = choice;
-        _address.clear();
-        _error = null;
-      }),
     );
   }
 }

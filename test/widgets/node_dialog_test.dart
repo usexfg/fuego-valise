@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fuego/models/network_config.dart';
 import 'package:fuego/screens/node/node_dialog.dart';
+import 'package:fuego/screens/node/own_node_question.dart';
 import 'package:fuego/services/node_connection.dart';
 import 'package:fuego/utils/theme.dart';
 
