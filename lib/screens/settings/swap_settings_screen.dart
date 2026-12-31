@@ -506,11 +506,9 @@ class _SwapSettingsScreenState extends State<SwapSettingsScreen> {
     }
     // DaemonManager is the sole process owner (Phase 3, D2): the swap config
     // is handed to its C++ swapd start path instead of a second spawn.
-    final err = await app.daemonManager.startAll(
-      useLocalNode: true,
+    final err = await app.daemonManager.startSwapdOnly(
       useTestnet: _isTestnet,
-      startSwapd: true,
-      swapConfigPath: configPath,
+      configPath: configPath,
     );
     if (!mounted) return;
     setState(() {

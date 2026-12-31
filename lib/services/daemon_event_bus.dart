@@ -133,6 +133,18 @@ class DaemonEventBus {
 
         if (resp.statusCode == 200) {
           final data = jsonDecode(body) as Map<String, dynamic>;
+          final report = WalletdHealth.parse(body);
+          if (report != null && report.isContract) {
+            if (report.nodeUp) {
+              blockInfo.value = data;
+              _emit(eventBlock, data);
+            }
+            _updateHealth(
+              fuegodOk: report.nodeUp,
+              fuegodError: report.lastError ?? report.phase,
+            );
+            return;
+          }
           // Rust walletd reports the embedded chain as `daemon` (newer
           // builds) or `fuego` (older builds). Accept both.
           final daemonOk = data.containsKey('daemon')
@@ -243,7 +255,12 @@ class DaemonEventBus {
 
         if (resp.statusCode == 200) {
           final data = jsonDecode(body) as Map<String, dynamic>;
-          _updateHealth(walletdOk: true, walletdData: data);
+          final stopping = WalletdHealth.parse(body)?.isStopping ?? false;
+          _updateHealth(
+            walletdOk: !stopping,
+            walletdError: stopping ? 'stopping' : null,
+            walletdData: data,
+          );
           return;
         } else {
           _updateHealth(
@@ -648,6 +665,66 @@ class DaemonEventBus {
     if (_controller.isClosed) return;
     _controller.add(
       DaemonEvent(type: type, payload: payload, time: DateTime.now()),
+    );
+  }
+}
+
+/// walletd's `GET /health` reply, with or without the health contract.
+class WalletdHealth {
+  final int? contract;
+  final String? phase;
+  final String? nodeMode;
+  final int? nodeRpcPort;
+  final int restarts;
+  final String? lastError;
+
+  /// The `daemon`/`fuego` flag of a walletd without the contract.
+  final bool? legacyNodeOk;
+
+  const WalletdHealth({
+    this.contract,
+    this.phase,
+    this.nodeMode,
+    this.nodeRpcPort,
+    this.restarts = 0,
+    this.lastError,
+    this.legacyNodeOk,
+  });
+
+  bool get isContract => contract != null;
+  bool get isStopping => phase == 'stopping';
+
+  bool get nodeUp => isContract
+      ? phase == 'syncing' || phase == 'ready'
+      : legacyNodeOk == true;
+
+  /// Null when [body] is not a walletd health reply.
+  static WalletdHealth? parse(String body) {
+    Object? data;
+    try {
+      data = jsonDecode(body);
+    } catch (_) {
+      return null;
+    }
+    if (data is! Map) return null;
+    final contract = data['contract'];
+    final flag = data['daemon'] ?? data['fuego'];
+    if (contract is! int &&
+        !(data['status'] is String &&
+            (flag is bool || data.containsKey('wallet')))) {
+      return null;
+    }
+    final node = data['node'] is Map ? data['node'] as Map : const {};
+    T? read<T>(Object? value) => value is T ? value : null;
+    final port = read<int>(node['rpc_port']);
+    return WalletdHealth(
+      contract: read<int>(contract),
+      phase: read<String>(data['phase']),
+      nodeMode: read<String>(node['mode']),
+      nodeRpcPort: port != null && port > 0 && port <= 65535 ? port : null,
+      restarts: read<int>(node['restarts']) ?? 0,
+      lastError: read<String>(node['last_error']),
+      legacyNodeOk: read<bool>(flag),
     );
   }
 }

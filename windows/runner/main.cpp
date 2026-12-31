@@ -13,6 +13,20 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     CreateAndAttachConsole();
   }
 
+  // One instance per user session: a second launch raises the first window.
+  ::CreateMutexW(nullptr, FALSE, L"Local\\FuegoValise.SingleInstance");
+  if (::GetLastError() == ERROR_ALREADY_EXISTS) {
+    HWND first =
+        ::FindWindowW(L"FLUTTER_RUNNER_WIN32_WINDOW", L"fuego_wallet");
+    if (first != nullptr) {
+      if (::IsIconic(first)) {
+        ::ShowWindow(first, SW_RESTORE);
+      }
+      ::SetForegroundWindow(first);
+    }
+    return EXIT_SUCCESS;
+  }
+
   // Initialize COM, so that it is available for use in the library and/or
   // plugins.
   ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);

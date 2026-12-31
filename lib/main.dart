@@ -109,10 +109,10 @@ Future<void> _startBackend() async {
   // Every (re)connect, including Settings → Network switches, retargets the chain clients.
   nodeConnection.addListener((ep) {
     daemon.updateNode(ep.chainHost, newPort: ep.chainPort);
-    // Wallet calls always go to the local proxy; without one, ep.walletPort is the
-    // remote chain port and must not replace it.
-    if (ep.proxyRunning) daemon.walletPort = ep.walletPort;
+    // ep.walletPort is always the local proxy's, which may not be the default.
+    daemon.walletPort = ep.walletPort;
     hearthClient.updateNode(ep.chainHost, port: ep.chainPort);
+    _daemonError = ep.error;
   });
 
   ConnectionEndpoints endpoints;
@@ -138,7 +138,7 @@ Future<void> _startBackend() async {
 }
 
 Future<void> stopBackend() async {
-  await nodeConnection.disconnect();
+  await nodeConnection.disconnect(appExiting: true);
   _daemonError = null;
 }
 
@@ -323,13 +323,22 @@ class _FuegoAppState extends State<FuegoApp> with WidgetsBindingObserver {
           providers: [
             BlocProvider<AuthCubit>(create: (_) => AuthCubit()..initialize()),
             BlocProvider<WalletCubit>(
-              create: (_) => WalletCubit(
-                daemon,
-                rpcService: rpcService,
-                vault: widget.vaultService,
-                backendReady: widget.backendReady,
-                security: widget.securityService,
-              ),
+              create: (_) {
+                final wallet = WalletCubit(
+                  daemon,
+                  rpcService: rpcService,
+                  vault: widget.vaultService,
+                  backendReady: widget.backendReady,
+                  security: widget.securityService,
+                );
+                // A replaced walletd holds no wallet until the vault reopens.
+                nodeConnection.addListener((ep) {
+                  if (ep.walletdReplaced && !wallet.isClosed) {
+                    unawaited(wallet.onUnlocked());
+                  }
+                });
+                return wallet;
+              },
             ),
             BlocProvider<CdCubit>(
               create: (_) =>

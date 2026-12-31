@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -27,6 +28,13 @@ class ConnectionEndpoints {
   final bool proxyRunning;
   final String? error;
 
+  /// The local node failed and this session uses a remote one; [mode] is
+  /// still the user's choice.
+  final bool fallbackActive;
+
+  /// This walletd replaced an earlier one, so it holds no wallet yet.
+  final bool walletdReplaced;
+
   const ConnectionEndpoints({
     required this.mode,
     required this.walletHost,
@@ -35,6 +43,8 @@ class ConnectionEndpoints {
     required this.chainPort,
     required this.proxyRunning,
     this.error,
+    this.fallbackActive = false,
+    this.walletdReplaced = false,
   });
 
   /// Base URL for all wallet JSON-RPC (always the proxy when it is up).
@@ -72,6 +82,15 @@ class NodeConnection {
   ConnectionEndpoints? _last;
   final List<void Function(ConnectionEndpoints)> _listeners = [];
 
+  bool _fallbackActive = false;
+  bool _useTestnet = false;
+  int _connectSeq = 0;
+  int _connecting = 0;
+  bool _hadProxy = false;
+  Future<ConnectionEndpoints>? _latestConnect;
+  String _activeHost = '127.0.0.1';
+  int _activePort = 0;
+
   NodeConnection({
     required this.daemonManager,
     required this.rpcService,
@@ -82,7 +101,11 @@ class NodeConnection {
   }) : _networkConfig = networkConfig,
        _mode = mode ?? platformDefaultMode(),
        _remoteHost = remoteHost ?? _defaultRemoteHost(networkConfig),
-       _remotePort = remotePort ?? networkConfig.daemonRpcPort;
+       _remotePort = remotePort ?? networkConfig.daemonRpcPort {
+    daemonManager
+      ..onDaemonsChanged = _onDaemonsChanged
+      ..onLocalNodeFailed = _fallBackToRemote;
+  }
 
   NetworkConfig get networkConfig => _networkConfig;
   ConnectionMode get mode => _mode;
@@ -90,6 +113,7 @@ class NodeConnection {
   int get remotePort => _remotePort;
   ConnectionEndpoints? get lastEndpoints => _last;
   bool get useLocalNode => _mode == ConnectionMode.local;
+  bool get fallbackActive => _fallbackActive;
 
   static bool get isDesktop =>
       !kIsWeb && (Platform.isLinux || Platform.isMacOS || Platform.isWindows);
@@ -279,137 +303,122 @@ class NodeConnection {
 
   /// Start daemons for the current mode and point [rpcService] at the wallet proxy.
   ///
-  /// Always prefers a local `fuego_walletd` HTTP proxy on 127.0.0.1:walletPort.
-  /// Local mode adds `--local` (embedded fuegod). Remote mode points the proxy
-  /// at a reachable seed from [NetworkConfig.seedNodes].
-  Future<ConnectionEndpoints> connect({bool useTestnet = false}) async {
+  /// Always prefers a local `fuego_walletd` HTTP proxy on 127.0.0.1. Local mode
+  /// adds `--local` (walletd owns fuegod). Remote mode, or a session fallback,
+  /// points the proxy at a reachable seed from [NetworkConfig.seedNodes].
+  ///
+  /// A call made while another is running replaces it, and both return the
+  /// result of the newest.
+  Future<ConnectionEndpoints> connect({bool useTestnet = false}) {
+    final seq = ++_connectSeq;
+    final result = _connect(
+      seq,
+      useTestnet,
+    ).then((ep) => seq == _connectSeq ? ep : _latestConnect!);
+    return _latestConnect = result;
+  }
+
+  Future<ConnectionEndpoints> _connect(int seq, bool useTestnet) async {
     debugPrint('[node] === connect mode=$_mode testnet=$useTestnet ===');
+    _useTestnet = useTestnet;
+    _connecting++;
+    try {
+      await daemonManager.stopAll();
+      if (seq != _connectSeq) return _stopped();
 
-    await daemonManager.stopAll();
+      final local = _mode == ConnectionMode.local && !_fallbackActive;
+      var host = '127.0.0.1';
+      var port = networkConfig.daemonRpcPort;
+      if (!local) {
+        final seed = await _resolveReachableSeed();
+        if (seq != _connectSeq) return _stopped();
+        host = seed.host;
+        port = seed.port;
+        // A fallback's seed must not become the saved remote node.
+        if (!_fallbackActive) {
+          _remoteHost = host;
+          _remotePort = port;
+        }
+      }
 
-    final walletPort = networkConfig.walletRpcPort;
-    final local = _mode == ConnectionMode.local;
-
-    if (!local) {
-      final seed = await _resolveReachableSeed();
-      _remoteHost = seed.host;
-      _remotePort = seed.port;
-    }
-
-    final chainHost = local ? '127.0.0.1' : _remoteHost;
-    final chainPort = local ? networkConfig.daemonRpcPort : _remotePort;
-
-    final startErr = await daemonManager.startAll(
-      useLocalNode: local,
-      useTestnet: useTestnet,
-      daemonHost: local ? '127.0.0.1' : _remoteHost,
-      daemonPort: local ? networkConfig.daemonRpcPort : _remotePort,
-      startSwapd: true,
-    );
-
-    if (startErr == null && daemonManager.walletdRunning) {
-      // Wallet JSON-RPC always hits the local proxy.
-      rpcService.updateNode('127.0.0.1', port: walletPort);
-      final ep = ConnectionEndpoints(
-        mode: _mode,
-        walletHost: '127.0.0.1',
-        walletPort: walletPort,
-        chainHost: chainHost,
-        chainPort: chainPort,
-        proxyRunning: true,
-      );
-      debugPrint(
-        '[node] proxy up → ${ep.walletBaseUrl} (chain ${ep.chainBaseUrl})',
-      );
-      _notify(ep);
-      return ep;
-    }
-
-    // Proxy failed. Fallbacks:
-    // 1) Desktop local → try remote proxy automatically
-    // 2) Otherwise → direct remote chain (read-only / degraded)
-    if (local && isDesktop) {
-      debugPrint(
-        '[node] local failed ($startErr) — auto-fallback to remote proxy',
-      );
-      final fallback = await _connectRemoteProxy(
+      final startErr = await daemonManager.startAll(
+        useLocalNode: local,
         useTestnet: useTestnet,
-        priorError: startErr,
+        daemonHost: host,
+        daemonPort: port,
+        startSwapd: true,
       );
-      if (fallback.proxyRunning) return fallback;
+      if (seq != _connectSeq) return _stopped();
+      _activeHost = host;
+      _activePort = port;
+      return _publish(replaced: _hadProxy, startError: startErr);
+    } finally {
+      _connecting--;
     }
+  }
 
-    // Degraded: point RPC at the wallet proxy endpoint so wallet calls fail
-    // cleanly with connection refused instead of "method not found" against
-    // the raw chain daemon.
+  ConnectionEndpoints _publish({required bool replaced, String? startError}) {
+    final local = _mode == ConnectionMode.local && !_fallbackActive;
+    final walletPort = daemonManager.walletdPort;
+    final up = daemonManager.walletdRunning;
+    // Wallet JSON-RPC always hits the local proxy.
     rpcService.updateNode('127.0.0.1', port: walletPort);
+    String? error;
+    if (!up) {
+      error =
+          startError ??
+          daemonManager.daemonErrors['walletd'] ??
+          'Wallet service is restarting';
+    } else if (_fallbackActive) {
+      error =
+          'Local node failed; using remote $_activeHost:$_activePort '
+          'for this session';
+    }
     final ep = ConnectionEndpoints(
-      mode: ConnectionMode.remote,
-      walletHost: _remoteHost,
-      walletPort: _remotePort,
-      chainHost: _remoteHost,
-      chainPort: _remotePort,
-      proxyRunning: false,
-      error:
-          startErr ??
-          'Wallet proxy unavailable. Connected to chain node only '
-              '($_remoteHost:$_remotePort). Wallet ops require fuego_walletd.',
+      mode: _mode,
+      walletHost: '127.0.0.1',
+      walletPort: walletPort,
+      chainHost: _activeHost,
+      chainPort: local ? daemonManager.chainPort : _activePort,
+      proxyRunning: up,
+      error: error,
+      fallbackActive: _fallbackActive,
+      walletdReplaced: up && replaced,
     );
-    debugPrint('[node] degraded remote chain-only: ${ep.chainBaseUrl}');
+    if (up) _hadProxy = true;
+    debugPrint(
+      '[node] proxy ${up ? "up" : "down"} ${ep.walletBaseUrl} '
+      '(chain ${ep.chainBaseUrl})',
+    );
     _notify(ep);
     return ep;
   }
 
-  Future<ConnectionEndpoints> _connectRemoteProxy({
-    required bool useTestnet,
-    String? priorError,
-  }) async {
-    final walletPort = networkConfig.walletRpcPort;
-    final seed = await _resolveReachableSeed();
-    _remoteHost = seed.host;
-    _remotePort = seed.port;
+  ConnectionEndpoints _stopped() => ConnectionEndpoints(
+    mode: _mode,
+    walletHost: '127.0.0.1',
+    walletPort: daemonManager.walletdPort,
+    chainHost: _activeHost,
+    chainPort: _activePort,
+    proxyRunning: false,
+    error: 'Connection stopped',
+  );
 
-    final startErr = await daemonManager.startAll(
-      useLocalNode: false,
-      useTestnet: useTestnet,
-      daemonHost: _remoteHost,
-      daemonPort: _remotePort,
-      startSwapd: true,
-    );
+  void _onDaemonsChanged({required bool replaced}) {
+    if (_connecting > 0 || _last == null) return;
+    _publish(replaced: replaced);
+  }
 
-    if (startErr == null && daemonManager.walletdRunning) {
-      _mode = ConnectionMode.remote;
-      rpcService.updateNode('127.0.0.1', port: walletPort);
-      final ep = ConnectionEndpoints(
-        mode: ConnectionMode.remote,
-        walletHost: '127.0.0.1',
-        walletPort: walletPort,
-        chainHost: _remoteHost,
-        chainPort: _remotePort,
-        proxyRunning: true,
-        error: priorError != null
-            ? 'Local node failed ($priorError); using remote $_remoteHost:$_remotePort'
-            : null,
-      );
-      await _savePreferences();
-      _notify(ep);
-      return ep;
-    }
-
-    return ConnectionEndpoints(
-      mode: ConnectionMode.remote,
-      walletHost: _remoteHost,
-      walletPort: _remotePort,
-      chainHost: _remoteHost,
-      chainPort: _remotePort,
-      proxyRunning: false,
-      error: startErr ?? priorError ?? 'Failed to start wallet proxy',
-    );
+  void _fallBackToRemote() {
+    if (_mode != ConnectionMode.local || _fallbackActive) return;
+    _fallbackActive = true;
+    unawaited(connect(useTestnet: _useTestnet));
   }
 
   /// User switches to built-in local node.
   Future<ConnectionEndpoints> switchToLocal({bool useTestnet = false}) async {
     _mode = ConnectionMode.local;
+    _fallbackActive = false;
     await _savePreferences();
     return connect(useTestnet: useTestnet);
   }
@@ -424,8 +433,8 @@ class NodeConnection {
     if (h.isEmpty) {
       return ConnectionEndpoints(
         mode: ConnectionMode.remote,
-        walletHost: _remoteHost,
-        walletPort: _remotePort,
+        walletHost: '127.0.0.1',
+        walletPort: daemonManager.walletdPort,
         chainHost: _remoteHost,
         chainPort: _remotePort,
         proxyRunning: false,
@@ -441,8 +450,8 @@ class NodeConnection {
       if (parts.length != 2) {
         return ConnectionEndpoints(
           mode: ConnectionMode.remote,
-          walletHost: _remoteHost,
-          walletPort: _remotePort,
+          walletHost: '127.0.0.1',
+          walletPort: daemonManager.walletdPort,
           chainHost: _remoteHost,
           chainPort: _remotePort,
           proxyRunning: false,
@@ -454,8 +463,8 @@ class NodeConnection {
       if (parsed == null || parsed < 1 || parsed > 65535) {
         return ConnectionEndpoints(
           mode: ConnectionMode.remote,
-          walletHost: _remoteHost,
-          walletPort: _remotePort,
+          walletHost: '127.0.0.1',
+          walletPort: daemonManager.walletdPort,
           chainHost: _remoteHost,
           chainPort: _remotePort,
           proxyRunning: false,
@@ -469,8 +478,8 @@ class NodeConnection {
         if (port < 1 || port > 65535) {
           return ConnectionEndpoints(
             mode: ConnectionMode.remote,
-            walletHost: _remoteHost,
-            walletPort: _remotePort,
+            walletHost: '127.0.0.1',
+            walletPort: daemonManager.walletdPort,
             chainHost: _remoteHost,
             chainPort: _remotePort,
             proxyRunning: false,
@@ -483,8 +492,8 @@ class NodeConnection {
     if (!_isValidRemoteHost(newHost)) {
       return ConnectionEndpoints(
         mode: ConnectionMode.remote,
-        walletHost: _remoteHost,
-        walletPort: _remotePort,
+        walletHost: '127.0.0.1',
+        walletPort: daemonManager.walletdPort,
         chainHost: _remoteHost,
         chainPort: _remotePort,
         proxyRunning: false,
@@ -495,6 +504,7 @@ class NodeConnection {
     _remotePort = newPort;
 
     _mode = ConnectionMode.remote;
+    _fallbackActive = false;
     await _savePreferences();
     return connect(useTestnet: useTestnet);
   }
@@ -503,8 +513,7 @@ class NodeConnection {
   /// the choice for the next launch, then reconnects.
   Future<ConnectionEndpoints> switchNetwork(NetworkConfig config) async {
     _networkConfig = config;
-    daemonManager.fuegodPort = config.daemonRpcPort;
-    daemonManager.walletdPort = config.walletRpcPort;
+    _fallbackActive = false;
     rpcService.updateNetworkConfig(config);
     _remoteHost = _defaultRemoteHost(config);
     _remotePort = _defaultRemotePort(config);
@@ -514,6 +523,7 @@ class NodeConnection {
       config.isTestnet ? 'testnet' : 'mainnet',
     );
     await _savePreferences();
+    daemonManager.useNetwork(config);
     return connect(useTestnet: config.isTestnet);
   }
 
@@ -546,8 +556,10 @@ class NodeConnection {
     return true;
   }
 
-  Future<void> disconnect() async {
-    await daemonManager.stopAll();
+  Future<void> disconnect({bool appExiting = false}) async {
+    _connectSeq++;
+    _latestConnect = Future.value(_stopped());
     _last = null;
+    await daemonManager.stopAll(appExiting: appExiting);
   }
 }
