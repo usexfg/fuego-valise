@@ -183,7 +183,7 @@ class DexCubit extends Cubit<DexState> {
       super(const DexState());
 
   bool _refuseOnPhone() {
-    if (state.offers.length >= 0) return false;
+    if (!viewOnly) return false;
     emit(state.copyWith(error: swapsNeedDesktop));
     return true;
   }

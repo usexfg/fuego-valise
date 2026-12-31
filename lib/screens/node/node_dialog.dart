@@ -38,7 +38,7 @@ Future<void> askNodeQuestionIfNeeded(
   NodeConnection nodes, {
   required bool useTestnet,
 }) async {
-  if (_nodeDialogOpen) return;
+  if (!nodes.needsNodeQuestion || _nodeDialogOpen) return;
   if (nodes.isPhone) {
     return showNodeDialog(context, nodes, useTestnet: useTestnet);
   }

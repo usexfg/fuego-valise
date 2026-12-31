@@ -64,7 +64,7 @@ NodeStatusView describeStatus(StatusInput input) {
 bool _isReady(StatusInput input) =>
     input.serviceRunning &&
     !input.namedNodeDown &&
-    input.health?.phase != 'loading';
+    input.health?.phase == 'ready';
 
 StatusLine _walletLine(StatusInput input, bool ready) {
   final swaps = input.isPhone
