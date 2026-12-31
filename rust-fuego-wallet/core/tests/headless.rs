@@ -203,9 +203,89 @@ fn an_adopted_node_that_dies_is_replaced() {
     rig.wait_phase("ready", 10);
     let adopted = rig.node.alive()[0];
     signal(adopted, "-KILL");
-    wait_for("a new node", 10, || {
+    // At once, without the backoff wait, and not counted.
+    wait_for("a new node", 2, || {
         rig.node.alive().first().filter(|pid| **pid != adopted).copied()
     });
+    let ready = rig.wait_phase("ready", 10);
+    assert_eq!(ready["node"]["restarts"], 0);
+    assert_eq!(ready["node"]["consecutive_failures"], 0);
+}
+
+#[test]
+fn a_loading_node_survives_the_loss_of_walletd_and_its_output_pipes() {
+    let rig = Rig::new(11, "load=4");
+    let output = rig.node.0.join("walletd-fuegod-output.log");
+    std::fs::write(&output, "from an earlier run\n").unwrap();
+    let mut command = rig.command(&[]);
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut walletd = Walletd(command.spawn().unwrap());
+    rig.wait_phase("loading", 5);
+    let node = wait_for("the node", 5, || rig.node.alive().first().copied());
+    drop(walletd.0.stdout.take());
+    drop(walletd.0.stderr.take());
+    drop(walletd);
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(rig.node.alive(), [node]);
+    let written = std::fs::read_to_string(&output).unwrap();
+    assert!(written.contains("working"));
+    assert!(!written.contains("from an earlier run"));
+}
+
+#[test]
+fn a_storage_error_in_the_output_file_quarantines_the_index_once() {
+    let rig = Rig::new(12, "corrupt=1");
+    std::fs::write(rig.node.0.join("blockindexes.dat"), "broken").unwrap();
+    let _walletd = rig.start(&[]);
+    let ready = rig.wait_phase("ready", 10);
+    assert_eq!(ready["node"]["restarts"], 1);
+    assert!(!rig.node.0.join("blockindexes.dat").exists());
+}
+
+#[test]
+fn a_node_without_peers_is_syncing_not_ready() {
+    let rig = Rig::new(13, "peers=0");
+    let _walletd = rig.start(&[]);
+    let alone = rig.wait_phase("syncing", 10);
+    assert_eq!(alone["node"]["peers"], 0);
+    std::fs::write(rig.node.0.join("fake.conf"), "peers=2").unwrap();
+    assert_eq!(rig.wait_phase("ready", 10)["node"]["peers"], 2);
+}
+
+#[test]
+fn two_left_over_nodes_block_a_third_until_one_is_gone() {
+    let rig = Rig::new(14, "");
+    let mut others: Vec<Child> = (0..2)
+        .map(|i| {
+            Command::new(fake_fuegod())
+                .arg("--data-dir")
+                .arg(&rig.node.0)
+                .args(["--rpc-bind-port", &(rig.rpc + 5 + i).to_string()])
+                .stdout(Stdio::null())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    wait_for("both", 5, || (rig.node.alive().len() == 2).then_some(()));
+    let _walletd = rig.start(&[]);
+    let blocked = rig.wait_phase("degraded", 5);
+    assert_eq!(
+        blocked["node"]["last_error"],
+        "more than one fuegod may be using this node data"
+    );
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(rig.node.pids("start").len(), 2);
+    others[0].kill().unwrap();
+    others[0].wait().unwrap();
+    // The survivor is on a port this session did not choose: it is asked to
+    // stop, and only then is a node started.
+    wait_for("the replacement", 15, || {
+        rig.health().filter(|h| h["phase"] == "ready")
+    });
+    assert_eq!(rig.node.pids("saved"), [others[1].id()]);
+    assert_eq!(rig.node.pids("start").len(), 3);
+    assert_eq!(rig.node.alive().len(), 1);
+    others[1].wait().unwrap();
 }
 
 #[test]
