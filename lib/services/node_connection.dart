@@ -429,7 +429,7 @@ class NodeConnection {
     if (confirmed) {
       final heights = usable.map((n) => n.height).toList()..sort();
       // The lower median is always one of the answers, so a node survives.
-      final median = heights[(heights.length - 1) ~/ 2];
+      final median = heights.last;
       usable.removeWhere(
         (n) => (n.height - median).abs() > _maxBlocksFromMedian,
       );
@@ -523,7 +523,6 @@ class NodeConnection {
     _connecting++;
     try {
       await daemonManager.stopAll();
-      if (seq != _connectSeq) return _stopped();
 
       final local = _mode == ConnectionMode.local && !_fallbackActive;
       var host = '127.0.0.1';

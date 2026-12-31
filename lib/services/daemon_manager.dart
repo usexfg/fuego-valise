@@ -322,9 +322,7 @@ class DaemonManager {
     _exit = null;
     _cancelTimers();
     return _serialized(() async {
-      if (generation != _generation) return _superseded;
       await _stopService(stopTimeout);
-      if (generation != _generation) return _superseded;
       errors.clear();
       daemonErrors.clear();
       _lastStartError = null;
@@ -523,9 +521,6 @@ class DaemonManager {
         if ((await service.status())['listening'] == true) return;
       } catch (_) {}
       _restartTimer?.cancel();
-      _monitor?.cancel();
-      _walletdUp = false;
-      await _restart(generation, rebind: true);
     });
   }
 
@@ -792,7 +787,7 @@ class DaemonManager {
       _swapd = null;
       // A slow mode switch ahead in the queue must not hold the window open.
       return _exit = _serialized(
-        () => _stopService(exitTimeout),
+        () => _stopService(stopTimeout),
       ).timeout(exitTimeout * 2, onTimeout: () {});
     }
     return _serialized(() async {
