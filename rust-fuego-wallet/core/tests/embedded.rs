@@ -175,7 +175,10 @@ fn the_token_never_reaches_a_log_and_bad_config_is_not_quoted() {
     assert!(!status.contains(&token));
     stop(Duration::from_secs(5));
     let logs = CAPTURE.0.lock().unwrap().clone();
-    assert!(logs.contains("working"), "the node output was not captured");
+    let output = std::fs::read_to_string(node.0.join("walletd-fuegod-output.log")).unwrap();
+    assert!(output.contains("working"), "the node output was not kept");
+    assert!(!logs.contains("working"), "node output reached the app log");
+    assert!(!output.contains(&token));
     assert!(!logs.contains(&token));
     assert!(!logs.contains(&"07".repeat(32)));
     for file in [node.0.join("events.log"), node.0.join("fake.conf")] {

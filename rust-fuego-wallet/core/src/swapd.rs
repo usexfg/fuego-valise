@@ -8,6 +8,7 @@
 //! writes `<wallet_dir>/swap_config.json`), walletd launches xfg-swapd
 //! alongside fuegod and reports its health.
 
+use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -47,6 +48,18 @@ fn find_swapd_in(
         .chain(on_path)
         .map(|dir| dir.join(&name))
         .find(|candidate| candidate.is_file())
+}
+
+/// An undrained pipe fills at 64KB and the daemon then blocks on write.
+fn drain<R: Read + Send + 'static>(pipe: Option<R>, label: &'static str) {
+    if let Some(mut pipe) = pipe {
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 4096];
+            while let Ok(n @ 1..) = pipe.read(&mut buf) {
+                log::info!("{} {}", label, String::from_utf8_lossy(&buf[..n]).trim_end());
+            }
+        });
+    }
 }
 
 /// Locate the swap config written by the GUI (SwapConfigService), or a
@@ -132,9 +145,8 @@ impl SwapdProcess {
         crate::fuegod::detach_from_terminal_signals(&mut cmd);
 
         let mut child = cmd.spawn().map_err(|e| format!("spawn xfg-swapd: {e}"))?;
-        let tail = crate::fuegod::LogTail::default();
-        crate::fuegod::drain_async(child.stdout.take(), "swapd:out", tail.clone());
-        crate::fuegod::drain_async(child.stderr.take(), "swapd:err", tail);
+        drain(child.stdout.take(), "swapd:out");
+        drain(child.stderr.take(), "swapd:err");
         Ok(Self { child })
     }
 

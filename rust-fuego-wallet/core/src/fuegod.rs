@@ -1,14 +1,14 @@
 use serde::{Deserialize, Serialize};
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Recent daemon output, kept so a storage error can be recognised after an exit.
-pub type LogTail = Arc<Mutex<String>>;
+/// Both output streams of the node, in its data directory. A file, unlike a pipe,
+/// still takes writes after this process is gone.
+pub const OUTPUT_FILE: &str = "walletd-fuegod-output.log";
 
-const LOG_TAIL_BYTES: usize = 2048;
+const OUTPUT_TAIL_BYTES: u64 = 2048;
 
 /// A process identified by more than its pid, so that a reused pid never matches.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -26,7 +26,7 @@ pub struct NodeRecord {
 }
 
 pub enum NodeProcess {
-    Own { child: Child, tail: LogTail },
+    Own(Child),
     Adopted(ProcessIdentity),
 }
 
@@ -47,7 +47,7 @@ impl Node {
 
     pub fn pid(&self) -> u32 {
         match &self.process {
-            NodeProcess::Own { child, .. } => child.id(),
+            NodeProcess::Own(child) => child.id(),
             NodeProcess::Adopted(identity) => identity.pid,
         }
     }
@@ -55,7 +55,7 @@ impl Node {
     /// `Some(reason)` once the process has ended.
     pub fn exit_reason(&mut self) -> Option<String> {
         match &mut self.process {
-            NodeProcess::Own { child, .. } => match child.try_wait() {
+            NodeProcess::Own(child) => match child.try_wait() {
                 Ok(Some(status)) => Some(status.to_string()),
                 Ok(None) => None,
                 Err(e) => Some(format!("wait failed: {}", e.kind())),
@@ -63,16 +63,6 @@ impl Node {
             NodeProcess::Adopted(identity) => {
                 (!is_running(identity)).then(|| "adopted process ended".to_string())
             }
-        }
-    }
-
-    pub fn output_has_storage_error(&self) -> bool {
-        match &self.process {
-            NodeProcess::Own { tail, .. } => tail
-                .lock()
-                .map(|t| t.contains("IInputStream"))
-                .unwrap_or(false),
-            NodeProcess::Adopted(_) => false,
         }
     }
 
@@ -96,7 +86,7 @@ impl Node {
 
     /// Collects the exit status of a child that outlives its supervisor.
     pub fn reap_in_background(self) {
-        if let NodeProcess::Own { mut child, .. } = self.process {
+        if let NodeProcess::Own(mut child) = self.process {
             std::thread::spawn(move || child.wait());
         }
     }
@@ -134,7 +124,7 @@ impl Node {
 
     async fn force_stop(&mut self) {
         match &mut self.process {
-            NodeProcess::Own { child, .. } => {
+            NodeProcess::Own(child) => {
                 let _ = child.kill();
             }
             NodeProcess::Adopted(identity) => {
@@ -204,22 +194,39 @@ pub fn spawn(args: &SpawnArgs) -> std::io::Result<Node> {
     if args.testnet {
         cmd.arg("--testnet");
     }
+    let output = open_output(args.data_dir)?;
     cmd.stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stdout(output.try_clone()?)
+        .stderr(output);
     detach_from_terminal_signals(&mut cmd);
 
-    let mut child = cmd.spawn()?;
-    // An undrained pipe fills at 64KB and fuegod then blocks on write.
-    let tail: LogTail = Arc::new(Mutex::new(String::new()));
-    drain_async(child.stdout.take(), "fuegod:out", Arc::clone(&tail));
-    drain_async(child.stderr.take(), "fuegod:err", Arc::clone(&tail));
-
     Ok(Node {
-        process: NodeProcess::Own { child, tail },
+        process: NodeProcess::Own(cmd.spawn()?),
         rpc_port: args.rpc_port,
         testnet: args.testnet,
     })
+}
+
+/// Emptied for each start; appending keeps the two streams from overwriting.
+fn open_output(data_dir: &Path) -> std::io::Result<std::fs::File> {
+    let path = data_dir.join(OUTPUT_FILE);
+    std::fs::create_dir_all(data_dir)?;
+    std::fs::File::create(&path)?;
+    std::fs::OpenOptions::new().append(true).open(path)
+}
+
+pub fn output_has_storage_error(data_dir: &Path) -> bool {
+    output_tail(data_dir).is_some_and(|tail| tail.contains("IInputStream"))
+}
+
+fn output_tail(data_dir: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(data_dir.join(OUTPUT_FILE)).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(OUTPUT_TAIL_BYTES)))
+        .ok()?;
+    let mut tail = Vec::new();
+    file.take(OUTPUT_TAIL_BYTES).read_to_end(&mut tail).ok()?;
+    Some(String::from_utf8_lossy(&tail).into_owned())
 }
 
 #[cfg(unix)]
@@ -236,54 +243,66 @@ pub fn detach_from_terminal_signals(cmd: &mut Command) {
     cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
 }
 
-pub fn drain_async<R: Read + Send + 'static>(pipe: Option<R>, label: &'static str, tail: LogTail) {
-    if let Some(mut p) = pipe {
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 4096];
-            loop {
-                match p.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        let text = String::from_utf8_lossy(&buf[..n]);
-                        let text = text.trim_end();
-                        log::info!("{} {}", label, text);
-                        if let Ok(mut t) = tail.lock() {
-                            append_to_tail(&mut t, text);
-                        }
-                    }
-                }
-            }
-        });
-    }
+/// What the process list says about a node left over from an earlier walletd.
+#[derive(Debug)]
+pub enum Orphan {
+    Absent,
+    Found(NodeRecord),
+    /// Starting a node now could put two on one data directory.
+    Unsure(&'static str),
 }
 
-fn append_to_tail(tail: &mut String, text: &str) {
-    tail.push_str(text);
-    tail.push('\n');
-    if tail.len() > LOG_TAIL_BYTES {
-        let mut skip = tail.len() - LOG_TAIL_BYTES;
-        while !tail.is_char_boundary(skip) {
-            skip += 1;
-        }
-        tail.drain(..skip);
-    }
+/// A running process that may be that node. `serves` holds its RPC port and
+/// network, and is `None` when its data directory could not be confirmed.
+struct Candidate {
+    process: ProcessIdentity,
+    serves: Option<(u16, bool)>,
 }
 
-/// A node left running by an earlier walletd, found by its own command line.
-/// Covers a lost or never written pid file. Windows has no equivalent here.
-pub fn find_orphan(data_dir: &Path, binary: &Path) -> Option<NodeRecord> {
-    let binary = std::fs::canonicalize(binary).ok()?;
-    let name = binary.file_name()?;
-    os::processes_with_data_dir(data_dir)
+/// Finds a left over node without a pid file. fuegod takes no lock on its data
+/// directory, so this is what keeps a second node off it.
+pub fn find_orphan(data_dir: &Path, binary: &Path) -> Orphan {
+    let Ok(binary) = std::fs::canonicalize(binary) else {
+        return Orphan::Absent;
+    };
+    let name = |path: &Path| path.file_name().map(|n| n.to_ascii_lowercase());
+    let candidates = os::candidates(data_dir, &binary)
         .into_iter()
-        .find_map(|(pid, rpc_port, testnet)| {
+        .filter_map(|(pid, serves)| {
             let process = identify(pid)?;
-            (process.exe.file_name() == Some(name)).then_some(NodeRecord {
-                process,
-                rpc_port,
-                testnet,
-            })
+            (name(&process.exe) == name(&binary)).then_some(Candidate { process, serves })
         })
+        .collect();
+    choose(candidates)
+}
+
+fn choose(mut candidates: Vec<Candidate>) -> Orphan {
+    if candidates.len() > 1 {
+        return Orphan::Unsure("more than one fuegod may be using this node data");
+    }
+    match candidates.pop() {
+        None => Orphan::Absent,
+        Some(Candidate {
+            process,
+            serves: Some((rpc_port, testnet)),
+        }) => Orphan::Found(NodeRecord {
+            process,
+            rpc_port,
+            testnet,
+        }),
+        Some(_) => Orphan::Unsure("a running fuegod could not be checked for this node data"),
+    }
+}
+
+/// The data directory named by a node's arguments, its RPC port and network.
+fn node_arguments(args: &[std::ffi::OsString]) -> Option<(PathBuf, u16, bool)> {
+    let value_of = |flag: &str| {
+        let at = args.iter().position(|a| a == flag)?;
+        args.get(at + 1)
+    };
+    let data_dir = PathBuf::from(value_of("--data-dir")?);
+    let port = value_of("--rpc-bind-port")?.to_str()?.parse().ok()?;
+    Some((data_dir, port, args.iter().any(|a| a == "--testnet")))
 }
 
 /// Move a possibly-corrupt, rebuildable `blockindexes.dat` aside so the next
@@ -367,8 +386,8 @@ mod os {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn processes_with_data_dir(data_dir: &Path) -> Vec<(u32, u16, bool)> {
-        use std::os::unix::ffi::OsStrExt;
+    pub fn candidates(data_dir: &Path, _binary: &Path) -> Vec<(u32, Option<(u16, bool)>)> {
+        use std::os::unix::ffi::OsStringExt;
         let Ok(entries) = std::fs::read_dir("/proc") else {
             return Vec::new();
         };
@@ -376,17 +395,12 @@ mod os {
             .filter_map(|entry| {
                 let pid: u32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
                 let raw = std::fs::read(format!("/proc/{}/cmdline", pid)).ok()?;
-                let args: Vec<&[u8]> = raw.split(|b| *b == 0).collect();
-                let value_of = |flag: &str| {
-                    let at = args.iter().position(|a| *a == flag.as_bytes())?;
-                    args.get(at + 1).copied()
-                };
-                if value_of("--data-dir")? != data_dir.as_os_str().as_bytes() {
-                    return None;
-                }
-                let port = std::str::from_utf8(value_of("--rpc-bind-port")?).ok()?;
-                let testnet = args.iter().any(|a| *a == b"--testnet");
-                Some((pid, port.parse().ok()?, testnet))
+                let args: Vec<_> = raw
+                    .split(|b| *b == 0)
+                    .map(|a| std::ffi::OsString::from_vec(a.to_vec()))
+                    .collect();
+                let (dir, port, testnet) = super::node_arguments(&args)?;
+                (dir == data_dir).then_some((pid, Some((port, testnet))))
             })
             .collect()
     }
@@ -444,7 +458,7 @@ mod os {
     }
 
     #[cfg(not(target_os = "linux"))]
-    pub fn processes_with_data_dir(data_dir: &Path) -> Vec<(u32, u16, bool)> {
+    pub fn candidates(data_dir: &Path, _binary: &Path) -> Vec<(u32, Option<(u16, bool)>)> {
         let marker = format!(" --data-dir {} --rpc-bind-port ", data_dir.display());
         ps(&["-axww", "-o", "pid=,command="])
             .unwrap_or_default()
@@ -454,7 +468,7 @@ mod os {
                 let (_, rest) = command.split_once(&marker)?;
                 let port = rest.split_whitespace().next()?.parse().ok()?;
                 let testnet = rest.split_whitespace().any(|a| a == "--testnet");
-                Some((pid.parse().ok()?, port, testnet))
+                Some((pid.parse().ok()?, Some((port, testnet))))
             })
             .collect()
     }
@@ -561,8 +575,114 @@ mod os {
         })
     }
 
-    pub fn processes_with_data_dir(_data_dir: &Path) -> Vec<(u32, u16, bool)> {
-        Vec::new()
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *const u16,
+    }
+
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationProcess(
+            process: Handle,
+            class: u32,
+            information: *mut c_void,
+            length: u32,
+            returned: *mut u32,
+        ) -> i32;
+    }
+
+    #[link(name = "shell32")]
+    extern "system" {
+        fn CommandLineToArgvW(command_line: *const u16, count: *mut i32) -> *mut *const u16;
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn K32EnumProcesses(ids: *mut u32, size: u32, needed: *mut u32) -> i32;
+        fn LocalFree(memory: *mut c_void) -> *mut c_void;
+    }
+
+    const PROCESS_COMMAND_LINE_INFORMATION: u32 = 60;
+
+    fn process_ids() -> Vec<u32> {
+        let mut ids = vec![0u32; 16384];
+        let mut needed = 0;
+        let size = (ids.len() * 4) as u32;
+        if unsafe { K32EnumProcesses(ids.as_mut_ptr(), size, &mut needed) } == 0 {
+            return Vec::new();
+        }
+        ids.truncate(needed as usize / 4);
+        ids
+    }
+
+    unsafe fn command_line(pid: u32) -> Option<Vec<std::ffi::OsString>> {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        // u64 storage keeps the returned structure aligned.
+        let mut storage = vec![0u64; 16384];
+        let mut returned = 0;
+        let status = NtQueryInformationProcess(
+            process,
+            PROCESS_COMMAND_LINE_INFORMATION,
+            storage.as_mut_ptr().cast(),
+            (storage.len() * 8) as u32,
+            &mut returned,
+        );
+        CloseHandle(process);
+        if status < 0 {
+            return None;
+        }
+        let text = &*storage.as_ptr().cast::<UnicodeString>();
+        let mut line =
+            std::slice::from_raw_parts(text.buffer, usize::from(text.length) / 2).to_vec();
+        line.push(0);
+        let mut count = 0;
+        let parsed = CommandLineToArgvW(line.as_ptr(), &mut count);
+        if parsed.is_null() {
+            return None;
+        }
+        let args = (0..count as usize)
+            .map(|i| {
+                let arg = *parsed.add(i);
+                let length = (0..).take_while(|n| *arg.add(*n) != 0).count();
+                std::ffi::OsString::from_wide(std::slice::from_raw_parts(arg, length))
+            })
+            .collect();
+        LocalFree(parsed.cast());
+        Some(args)
+    }
+
+    fn same_path(a: &Path, b: &Path) -> bool {
+        let form = |p: &Path| {
+            std::fs::canonicalize(p)
+                .unwrap_or_else(|_| p.to_path_buf())
+                .to_string_lossy()
+                .to_lowercase()
+        };
+        form(a) == form(b)
+    }
+
+    pub fn candidates(data_dir: &Path, binary: &Path) -> Vec<(u32, Option<(u16, bool)>)> {
+        process_ids()
+            .into_iter()
+            .filter_map(|pid| {
+                let exe = identify(pid)?.exe;
+                if !exe.file_name()?.eq_ignore_ascii_case(binary.file_name()?) {
+                    return None;
+                }
+                match unsafe { command_line(pid) }.and_then(|a| super::node_arguments(&a)) {
+                    Some((dir, port, testnet)) => {
+                        same_path(&dir, data_dir).then_some((pid, Some((port, testnet))))
+                    }
+                    // Unreadable arguments matter only for our own binary.
+                    None => same_path(&exe, binary).then_some((pid, None)),
+                }
+            })
+            .collect()
     }
 }
 
@@ -571,12 +691,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn log_tail_keeps_the_end_without_splitting_a_character() {
-        let mut tail = String::new();
-        append_to_tail(&mut tail, &"░".repeat(1000));
-        append_to_tail(&mut tail, "end");
-        assert!(tail.len() <= LOG_TAIL_BYTES);
-        assert!(tail.ends_with("end\n"));
+    fn only_a_single_confirmed_candidate_is_a_left_over_node() {
+        let candidate = |serves| Candidate {
+            process: ProcessIdentity {
+                pid: 2,
+                exe: "fuegod".into(),
+                started: "1".into(),
+            },
+            serves,
+        };
+        let confirmed = || candidate(Some((1, false)));
+        assert!(matches!(choose(vec![]), Orphan::Absent));
+        assert!(matches!(choose(vec![confirmed()]), Orphan::Found(_)));
+        assert!(matches!(choose(vec![candidate(None)]), Orphan::Unsure(_)));
+        assert!(matches!(
+            choose(vec![confirmed(), confirmed()]),
+            Orphan::Unsure(_)
+        ));
     }
 
     #[cfg(unix)]
