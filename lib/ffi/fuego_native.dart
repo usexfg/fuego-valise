@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
@@ -66,6 +67,52 @@ class FuegoNative {
     final s = ptr.toDartString();
     _freeString(ptr);
     return s;
+  }
+
+  /// Starts the wallet service inside this process. [config] holds `mode`
+  /// (`local` or `remote`) and optionally `data_dir`, `remote_host`,
+  /// `remote_port`, `testnet`, `fuegod_path`. Returns `ok`, `port` and the
+  /// bearer `token` of this start, or `ok: false` and `error`.
+  Map<String, dynamic> walletdStart(Map<String, dynamic> config) {
+    final fn = _lib.lookupFunction<_WalletdStartNative, _WalletdStartDart>(
+      'fuego_walletd_start',
+    );
+    final configPtr = jsonEncode(config).toNativeUtf8();
+    try {
+      return _takeJson(fn(configPtr));
+    } finally {
+      calloc.free(configPtr);
+    }
+  }
+
+  /// The health contract body plus `listening`; `ok: false` when not running.
+  Map<String, dynamic> walletdStatus() => _takeJson(
+    _lib.lookupFunction<_WalletdCallNative, _WalletdCallDart>(
+      'fuego_walletd_status',
+    )(),
+  );
+
+  /// Rebinds the listener after the system closed it. Returns as [walletdStart].
+  Map<String, dynamic> walletdRelisten() => _takeJson(
+    _lib.lookupFunction<_WalletdCallNative, _WalletdCallDart>(
+      'fuego_walletd_relisten',
+    )(),
+  );
+
+  /// Stops the service, blocking this isolate for up to about [waitMs] while
+  /// fuegod saves. Returns `ok` and `node_stopped`; fuegod is never forced.
+  Map<String, dynamic> walletdStop(int waitMs) {
+    final fn = _lib.lookupFunction<_WalletdStopNative, _WalletdStopDart>(
+      'fuego_walletd_stop',
+    );
+    return _takeJson(fn(waitMs < 0 ? 0 : waitMs));
+  }
+
+  Map<String, dynamic> _takeJson(Pointer<Utf8> ptr) {
+    if (ptr == nullptr) return {'ok': false, 'error': 'no reply'};
+    final json = ptr.toDartString();
+    _freeString(ptr);
+    return jsonDecode(json) as Map<String, dynamic>;
   }
 
   /// Generate a random keypair.
@@ -653,3 +700,10 @@ typedef _MineShareDart =
       Pointer<Uint32> outNonce,
       Pointer<Uint8> outHash,
     );
+
+typedef _WalletdStartNative = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _WalletdStartDart = Pointer<Utf8> Function(Pointer<Utf8>);
+typedef _WalletdCallNative = Pointer<Utf8> Function();
+typedef _WalletdCallDart = Pointer<Utf8> Function();
+typedef _WalletdStopNative = Pointer<Utf8> Function(Uint64);
+typedef _WalletdStopDart = Pointer<Utf8> Function(int);
