@@ -182,6 +182,29 @@ void main() {
     expect(find.text('Node: Ready.'), findsOneWidget);
   });
 
+  testWidgets('the page keeps its state when the panel hides', (tester) async {
+    var phase = 'loading';
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatusPanel(
+            read: () => _input(phase),
+            onRetry: () {},
+            onChooseAutomatic: () {},
+            details: () => const [],
+            alwaysShow: false,
+            child: const TextField(),
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), 'kept');
+    phase = 'ready';
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.textContaining('Node:'), findsNothing);
+    expect(find.text('kept'), findsOneWidget);
+  });
+
   test('the splash shows no warning for a slow node', () {
     const slow = ConnectionEndpoints(
       mode: ConnectionMode.local,

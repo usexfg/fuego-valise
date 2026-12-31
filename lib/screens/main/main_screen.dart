@@ -57,14 +57,8 @@ class _MainScreenState extends State<MainScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Column(
-        children: [
-          _statusPanel(),
-          // Main content
-          Expanded(
-            child: IndexedStack(index: _currentIndex, children: _screens),
-          ),
-        ],
+      body: _withStatusPanel(
+        IndexedStack(index: _currentIndex, children: _screens),
       ),
       bottomNavigationBar: Container(
         decoration: BoxDecoration(
@@ -131,8 +125,9 @@ class _MainScreenState extends State<MainScreen> {
     );
   }
 
-  Widget _statusPanel() {
+  Widget _withStatusPanel(Widget page) {
     return StatusPanel(
+      child: page,
       alwaysShow: _currentIndex == 0,
       read: _readStatus,
       onRetry: () => _applyChoice(app.nodeConnection.choice),

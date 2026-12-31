@@ -17,6 +17,9 @@ class StatusPanel extends StatefulWidget {
   final bool alwaysShow;
   final Duration interval;
 
+  /// The page under the panel. It loses its top inset while the panel shows.
+  final Widget? child;
+
   const StatusPanel({
     super.key,
     required this.read,
@@ -25,6 +28,7 @@ class StatusPanel extends StatefulWidget {
     required this.details,
     this.alwaysShow = true,
     this.interval = const Duration(seconds: 2),
+    this.child,
   });
 
   @override
@@ -81,12 +85,30 @@ class _StatusPanelState extends State<StatusPanel> {
 
   @override
   Widget build(BuildContext context) {
+    final panel = _panel(context);
+    final child = widget.child;
+    if (child == null) return panel ?? const SizedBox.shrink();
+    return Column(
+      children: [
+        panel ?? const SizedBox.shrink(),
+        Expanded(
+          child: MediaQuery.removePadding(
+            context: context,
+            removeTop: panel != null,
+            child: child,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget? _panel(BuildContext context) {
     final input = widget.read();
     final view = describeStatus(input);
     final labelled =
         input.fallbackActive || input.namedNodeDown || input.nodeUnconfirmed;
     final healthy = view.node.level == StatusLevel.ok && !labelled;
-    if (healthy && !widget.alwaysShow) return const SizedBox.shrink();
+    if (healthy && !widget.alwaysShow) return null;
     final canRetry =
         !input.serviceRunning ||
         view.node.level == StatusLevel.problem ||
