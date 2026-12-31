@@ -12,8 +12,9 @@ const TOKEN: &str = "test-token-headless";
 
 /// One isolated HOME and its ports; `slot` keeps tests apart.
 struct Rig {
-    home: tempfile::TempDir,
+    // Declared first: it reads its pids from `home` when dropped.
     node: NodeDir,
+    home: tempfile::TempDir,
     http: u16,
     rpc: u16,
     p2p: u16,
@@ -25,7 +26,7 @@ impl Rig {
         let node = NodeDir::new(&home.path().join("fuego-wallet"), conf);
         std::fs::write(home.path().join("token"), TOKEN).unwrap();
         let base = 39000 + slot * 50;
-        Self { home, node, http: base, rpc: base + 1, p2p: base + 30 }
+        Self { node, home, http: base, rpc: base + 1, p2p: base + 30 }
     }
 
     fn command(&self, extra: &[&str]) -> Command {
