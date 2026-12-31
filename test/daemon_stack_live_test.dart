@@ -11,15 +11,28 @@ import 'package:fuego/services/node_connection.dart';
 ///
 /// Requires:
 /// - `rust-fuego-wallet/target/release/fuego_walletd`
-/// - `rust-fuego-wallet/target/release/fuegod` (via --local or separate)
-/// - `xfgo/swapxfg/xfg-swapd` (Go headless)
+/// - `fuego-suite/build/src/fuegod`
+/// - `fuego-suite/build/src/xfg-swapd`
 ///
-/// Skips automatically when binaries are missing so CI without binaries stays green.
+/// Skips when binaries are missing, unless `FUEGO_REQUIRE_BINARIES=1`.
 void main() {
   final root = Directory.current.path;
-  final walletd = File('$root/rust-fuego-wallet/target/release/fuego_walletd');
-  final swapd = File('$root/xfgo/swapxfg/xfg-swapd');
-  final hasBins = walletd.existsSync() && swapd.existsSync();
+  final binaries = [
+    '$root/rust-fuego-wallet/target/release/fuego_walletd',
+    '$root/fuego-suite/build/src/fuegod',
+    '$root/fuego-suite/build/src/xfg-swapd',
+  ];
+  final suffix = Platform.isWindows ? '.exe' : '';
+  final missing = binaries
+      .where((path) => !File('$path$suffix').existsSync())
+      .toList();
+  final hasBins = missing.isEmpty;
+
+  if (Platform.environment['FUEGO_REQUIRE_BINARIES'] == '1') {
+    test('required binaries are present', () {
+      expect(missing, isEmpty);
+    });
+  }
 
   group('live daemon stack (testnet local)', () {
     test(
