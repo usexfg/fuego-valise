@@ -1330,6 +1330,11 @@ async fn verify_payment_handler(
     }
 }
 
+#[cfg(test)]
+async fn panic_for_test() -> &'static str {
+    panic!("handler panic requested by a test")
+}
+
 pub async fn run_server(
     state: Arc<AppState>,
     listener: tokio::net::TcpListener,
@@ -1377,7 +1382,10 @@ pub async fn run_server(
         .route("/getactiveswaps", get(fuegod_get))
         .route("/getswapstatus", get(fuegod_get))
         .route("/getinfo", get(fuegod_get))
-        .route("/getinfo", post(fuegod_post))
+        .route("/getinfo", post(fuegod_post));
+    #[cfg(test)]
+    let app = app.route("/test_panic", get(panic_for_test));
+    let app = app
         .layer(cors)
         .with_state(state);
 

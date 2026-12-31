@@ -76,18 +76,35 @@ impl Node {
         }
     }
 
+    /// Asks the node to save and exit. Returns whether it ended within `wait`.
+    pub async fn stop_politely(&mut self, wait: Duration) -> bool {
+        if self.exit_reason().is_some() {
+            return true;
+        }
+        let deadline = Instant::now() + wait;
+        self.request_stop().await;
+        loop {
+            if self.exit_reason().is_some() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+
+    /// Collects the exit status of a child that outlives its supervisor.
+    pub fn reap_in_background(self) {
+        if let NodeProcess::Own { mut child, .. } = self.process {
+            std::thread::spawn(move || child.wait());
+        }
+    }
+
     /// Asks the node to save and exit; forces it only after `grace`.
     pub async fn stop(&mut self, grace: Duration) {
-        if self.exit_reason().is_some() {
+        if self.stop_politely(grace).await {
             return;
-        }
-        self.request_stop().await;
-        let deadline = Instant::now() + grace;
-        while Instant::now() < deadline {
-            if self.exit_reason().is_some() {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
         }
         log::warn!(
             "fuegod did not stop within {}s; forcing it",

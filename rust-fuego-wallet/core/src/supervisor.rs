@@ -10,6 +10,8 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
 pub const STOP_GRACE: Duration = Duration::from_secs(120);
+pub const DEFAULT_RPC_PORT: u16 = 18180;
+pub const DEFAULT_P2P_PORT: u16 = 10808;
 const BACKOFF_SECS: [u64; 6] = [1, 2, 5, 15, 30, 60];
 const STABLE_AFTER: Duration = Duration::from_secs(600);
 const POLL_EVERY: Duration = Duration::from_secs(1);
@@ -33,7 +35,7 @@ pub enum Phase {
     Stopping,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Mode {
     Local,
@@ -286,9 +288,10 @@ fn write_record(data_dir: &Path, node: &Node) {
     }
 }
 
-fn find_left_over(data_dir: &Path) -> Option<Node> {
+fn find_left_over(config: &LocalConfig) -> Option<Node> {
+    let data_dir = config.data_dir.as_path();
     let record = read_record(data_dir)
-        .or_else(|| fuegod::find_orphan(data_dir, &crate::release::find_fuegod().ok()?))?;
+        .or_else(|| fuegod::find_orphan(data_dir, &config.binary().ok()?))?;
     Some(Node {
         process: NodeProcess::Adopted(record.process),
         rpc_port: record.rpc_port,
@@ -301,6 +304,68 @@ pub struct LocalConfig {
     pub rpc_port: u16,
     pub p2p_port: u16,
     pub testnet: bool,
+    /// An exact path to fuegod; `None` searches the bundle and `PATH`.
+    pub binary: Option<PathBuf>,
+}
+
+impl LocalConfig {
+    fn binary(&self) -> Result<PathBuf, String> {
+        match &self.binary {
+            Some(path) if path.is_file() => Ok(path.clone()),
+            Some(_) => Err(MISSING.to_string()),
+            None => crate::release::find_fuegod().map_err(|e| {
+                log::warn!("{}", e);
+                MISSING.to_string()
+            }),
+        }
+    }
+}
+
+/// What is left once supervision ends: the node, still running, and the lock on
+/// its data directory. The caller decides how long to wait for it.
+pub struct Stopped {
+    node: Option<Node>,
+    lock: Option<File>,
+    data_dir: PathBuf,
+}
+
+impl Stopped {
+    pub fn without_node() -> Self {
+        Self {
+            node: None,
+            lock: None,
+            data_dir: PathBuf::new(),
+        }
+    }
+
+    /// Waits up to 120s and then forces the node: for a process about to exit.
+    pub async fn stop_and_force(mut self) {
+        if let Some(node) = self.node.as_mut() {
+            node.stop(STOP_GRACE).await;
+        }
+        self.forget_stopped_node();
+    }
+
+    /// Asks the node to stop and never forces it. Returns whether it ended
+    /// within `wait`; if not, the pid file lets the next start adopt it.
+    pub async fn stop_within(mut self, wait: Duration) -> bool {
+        if let Some(node) = self.node.as_mut() {
+            if !node.stop_politely(wait).await {
+                if let Some(node) = self.node.take() {
+                    node.reap_in_background();
+                }
+                return false;
+            }
+        }
+        self.forget_stopped_node();
+        true
+    }
+
+    fn forget_stopped_node(&mut self) {
+        if self.lock.is_some() {
+            let _ = std::fs::remove_file(self.data_dir.join(PID_FILE));
+        }
+    }
 }
 
 enum Outcome {
@@ -328,7 +393,7 @@ impl Supervisor {
         let mut node = None;
         let mut unwanted = None;
         if lock.is_some() {
-            match find_left_over(&config.data_dir) {
+            match find_left_over(&config) {
                 Some(found) if found.testnet == config.testnet => node = Some(found),
                 found => unwanted = found,
             }
@@ -352,18 +417,32 @@ impl Supervisor {
         self.config.rpc_port
     }
 
-    /// Runs until `stop` turns true, then stops the node politely.
-    pub async fn run(mut self, status: Arc<NodeStatus>, mut stop: watch::Receiver<bool>) {
+    /// Runs until `stop` turns true.
+    pub async fn run(
+        mut self,
+        status: Arc<NodeStatus>,
+        mut stop: watch::Receiver<bool>,
+    ) -> Stopped {
+        self.supervise(&status, &mut stop).await;
+        status.set_stopping();
+        Stopped {
+            node: self.node.take().or_else(|| self.unwanted.take()),
+            lock: self.lock.take(),
+            data_dir: self.config.data_dir,
+        }
+    }
+
+    async fn supervise(&mut self, status: &NodeStatus, stop: &mut watch::Receiver<bool>) {
         let mut backoff = Backoff { failures: 0 };
         while self.lock.is_none() {
             let wait = backoff.next(Duration::ZERO);
             status.degraded("another fuego_walletd is managing this node".into(), wait);
-            if stopped_within(&mut stop, wait).await {
+            if stopped_within(stop, wait).await {
                 return;
             }
             self.lock = lock_data_dir(&self.config.data_dir);
             if self.lock.is_some() {
-                match find_left_over(&self.config.data_dir) {
+                match find_left_over(&self.config) {
                     Some(found)
                         if found.testnet == self.config.testnet
                             && found.rpc_port == self.config.rpc_port =>
@@ -374,9 +453,13 @@ impl Supervisor {
                 }
             }
         }
-        if let Some(mut old) = self.unwanted.take() {
+        if let Some(old) = self.unwanted.as_mut() {
             log::info!("stopping a left over fuegod that does not fit this session");
-            old.stop(STOP_GRACE).await;
+            tokio::select! {
+                _ = stop.wait_for(|s| *s) => return,
+                _ = old.stop(STOP_GRACE) => {}
+            }
+            self.unwanted = None;
         }
         if let Some(node) = &self.node {
             log::info!("adopting the running fuegod, pid {}", node.pid());
@@ -390,12 +473,12 @@ impl Supervisor {
         let client = http_client();
         while !*stop.borrow() {
             if self.node.is_none() {
-                match self.start_node(&status) {
+                match self.start_node(status) {
                     Ok(node) => self.node = Some(node),
                     Err(error) => {
                         let wait = backoff.next(Duration::ZERO);
                         status.degraded(error, wait);
-                        if stopped_within(&mut stop, wait).await {
+                        if stopped_within(stop, wait).await {
                             break;
                         }
                         continue;
@@ -406,11 +489,14 @@ impl Supervisor {
                 continue;
             };
             let started = Instant::now();
-            match Self::observe(node, &client, &status, &mut stop).await {
+            match Self::observe(node, &client, status, stop).await {
                 Outcome::Stop => break,
                 Outcome::WrongNetwork => {
                     log::warn!("the adopted fuegod serves another network; replacing it");
-                    node.stop(STOP_GRACE).await;
+                    tokio::select! {
+                        _ = stop.wait_for(|s| *s) => break,
+                        _ = node.stop(STOP_GRACE) => {}
+                    }
                     self.node = None;
                 }
                 Outcome::Exited { reason, answered } => {
@@ -439,34 +525,22 @@ impl Supervisor {
                     };
                     let wait = backoff.next(ran_for);
                     status.degraded(error, wait);
-                    if stopped_within(&mut stop, wait).await {
+                    if stopped_within(stop, wait).await {
                         break;
                     }
                 }
             }
         }
-
-        status.set_stopping();
-        if let Some(mut node) = self.node.take() {
-            node.stop(STOP_GRACE).await;
-            status.update(|s| s.running = false);
-        }
-        if self.lock.is_some() {
-            let _ = std::fs::remove_file(self.config.data_dir.join(PID_FILE));
-        }
     }
 
     fn start_node(&mut self, status: &NodeStatus) -> Result<Node, String> {
-        let binary = crate::release::find_fuegod().map_err(|e| {
-            log::warn!("{}", e);
-            MISSING.to_string()
-        })?;
+        let binary = self.config.binary()?;
         let p2p_port = free_port(self.config.p2p_port, &[self.config.rpc_port]);
         let node = fuegod::spawn(&fuegod::SpawnArgs {
             binary: &binary,
             data_dir: &self.config.data_dir,
             rpc_port: self.config.rpc_port,
-            p2p_port: (p2p_port != crate::DEFAULT_P2P_PORT).then_some(p2p_port),
+            p2p_port: (p2p_port != DEFAULT_P2P_PORT).then_some(p2p_port),
             testnet: self.config.testnet,
         })
         .map_err(|e| format!("fuegod could not be started ({})", e.kind()))?;

@@ -1,34 +1,14 @@
-#![allow(dead_code)]
-
-mod base58;
-mod crypto;
-mod daemon;
-mod fuegod;
-mod keystore;
-mod release;
-mod scanner;
-mod server;
-mod supervisor;
-mod swapd;
-mod wallet_service;
-mod wallet_slot;
-mod walletd;
-
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use crate::wallet_slot::WalletSlot;
-use supervisor::{LocalConfig, Mode, NodeStatus, Supervisor};
+use rust_fuego_wallet::supervisor::{
+    self, LocalConfig, Mode, NodeStatus, Supervisor, DEFAULT_P2P_PORT,
+};
+use rust_fuego_wallet::wallet_slot::{read_seed_file, WalletSlot};
+use rust_fuego_wallet::{default_wallet_dir, server, swapd};
 use tokio::sync::watch;
 
-pub const DEFAULT_P2P_PORT: u16 = 10808;
 const SERVER_DRAIN: std::time::Duration = std::time::Duration::from_secs(5);
-
-fn default_wallet_dir() -> PathBuf {
-    directories::ProjectDirs::from("org", "usexfg", "fuego-wallet")
-        .map(|d| d.data_local_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from(".fuego-wallet"))
-}
 
 #[derive(Parser)]
 #[command(name = "fuego-wallet", about = "Fuego-native wallet")]
@@ -94,18 +74,6 @@ enum Commands {
 pub fn read_auth_token_file(path: &Path) -> Result<String, Box<dyn std::error::Error>> {
     let raw = std::fs::read_to_string(path)?;
     Ok(raw.trim().to_string())
-}
-
-fn read_seed_file(wallet_dir: &PathBuf) -> Option<[u8; 32]> {
-    use zeroize::Zeroize;
-    let mut data = std::fs::read(wallet_dir.join("master_seed.bin")).ok()?;
-    let seed = (data.len() == 32).then(|| {
-        let mut seed = [0u8; 32];
-        seed.copy_from_slice(&data);
-        seed
-    });
-    data.zeroize();
-    seed
 }
 
 fn load_or_create_seed(wallet_dir: &PathBuf) -> Result<[u8; 32], Box<dyn std::error::Error>> {
@@ -202,16 +170,17 @@ async fn run_swapd(
         Ok(process) => process,
         Err(e) => return log::warn!("xfg-swapd not started: {}", e),
     };
+    let readiness = async {
+        if swapd::SwapdProcess::wait_ready(std::time::Duration::from_secs(15)).await {
+            log::info!("xfg-swapd started, rpc {}", swapd::SWAPD_RPC_PORT);
+        } else {
+            log::warn!("xfg-swapd did not become ready within 15s");
+        }
+        std::future::pending::<()>().await
+    };
     tokio::select! {
         _ = stop.wait_for(|s| *s) => {}
-        ready = swapd::SwapdProcess::wait_ready(std::time::Duration::from_secs(15)) => {
-            if ready {
-                log::info!("xfg-swapd started, rpc {}", swapd::SWAPD_RPC_PORT);
-            } else {
-                log::warn!("xfg-swapd did not become ready within 15s");
-            }
-            let _ = stop.wait_for(|s| *s).await;
-        }
+        _ = readiness => {}
     }
     let _ = tokio::task::spawn_blocking(move || drop(process)).await;
 }
@@ -249,6 +218,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         rpc_port: daemon_port,
                         p2p_port,
                         testnet,
+                        binary: None,
                     },
                     &[cli.port, swapd::SWAPD_RPC_PORT],
                 )
@@ -267,14 +237,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 if cli.seed.is_some() {
                     return Err("--seed cannot be combined with --await-wallet".into());
                 }
-                // A master_seed.bin left by an older walletd held a wallet the GUI never
-                // showed; keep syncing it so its funds can be swept (sweep_legacy_wallet).
-                if let Some(seed) = read_seed_file(&wallet_dir) {
-                    match slot.open_at(seed, &wallet_dir, true).await {
-                        Ok(id) => log::info!("legacy walletd wallet {} found (master_seed.bin)", id),
-                        Err(e) => log::warn!("legacy master_seed.bin wallet not opened: {}", e),
-                    }
-                }
+                slot.open_legacy().await;
                 log::info!("waiting for open_wallet");
             } else {
                 let seed = match &cli.seed {
@@ -313,11 +276,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
             let node_task = match supervisor {
                 Some(s) => tokio::spawn(s.run(Arc::clone(&node), stop.clone())),
-                None => tokio::spawn(supervisor::watch_remote(
-                    daemon_url.clone(),
-                    Arc::clone(&node),
-                    stop.clone(),
-                )),
+                None => {
+                    let watch = supervisor::watch_remote(
+                        daemon_url.clone(),
+                        Arc::clone(&node),
+                        stop.clone(),
+                    );
+                    tokio::spawn(async move {
+                        watch.await;
+                        supervisor::Stopped::without_node()
+                    })
+                }
             };
 
             let state = Arc::new(server::AppState {
@@ -343,7 +312,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(task) = swapd_task {
                 let _ = task.await;
             }
-            let _ = node_task.await;
+            if let Ok(stopped) = node_task.await {
+                stopped.stop_and_force().await;
+            }
             if let Some(failure) = server_failure {
                 return Err(failure.into());
             }
