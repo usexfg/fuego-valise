@@ -20,17 +20,19 @@ DaemonManager _manager({
   monitorInterval: const Duration(minutes: 5),
 );
 
+String _label(String path, String body) {
+  if (body.isEmpty) return path;
+  final call = jsonDecode(body) as Map;
+  return '${call['method']}';
+}
+
 /// A loopback server that records each request's method or path.
 Future<(HttpServer, List<String>)> _recorder() async {
   final seen = <String>[];
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   server.listen((request) async {
     final body = await utf8.decoder.bind(request).join();
-    seen.add(
-      body.isEmpty
-          ? request.uri.path
-          : '${(jsonDecode(body) as Map)['method']}',
-    );
+    seen.add(_label(request.uri.path, body));
     request.response.write('{}');
     await request.response.close();
   });
@@ -43,10 +45,10 @@ void main() {
   test('Stop holds until the user starts swaps again', () async {
     final directory = Directory.systemTemp.createTempSync('swapd');
     addTearDown(() => directory.deleteSync(recursive: true));
-    final config = File('${directory.path}/swap_config.json')
-      ..writeAsStringSync('{}');
-    final manager = _manager(isPhone: false, swapConfig: config.path)
-      ..swapdPort = 1;
+    final config = File('${directory.path}/swap_config.json');
+    config.writeAsStringSync('{}');
+    final manager = _manager(isPhone: false, swapConfig: config.path);
+    manager.swapdPort = 1;
 
     await manager.startAll();
     expect(manager.daemonErrors, contains('swapd'), reason: 'was launched');
@@ -64,8 +66,8 @@ void main() {
   test('a phone manager never asks after xfg-swapd', () async {
     final (server, seen) = await _recorder();
     addTearDown(() => server.close(force: true));
-    final manager = _manager(isPhone: true, swapConfig: '/no/config')
-      ..swapdPort = server.port;
+    final manager = _manager(isPhone: true, swapConfig: '/no/config');
+    manager.swapdPort = server.port;
 
     await manager.startAll(useLocalNode: false, daemonPort: 1);
     await Future<void>.delayed(_moment);
@@ -80,12 +82,8 @@ void main() {
       final (walletd, walletdSeen) = await _recorder();
       addTearDown(() => swapd.close(force: true));
       addTearDown(() => walletd.close(force: true));
-      final bus = DaemonEventBus(watchSwaps: watch)
-        ..start(
-          fuegodPort: 1,
-          walletdPort: walletd.port,
-          swapdPort: swapd.port,
-        );
+      final bus = DaemonEventBus(watchSwaps: watch);
+      bus.start(fuegodPort: 1, walletdPort: walletd.port, swapdPort: swapd.port);
       await Future<void>.delayed(_moment);
       bus.stop();
 
