@@ -369,6 +369,8 @@ def host_main():
             library.fuego_string_free(pointer)
         print("@" + reply, flush=True)
 
+    if spec.get("ignore_term"):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     call("fuego_walletd_start", json.dumps(spec["config"]).encode(),
          argtypes=[ctypes.c_char_p])
     for line in sys.stdin:
@@ -383,7 +385,7 @@ def host_main():
 class Host:
     """One run of the app."""
 
-    def __init__(self, stack):
+    def __init__(self, stack, ignore_term=False):
         self.opened_at = time.monotonic()
         with open(stack.log_file(), "wb") as log:
             self.proc = subprocess.Popen(
@@ -396,7 +398,8 @@ class Host:
         self.replies = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
         self.send(json.dumps({"library": str(library_path(stack.bundle)),
-                              "config": stack.config()}))
+                              "config": stack.config(),
+                              "ignore_term": ignore_term}))
         reply = self.reply(HEALTH_DEADLINE, "start")
         require(reply.get("ok"), "start failed: %s" % reply.get("error"))
         self.port, self.token = reply["port"], reply["token"]
@@ -742,8 +745,13 @@ def s6_node_missing(stack, args):
 
 
 def s7_stop_during_load(stack, args):
-    """A node frozen while loading stands for a chain load of any length."""
-    host = stack.host = Host(stack)
+    """A node frozen while loading stands for a chain load of any length.
+
+    macOS kills even a stopped process on a SIGTERM it does not handle, which
+    a loading fuegod does not. There the node inherits an ignored SIGTERM, so
+    that only a forced kill can end it, and the next launch must adopt it.
+    """
+    host = stack.host = Host(stack, ignore_term=MACOS)
     found = wait_until(stack.tracker.nodes, 30, 0.02)
     require(found, "no node process appeared")
     node = found[0]
@@ -766,6 +774,15 @@ def s7_stop_during_load(stack, args):
         if LINUX:
             host.exit()
         set_frozen(node, False)
+        if MACOS:
+            host.exit()
+            second = stack.open()
+            require(stack.expect_node() == node,
+                    "the loading node left behind was not adopted")
+            stack.forget_clean_stop()
+            stack.close(second, "stop of the node left loading")
+            stack.expect_clean_end(watch, "node left loading")
+            return
     except BaseException:
         stack.tracker.kill(node)
         raise
