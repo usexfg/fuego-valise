@@ -1,68 +1,62 @@
 import 'package:flutter/material.dart';
+import 'trading_tokens.dart';
 
 class HearthTheme {
   HearthTheme._();
 
-  static const Color bgPure = Color(0xFF000000); // Obsidian — house base
-  static const Color bgDeep = Color(0xFF0E0E0E);
-  static const Color bgCard = Color(0xFF1E1E1E); // Brushed platinum dark
-  static const Color bgSurface = Color(0xFF121212);
-  static const Color bgElevated = Color(0xFF2A2A2A);
-  static const Color bgInput = Color(0xFF1B1B1B);
+  static const Color bgPure = TradingTokens.surfaceBase;
+  static const Color bgDeep = TradingTokens.surfacePanel;
+  static const Color bgCard = TradingTokens.surfaceRaised;
+  static const Color bgSurface = TradingTokens.surfacePanel;
+  static const Color bgElevated = TradingTokens.surfaceHover;
+  static const Color bgInput = TradingTokens.surfaceRaised;
 
-  static const Color bidPrimary = Color(
-    0xFF3D5A80,
-  ); // Midnight Blue — bids (private banking)
-  static const Color bidLight = Color(0xFF5A7A9C);
-  static const Color bidBg = Color(0x183D5A80);
-  static const Color bidDepth = Color(0x303D5A80);
+  static const Color bidPrimary = TradingTokens.positive;
+  static final Color bidLight = TradingTokens.positiveMedium;
+  static final Color bidBg = TradingTokens.positiveTint;
+  static final Color bidDepth = TradingTokens.positiveTint;
 
-  static const Color askPrimary = Color(
-    0xFFC5A059,
-  ); // Champagne gold — house primary
-  static const Color askLight = Color(0xFFD4B896);
-  static const Color askBg = Color(0x18C5A059);
-  static const Color askDepth = Color(0x30C5A059);
+  static const Color askPrimary = TradingTokens.negative;
+  static final Color askLight = TradingTokens.negativeMedium;
+  static final Color askBg = TradingTokens.negativeTint;
+  static final Color askDepth = TradingTokens.negativeTint;
 
-  static const Color textWhite = Color(0xFFF5F5F5); // Cream parchment
-  static const Color textPrimary = Color(0xFFA3A3A3);
-  static const Color textSecondary = Color(0xFF808080);
-  static const Color textMuted = Color(0xFF6B6560);
-  static const Color textDim = Color(0xFF3A352F);
+  static const Color accent = TradingTokens.accent;
 
-  static const Color divider = Color(0xFF2C2C2C);
-  static const Color border = Color(0xFF3A352F);
+  static const Color textWhite = TradingTokens.textPrimary;
+  static const Color textPrimary = TradingTokens.textPrimary;
+  static final Color textSecondary = TradingTokens.textSecondary;
+  static final Color textMuted = TradingTokens.textTertiary;
+  static final Color textDim = TradingTokens.textDisabled;
 
-  static const Color chartLine = Color(0xFFC5A059);
-  static const Color chartPulse = Color(0xFFC5A059);
+  static final Color divider = TradingTokens.borderSubtle;
+  static final Color border = TradingTokens.borderDefault;
 
-  // Asset marks — XFG burns ember on coal, HEAT burns white-hot.
-  static const Color xfgEmber = Color(0xFFE8622C);
-  static const Color xfgEmberDeep = Color(0xFF8C3B14);
-  static const Color xfgCoal = Color(0xFF000000);
-  static const Color heatFlame = Color(0xFFEAF6F9);
-  static const Color heatAqua = Color(0xFF9FD4DE);
+  static const Color chartLine = TradingTokens.positive;
+  static const Color chartPulse = TradingTokens.accent;
+
+  static const Color xfgEmber = TradingTokens.accent;
+  static const Color xfgEmberDeep = TradingTokens.accent;
+  static const Color xfgCoal = TradingTokens.surfaceBase;
+  static const Color heatFlame = TradingTokens.textPrimary;
+  static final Color heatAqua = TradingTokens.textSecondary;
 
   static TextStyle mono({
-    double size = 12,
+    double size = TradingTokens.sizeStandard,
     FontWeight weight = FontWeight.w500,
-    Color color = textPrimary,
+    Color? color,
   }) {
-    return TextStyle(
-      fontFamily: 'IBMPlexMono',
-      fontSize: size,
-      fontWeight: weight,
-      color: color,
-      letterSpacing: 0.3,
+    return TradingTokens.mono(
+      size: size,
+      weight: weight,
+      color: color ?? textPrimary,
     );
   }
 
-  static TextStyle label({double size = 10, Color color = textMuted}) {
-    return TextStyle(
-      fontSize: size,
-      fontWeight: FontWeight.w500,
-      color: color,
-      letterSpacing: 0.5,
-    );
+  static TextStyle label({
+    double size = TradingTokens.sizeTertiary,
+    Color? color,
+  }) {
+    return TradingTokens.label(size: size, color: color ?? textMuted);
   }
 }

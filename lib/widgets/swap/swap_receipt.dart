@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/swap_daemon_client.dart';
-import '../../utils/theme.dart';
+import '../../utils/trading_tokens.dart';
 
 class SwapReceipt {
   const SwapReceipt({
@@ -47,34 +47,31 @@ class SwapReceipt {
   final int? timeoutHeight;
   final String? explorerUrl;
 
-  Map<String, dynamic> toJson() {
-    final Map<String, dynamic> map = <String, dynamic>{
-      'swapId': swapId,
-      'pairName': pairName,
-      'state': state,
-      'displayState': displayState,
-      'xfgAmountDecimal': xfgAmountDecimal,
-      'ctrAmountDecimal': ctrAmountDecimal,
-      'lockTypeName': lockTypeName,
-      'ptlcPoint': ptlcPoint,
-      'ctrLockTxId': ctrLockTxId,
-      'confirmations': confirmations,
-      'requiredConfirmations': requiredConfirmations,
-      'blockHeight': blockHeight,
-      'spvVerified': spvVerified,
-      'currentHeight': currentHeight,
-      'peerEndpoint': peerEndpoint,
-      'createdAt': createdAt,
-      'updatedAt': updatedAt,
-      'timeoutHeight': timeoutHeight,
-      'explorerUrl': explorerUrl,
-    };
-    return map;
-  }
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'swapId': swapId,
+    'pairName': pairName,
+    'state': state,
+    'displayState': displayState,
+    'xfgAmountDecimal': xfgAmountDecimal,
+    'ctrAmountDecimal': ctrAmountDecimal,
+    'lockTypeName': lockTypeName,
+    'ptlcPoint': ptlcPoint,
+    'ctrLockTxId': ctrLockTxId,
+    'confirmations': confirmations,
+    'requiredConfirmations': requiredConfirmations,
+    'blockHeight': blockHeight,
+    'spvVerified': spvVerified,
+    'currentHeight': currentHeight,
+    'peerEndpoint': peerEndpoint,
+    'createdAt': createdAt,
+    'updatedAt': updatedAt,
+    'timeoutHeight': timeoutHeight,
+    'explorerUrl': explorerUrl,
+  };
 }
 
 Map<String, dynamic> buildReceipt(SwapInfo swap) {
-  final SwapReceipt receipt = SwapReceipt(
+  return SwapReceipt(
     swapId: swap.swapId,
     pairName: swap.pairName,
     state: swap.state,
@@ -94,20 +91,17 @@ Map<String, dynamic> buildReceipt(SwapInfo swap) {
     updatedAt: swap.updatedAt,
     timeoutHeight: swap.timeoutHeight,
     explorerUrl: swap.explorerUrl,
-  );
-  final Map<String, dynamic> json = receipt.toJson();
-  return json;
+  ).toJson();
 }
 
 Future<void> showSwapReceiptSheet(BuildContext context, SwapInfo swap) async {
-  final Map<String, dynamic> receiptMap = buildReceipt(swap);
-  final String pretty = const JsonEncoder.withIndent('  ').convert(receiptMap);
+  final receiptMap = buildReceipt(swap);
+  final pretty = const JsonEncoder.withIndent('  ').convert(receiptMap);
   await showModalBottomSheet<void>(
     context: context,
-    backgroundColor: AppTheme.cardColor,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-    ),
+    backgroundColor: TradingTokens.surfaceRaised,
+    barrierColor: TradingTokens.surfaceOverlay,
+    shape: TradingTokens.sharpShape,
     isScrollControlled: true,
     builder: (BuildContext ctx) {
       return DraggableScrollableSheet(
@@ -117,129 +111,99 @@ Future<void> showSwapReceiptSheet(BuildContext context, SwapInfo swap) async {
         expand: false,
         builder: (BuildContext context, ScrollController scrollController) {
           return Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+            padding: const EdgeInsets.all(TradingTokens.spaceMd),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: AppTheme.textMuted.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
+                Text(
+                  'SWAP RECEIPT',
+                  style: TradingTokens.mono(
+                    size: TradingTokens.sizePrimary,
+                    weight: FontWeight.w700,
                   ),
                 ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Swap Receipt',
-                  style: TextStyle(
-                    color: AppTheme.textPrimary,
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                const SizedBox(height: 4),
+                const SizedBox(height: TradingTokens.spaceXxs),
                 Text(
                   swap.swapId,
-                  style: const TextStyle(
-                    color: AppTheme.textMuted,
-                    fontSize: 10,
-                    fontFamily: 'IBMPlexMono',
+                  style: TradingTokens.mono(
+                    size: TradingTokens.sizeTertiary,
+                    color: TradingTokens.textTertiary,
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: TradingTokens.spaceSm),
                 Expanded(
                   child: Container(
-                    padding: const EdgeInsets.all(12),
+                    padding: const EdgeInsets.all(TradingTokens.spaceSm),
                     decoration: BoxDecoration(
-                      color: AppTheme.surfaceColor.withValues(alpha: 0.8),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: AppTheme.surfaceColor),
+                      color: TradingTokens.surfacePanel,
+                      border: Border.all(color: TradingTokens.borderDefault),
                     ),
                     child: SingleChildScrollView(
                       controller: scrollController,
                       child: SelectableText(
                         pretty,
-                        style: const TextStyle(
-                          color: AppTheme.textSecondary,
-                          fontSize: 10,
-                          fontFamily: 'IBMPlexMono',
+                        style: TradingTokens.mono(
+                          size: TradingTokens.sizeTertiary,
+                          color: TradingTokens.textSecondary,
                           height: 1.4,
                         ),
                       ),
                     ),
                   ),
                 ),
-                const SizedBox(height: 12),
+                const SizedBox(height: TradingTokens.spaceSm),
                 Row(
                   children: [
                     Expanded(
-                      child: ElevatedButton.icon(
+                      child: OutlinedButton.icon(
                         onPressed: () async {
                           await Clipboard.setData(ClipboardData(text: pretty));
                           if (ctx.mounted) {
                             ScaffoldMessenger.of(ctx).showSnackBar(
-                              const SnackBar(
-                                content: Text('Receipt JSON copied'),
-                                backgroundColor: AppTheme.successColor,
+                              SnackBar(
+                                content: Text(
+                                  'Receipt JSON copied',
+                                  style: TradingTokens.mono(
+                                    size: TradingTokens.sizeSecondary,
+                                    color: TradingTokens.onSolid,
+                                  ),
+                                ),
+                                backgroundColor: TradingTokens.positive,
+                                duration: const Duration(seconds: 2),
                               ),
                             );
                           }
                         },
-                        icon: const Icon(Icons.copy, size: 16),
-                        label: const Text(
-                          'Copy JSON',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.surfaceColor,
-                          foregroundColor: AppTheme.textPrimary,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ),
+                        icon: const Icon(Icons.copy, size: 14),
+                        label: const Text('COPY JSON'),
+                        style: TradingTokens.outlineButton(),
                       ),
                     ),
-                    const SizedBox(width: 12),
+                    const SizedBox(width: TradingTokens.spaceSm),
                     Expanded(
                       child: ElevatedButton.icon(
                         onPressed: () async {
-                          // share_plus not in pubspec.yaml — fallback to copy + SnackBar.
-                          // If share_plus is later added, replace this branch with:
-                          // await Share.share(pretty, subject: 'Swap ${swap.swapId} receipt');
                           await Clipboard.setData(ClipboardData(text: pretty));
                           if (ctx.mounted) {
                             ScaffoldMessenger.of(ctx).showSnackBar(
-                              const SnackBar(
+                              SnackBar(
                                 content: Text(
-                                  'Receipt copied — share via clipboard (share_plus not installed)',
+                                  'Receipt copied to clipboard',
+                                  style: TradingTokens.mono(
+                                    size: TradingTokens.sizeSecondary,
+                                    color: TradingTokens.onSolid,
+                                  ),
                                 ),
-                                backgroundColor: AppTheme.infoColor,
+                                backgroundColor: TradingTokens.accent,
+                                duration: const Duration(seconds: 3),
                               ),
                             );
                           }
                         },
-                        icon: const Icon(Icons.share, size: 16),
-                        label: const Text(
-                          'Share',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppTheme.primaryColor,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                          ),
+                        icon: const Icon(Icons.share, size: 14),
+                        label: const Text('SHARE'),
+                        style: TradingTokens.solidButton(
+                          background: TradingTokens.accent,
                         ),
                       ),
                     ),
@@ -262,20 +226,10 @@ class SwapReceiptButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OutlinedButton.icon(
-      onPressed: () {
-        showSwapReceiptSheet(context, swap);
-      },
-      icon: const Icon(Icons.receipt_long, size: 16),
-      label: const Text(
-        'Receipt',
-        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-      ),
-      style: OutlinedButton.styleFrom(
-        foregroundColor: AppTheme.primaryColor,
-        side: const BorderSide(color: AppTheme.primaryColor),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      ),
+      onPressed: () => showSwapReceiptSheet(context, swap),
+      icon: const Icon(Icons.receipt_long, size: 14),
+      label: const Text('RECEIPT'),
+      style: TradingTokens.outlineButton(),
     );
   }
 }

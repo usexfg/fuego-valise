@@ -2,11 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/chain_info.dart';
-import '../../utils/theme.dart';
+import '../../utils/trading_tokens.dart';
+import '../trading/trading_primitives.dart';
 
-/// Theatre cluster: required dots + status line + tappable explorer + progress.
-///
-/// Mirrors the Act 0 SPV fields wired through SwapDaemonClient.SwapInfo.
 class ConfirmationCluster extends StatelessWidget {
   const ConfirmationCluster({
     super.key,
@@ -27,74 +25,45 @@ class ConfirmationCluster extends StatelessWidget {
   final String? txid;
   final String? spvError;
 
-  int get _required {
-    if (requiredConfirmations > 0) {
-      return requiredConfirmations;
-    }
-    return 6;
-  }
+  int get _required => requiredConfirmations > 0 ? requiredConfirmations : 6;
+
+  bool get _hasError => spvError != null && spvError!.isNotEmpty;
 
   String get _statusText {
-    if (spvError != null && spvError!.isNotEmpty) {
-      return 'SPV: $spvError';
-    }
-    if (txid == null || txid!.isEmpty) {
-      return 'Awaiting commit';
-    }
-    if (confirmations == 0) {
-      return 'Seen in mempool — 0/$_required';
-    }
-    if (!spvVerified) {
-      return '$confirmations/$_required confirmations (unverified)';
-    }
+    if (_hasError) return 'SPV ERROR: $spvError';
+    if (txid == null || txid!.isEmpty) return 'AWAITING COMMIT';
+    if (confirmations == 0) return 'MEMPOOL · 0/$_required';
+    if (!spvVerified) return '$confirmations/$_required (UNVERIFIED)';
     if (confirmations < _required) {
-      return 'Landed $confirmations/$_required — SPV verified at $blockHeight';
+      return 'LANDED $confirmations/$_required · SPV #$blockHeight';
     }
-    return 'Confirmed $confirmations/$_required — ready';
-  }
-
-  bool get _hasError {
-    if (spvError != null && spvError!.isNotEmpty) {
-      return true;
-    }
-    return false;
+    return 'CONFIRMED $confirmations/$_required · READY';
   }
 
   Future<void> _openExplorer(BuildContext context) async {
-    final String? id = txid;
-    if (id == null || id.isEmpty) {
-      return;
-    }
-    final String url = ChainInfo.explorerTxUrl(chain, id);
-    if (url.isEmpty) {
-      return;
-    }
-    final Uri uri = Uri.parse(url);
-    final bool launched = await launchUrl(
-      uri,
-      mode: LaunchMode.externalApplication,
-    );
-    if (!launched && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Could not open $url'),
-          backgroundColor: AppTheme.errorColor,
-        ),
-      );
-    }
+    final id = txid;
+    if (id == null || id.isEmpty) return;
+    final url = ChainInfo.explorerTxUrl(chain, id);
+    if (url.isEmpty) return;
+    await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
   }
 
   Future<void> _copyTxid(BuildContext context) async {
-    final String? id = txid;
-    if (id == null || id.isEmpty) {
-      return;
-    }
+    final id = txid;
+    if (id == null || id.isEmpty) return;
     await Clipboard.setData(ClipboardData(text: id));
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Transaction ID copied'),
-          backgroundColor: AppTheme.successColor,
+        SnackBar(
+          content: Text(
+            'Transaction ID copied',
+            style: TradingTokens.mono(
+              size: TradingTokens.sizeSecondary,
+              color: TradingTokens.onSolid,
+            ),
+          ),
+          backgroundColor: TradingTokens.positive,
+          duration: const Duration(seconds: 2),
         ),
       );
     }
@@ -102,182 +71,115 @@ class ConfirmationCluster extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final int req = _required;
-    final int filled = confirmations.clamp(0, req);
-    final double progress = req > 0
-        ? (confirmations / req).clamp(0.0, 1.0).toDouble()
-        : 0.0;
-    final bool hasTxid = txid != null && txid!.isNotEmpty;
-    final String explorerUrl = hasTxid
-        ? ChainInfo.explorerTxUrl(chain, txid!)
-        : '';
-    final bool canOpen = explorerUrl.isNotEmpty;
+    final req = _required;
+    final filled = confirmations.clamp(0, req);
+    final progress = req > 0 ? (confirmations / req).clamp(0.0, 1.0) : 0.0;
+    final hasTxid = txid != null && txid!.isNotEmpty;
+    final explorerUrl = hasTxid ? ChainInfo.explorerTxUrl(chain, txid!) : '';
+    final canOpen = explorerUrl.isNotEmpty;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [for (int i = 0; i < req; i++) _buildDot(i, filled, req)],
+          spacing: TradingTokens.spaceXs,
+          runSpacing: TradingTokens.spaceXs,
+          children: [for (int i = 0; i < req; i++) _buildTick(i, filled)],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: TradingTokens.spaceXs),
         Text(
           _statusText,
-          style: TextStyle(
-            color: _hasError ? const Color(0xFFC5A059) : AppTheme.textSecondary,
-            fontFamily: 'CormorantGaramond', // Luxury editorial serif
-            fontSize: 11,
-            fontWeight: _hasError ? FontWeight.w600 : FontWeight.w400,
-            height: 1.3,
+          style: TradingTokens.mono(
+            size: TradingTokens.sizeTertiary,
+            weight: FontWeight.w600,
+            color: _hasError
+                ? TradingTokens.negative
+                : (confirmations >= req && spvVerified
+                      ? TradingTokens.positive
+                      : TradingTokens.textSecondary),
           ),
         ),
         if (hasTxid) ...[
-          const SizedBox(height: 6),
+          const SizedBox(height: TradingTokens.spaceXs),
           Row(
             children: [
               Expanded(
-                child: InkWell(
-                  onTap: canOpen ? () => _openExplorer(context) : null,
-                  onLongPress: () => _copyTxid(context),
-                  borderRadius: BorderRadius.circular(4),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            txid!,
-                            style: const TextStyle(
-                              color: AppTheme.textMuted,
-                              fontSize: 10,
-                              fontFamily: 'IBMPlexMono',
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (canOpen) ...[
-                          const SizedBox(width: 4),
-                          const Icon(
-                            Icons.open_in_new,
-                            size: 12,
-                            color: AppTheme.primaryColor,
-                          ),
-                        ],
-                      ],
+                child: TradingFocusable(
+                  onTap: () => _copyTxid(context),
+                  tooltip: 'Copy lock transaction ID',
+                  child: Text(
+                    txid!,
+                    style: TradingTokens.mono(
+                      size: TradingTokens.sizeTertiary,
+                      color: TradingTokens.textTertiary,
                     ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
               ),
               if (blockHeight > 0) ...[
-                const SizedBox(width: 8),
-                InkWell(
-                  onTap: canOpen ? () => _openExplorer(context) : null,
-                  borderRadius: BorderRadius.circular(4),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 2,
-                    ),
-                    child: Text(
-                      '#$blockHeight',
-                      style: const TextStyle(
-                        color: AppTheme.primaryColor,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        decoration: TextDecoration.underline,
-                        decorationColor: AppTheme.primaryColor,
-                      ),
-                    ),
+                const SizedBox(width: TradingTokens.spaceSm),
+                Text(
+                  '#$blockHeight',
+                  style: TradingTokens.mono(
+                    size: TradingTokens.sizeTertiary,
+                    weight: FontWeight.w700,
+                    color: TradingTokens.accent,
+                  ),
+                ),
+              ],
+              if (canOpen) ...[
+                const SizedBox(width: TradingTokens.spaceXs),
+                TradingFocusable(
+                  onTap: () => _openExplorer(context),
+                  tooltip: 'Open transaction in explorer',
+                  padding: const EdgeInsets.all(TradingTokens.spaceXxs),
+                  child: const Icon(
+                    Icons.open_in_new,
+                    size: 12,
+                    color: TradingTokens.accent,
                   ),
                 ),
               ],
             ],
           ),
         ],
-        const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: LinearProgressIndicator(
-            value: progress,
-            minHeight: 4,
-            backgroundColor: AppTheme.surfaceColor,
-            valueColor: const AlwaysStoppedAnimation<Color>(
-              Color(0xFFC5A059),
-            ), // Champagne gold progress
+        const SizedBox(height: TradingTokens.spaceXs),
+        LinearProgressIndicator(
+          value: progress,
+          minHeight: 3,
+          backgroundColor: TradingTokens.surfacePanel,
+          valueColor: AlwaysStoppedAnimation<Color>(
+            _hasError
+                ? TradingTokens.negative
+                : (confirmations >= req && spvVerified
+                      ? TradingTokens.positive
+                      : TradingTokens.accent),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildDot(int index, int filled, int req) {
-    final bool isFilled = index < filled;
-    final bool isCurrent =
-        index == filled && filled < req && filled == confirmations;
-    final bool showCheck = isFilled && spvVerified;
-    final Widget dot = Container(
+  Widget _buildTick(int index, int filled) {
+    final isFilled = index < filled;
+    final showCheck = isFilled && spvVerified;
+    return Container(
       width: 10,
       height: 10,
       decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: isFilled
-            ? Color(0xFFC5A059)
-            : Colors.transparent, // Champagne fill
+        color: isFilled ? TradingTokens.positive : Colors.transparent,
         border: Border.all(
           color: isFilled
-              ? Color(0xFFC5A059)
-              : Color(0xFF3D5A80), // Midnight Blue unfilled
-          width: 1.2,
+              ? TradingTokens.positive
+              : TradingTokens.borderDefault,
+          width: TradingTokens.hairlineWidth,
         ),
       ),
       child: showCheck
-          ? const Icon(
-              Icons.check,
-              size: 7,
-              color: Color(0xFF000000),
-            ) // Black check on gold
+          ? const Icon(Icons.check, size: 8, color: TradingTokens.onSolid)
           : null,
-    );
-    if (!isCurrent || !isFilled) {
-      if (isCurrent && !isFilled) {
-        return _PulsingDot(child: dot);
-      }
-      return dot;
-    }
-    // Current confirming dot pulses; verified dots already have check.
-    // Pulsing applies to the in-progress dot at the confirmation frontier.
-    return _PulsingDot(child: dot);
-  }
-}
-
-class _PulsingDot extends StatefulWidget {
-  const _PulsingDot({required this.child});
-  final Widget child;
-  @override
-  State<_PulsingDot> createState() => _PulsingDotState();
-}
-
-class _PulsingDotState extends State<_PulsingDot> {
-  bool _forward = true;
-
-  @override
-  Widget build(BuildContext context) {
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 1.0, end: _forward ? 1.08 : 1.0),
-      duration: const Duration(milliseconds: 450),
-      onEnd: () {
-        if (mounted) {
-          setState(() {
-            _forward = !_forward;
-          });
-        }
-      },
-      builder: (BuildContext context, double scale, Widget? child) {
-        return Transform.scale(scale: scale, child: child);
-      },
-      child: widget.child,
     );
   }
 }

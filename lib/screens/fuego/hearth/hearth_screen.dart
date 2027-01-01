@@ -1,13 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../bloc/hearth/hearth_cubit.dart';
+import '../../../bloc/wallet/wallet_cubit.dart';
 import '../../../models/candlestick.dart';
 import '../../../models/heat_amm.dart';
 import '../../../services/price_history_service.dart';
-import '../../../utils/hearth_theme.dart';
+import '../../../utils/trading_tokens.dart';
 import '../../../widgets/fuego_chart.dart';
+import '../../../widgets/trading/trading_primitives.dart';
 import 'liquidity_dialogs.dart';
-import '../../../utils/xfg_ticker.dart';
 
 class HearthScreen extends StatefulWidget {
   const HearthScreen({super.key});
@@ -17,29 +19,26 @@ class HearthScreen extends StatefulWidget {
 }
 
 class _HearthScreenState extends State<HearthScreen>
-    with TickerProviderStateMixin {
+    with SingleTickerProviderStateMixin {
+  static const double _heatPegUsd = 1.58;
+  static const double _fatFingerPctThreshold = 0.20;
+
   late TabController _tabController;
   final _amountController = TextEditingController();
   final _priceController = TextEditingController();
+  final _amountFocus = FocusNode();
+  final _priceFocus = FocusNode();
+
   bool _sellXfg = true;
   List<Candlestick>? _candles;
-
-  late AnimationController _pulseController;
-  late Animation<double> _pulseAnim;
-  bool _priceUp = true;
-  double _lastXfgUsd = 0;
+  bool _candlesLoading = true;
+  String _amountUsd = '';
+  String? _validationError;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
-    _pulseController = AnimationController(
-      duration: const Duration(milliseconds: 1400),
-      vsync: this,
-    )..repeat(reverse: true);
-    _pulseAnim = Tween<double>(begin: 0.35, end: 1.0).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
     context.read<HearthCubit>().loadPool();
     _amountController.addListener(_updateUsd);
     _loadPriceData();
@@ -47,476 +46,777 @@ class _HearthScreenState extends State<HearthScreen>
 
   Future<void> _loadPriceData() async {
     final candles = await PriceHistoryService().loadAll();
-    if (mounted) setState(() => _candles = candles);
+    if (!mounted) return;
+    setState(() {
+      _candles = candles;
+      _candlesLoading = false;
+    });
   }
 
-  String _amountUsd = '';
   void _updateUsd() {
-    final text = _amountController.text.trim();
-    final val = double.tryParse(text);
-    if (val == null || val == 0) {
+    final val = double.tryParse(_amountController.text.trim());
+    if (val == null || val <= 0) {
       if (_amountUsd.isNotEmpty) setState(() => _amountUsd = '');
       return;
     }
-    const heatPegUsd = 1.58;
     if (_sellXfg) {
       final spot =
-          double.tryParse(
-            context.read<HearthCubit>().state.pool?.price ?? '',
-          ) ??
+          double.tryParse(context.read<HearthCubit>().state.pool?.price ?? '') ??
           0;
+      if (spot <= 0) {
+        if (_amountUsd.isNotEmpty) setState(() => _amountUsd = '');
+        return;
+      }
       setState(
-        () => _amountUsd = '\$${(val * spot * heatPegUsd).toStringAsFixed(2)}',
+        () => _amountUsd = '≈\$${(val * spot * _heatPegUsd).toStringAsFixed(2)}',
       );
     } else {
-      setState(() => _amountUsd = '\$${(val * heatPegUsd).toStringAsFixed(2)}');
+      setState(() => _amountUsd = '≈\$${(val * _heatPegUsd).toStringAsFixed(2)}');
     }
+  }
+
+  void _setSide(bool sellXfg) {
+    if (_sellXfg == sellXfg) return;
+    setState(() {
+      _sellXfg = sellXfg;
+      _validationError = null;
+      _amountController.clear();
+      _amountUsd = '';
+    });
+  }
+
+  void _applyBalancePercent(int pct) {
+    WalletState? walletState;
+    try {
+      walletState = context.read<WalletCubit>().state;
+    } catch (_) {
+      walletState = null;
+    }
+    final atomic = _sellXfg
+        ? (walletState?.unlockedBalance ?? 0)
+        : (walletState?.unlockedHeatBalance ?? 0);
+    if (atomic <= 0) {
+      setState(
+        () => _validationError =
+            'No unlocked ${_sellXfg ? 'XFG' : 'HΞ∆T'} balance available',
+      );
+      return;
+    }
+    final amount = (atomic / 1e7) * (pct / 100.0);
+    setState(() => _validationError = null);
+    _amountController.text = amount.toStringAsFixed(4);
+  }
+
+  void _prefillFromBook(OrderBookLevel level, bool isBid) {
+    context.read<HearthCubit>().setOrderType(OrderType.limit);
+    _priceController.text = level.price;
+    setState(() {
+      _sellXfg = isBid;
+      _validationError = null;
+    });
+    if (_tabController.index == 0) {
+      _tabController.index = 1;
+    }
+    _amountFocus.requestFocus();
+  }
+
+  (double abs, double pct)? _candleChange() {
+    final c = _candles;
+    if (c == null || c.length < 2) return null;
+    final prev = c[c.length - 2].close;
+    final last = c.last.close;
+    if (prev <= 0) return null;
+    return (last - prev, ((last - prev) / prev) * 100.0);
+  }
+
+  Future<void> _submitOrder(HearthState state, bool isLimit) async {
+    if (!state.isConnected || state.pool == null) {
+      setState(() => _validationError = 'Feed disconnected — order entry disabled');
+      return;
+    }
+    final amountStr = _amountController.text.trim();
+    final amount = double.tryParse(amountStr);
+    if (amount == null || amount <= 0) {
+      setState(() => _validationError = 'Enter an amount greater than 0');
+      return;
+    }
+
+    if (isLimit) {
+      final priceStr = _priceController.text.trim();
+      final price = double.tryParse(priceStr);
+      if (price == null || price <= 0) {
+        setState(() => _validationError = 'Enter a valid limit price > 0');
+        return;
+      }
+      final spot = double.tryParse(state.pool?.price ?? '') ?? 0;
+      String? priceWarning;
+      if (spot > 0 && ((price - spot).abs() / spot) > _fatFingerPctThreshold) {
+        final pctOff = (((price - spot) / spot) * 100).toStringAsFixed(1);
+        priceWarning =
+            'Limit price is $pctOff% away from spot (${spot.toStringAsFixed(4)} HΞ∆T).';
+      }
+      setState(() => _validationError = null);
+      final confirmed = await _confirmOrderDialog(
+        title: _sellXfg ? 'Confirm Sell Limit Order' : 'Confirm Buy Limit Order',
+        isBuy: !_sellXfg,
+        rows: [
+          ('SIDE', _sellXfg ? 'SELL XFG' : 'BUY XFG'),
+          ('TYPE', 'LIMIT'),
+          ('AMOUNT', '$amountStr ${_sellXfg ? 'XFG' : 'HΞ∆T'}'),
+          ('LIMIT PRICE', '$priceStr HΞ∆T/XFG'),
+          if (_amountUsd.isNotEmpty) ('EST. VALUE', _amountUsd),
+        ],
+        warning: priceWarning,
+        actionLabel: _sellXfg ? 'PLACE SELL ORDER' : 'PLACE BUY ORDER',
+      );
+      if (!confirmed || !mounted) return;
+      try {
+        await context.read<HearthCubit>().placeLimitOrder(
+          sellXfg: _sellXfg,
+          amount: amountStr,
+          price: priceStr,
+        );
+        if (mounted) {
+          _amountController.clear();
+          _priceController.clear();
+        }
+      } catch (_) {}
+      return;
+    }
+
+    setState(() => _validationError = null);
+    await context.read<HearthCubit>().getQuote(
+      sellXfg: _sellXfg,
+      amount: amountStr,
+    );
+  }
+
+  Future<void> _confirmMarketSwap(HearthState state) async {
+    final q = state.quote;
+    final input = _amountController.text.trim();
+    if (!state.isConnected || q == null || input.isEmpty) return;
+    final impactPct = (int.tryParse(q.priceImpactBps) ?? 0) / 100.0;
+    final confirmed = await _confirmOrderDialog(
+      title: _sellXfg ? 'Confirm Market Sell' : 'Confirm Market Buy',
+      isBuy: !_sellXfg,
+      rows: [
+        ('SIDE', _sellXfg ? 'SELL XFG → HΞ∆T' : 'BUY XFG ← HΞ∆T'),
+        ('INPUT', '$input ${_sellXfg ? 'XFG' : 'HΞ∆T'}'),
+        ('MIN OUTPUT', '${q.outputAmount} ${_sellXfg ? 'HΞ∆T' : 'XFG'}'),
+        ('FEE', q.fee),
+        ('PRICE IMPACT', '${impactPct.toStringAsFixed(2)}%'),
+      ],
+      warning: impactPct >= 5.0
+          ? 'High price impact (${impactPct.toStringAsFixed(2)}%).'
+          : null,
+      actionLabel: _sellXfg ? 'EXECUTE SELL' : 'EXECUTE BUY',
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      await context.read<HearthCubit>().executeSwap(
+        sellXfg: _sellXfg,
+        inputAmount: input,
+        minOutput: q.outputAmount,
+      );
+      if (mounted) _amountController.clear();
+    } catch (_) {}
+  }
+
+  Future<bool> _confirmOrderDialog({
+    required String title,
+    required bool isBuy,
+    required List<(String, String)> rows,
+    required String actionLabel,
+    String? warning,
+  }) async {
+    final directional = isBuy ? TradingTokens.positive : TradingTokens.negative;
+    final res = await showDialog<bool>(
+      context: context,
+      barrierColor: TradingTokens.surfaceOverlay,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: TradingTokens.surfaceRaised,
+        shape: TradingTokens.sharpShape,
+        titlePadding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+        contentPadding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+        actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+        title: Row(
+          children: [
+            Text(
+              isBuy ? '▲' : '▼',
+              style: TradingTokens.mono(
+                size: TradingTokens.sizeStandard,
+                weight: FontWeight.w700,
+                color: directional,
+              ),
+            ),
+            const SizedBox(width: TradingTokens.spaceXs),
+            Expanded(
+              child: Text(
+                title.toUpperCase(),
+                style: TradingTokens.mono(
+                  size: TradingTokens.sizeStandard,
+                  weight: FontWeight.w700,
+                  color: TradingTokens.textPrimary,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (k, v) in rows)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  vertical: TradingTokens.spaceXs,
+                ),
+                decoration: BoxDecoration(
+                  border: Border(
+                    bottom: BorderSide(color: TradingTokens.borderSubtle),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Text(k, style: TradingTokens.label()),
+                    const Spacer(),
+                    Text(
+                      v,
+                      style: TradingTokens.mono(
+                        size: TradingTokens.sizeSecondary,
+                        weight: FontWeight.w600,
+                        color: TradingTokens.textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            if (warning != null) ...[
+              const SizedBox(height: TradingTokens.spaceSm),
+              Container(
+                padding: const EdgeInsets.all(TradingTokens.spaceSm),
+                decoration: BoxDecoration(
+                  color: TradingTokens.accentTint,
+                  border: Border.all(color: TradingTokens.accentSubtle),
+                ),
+                child: Text(
+                  warning,
+                  style: TradingTokens.mono(
+                    size: TradingTokens.sizeTertiary,
+                    color: TradingTokens.accent,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            style: TradingTokens.outlineButton(),
+            child: const Text('CANCEL (ESC)'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            style: TradingTokens.solidButton(background: directional),
+            child: Text(actionLabel),
+          ),
+        ],
+      ),
+    );
+    return res == true;
+  }
+
+  void _showShortcuts() {
+    showTradingShortcutsDialog(
+      context,
+      title: 'Hearth Shortcuts',
+      bindings: const [
+        ('Alt+B', 'Switch ticket to Buy XFG'),
+        ('Alt+S', 'Switch ticket to Sell XFG'),
+        ('Alt+M', 'Order type: Market'),
+        ('Alt+L', 'Order type: Limit'),
+        ('Alt+R', 'Refresh pool & order book'),
+        ('Alt+1 / 2 / 3', 'Focus Book / Ticket / Liquidity tab'),
+        ('Shift+/', 'Show keyboard shortcuts'),
+        ('Esc', 'Close active dialog'),
+      ],
+    );
   }
 
   @override
   void dispose() {
     _tabController.dispose();
-    _pulseController.dispose();
-    _amountController.removeListener(_updateUsd);
-    _amountController.dispose();
+    _amountController
+      ..removeListener(_updateUsd)
+      ..dispose();
     _priceController.dispose();
+    _amountFocus.dispose();
+    _priceFocus.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final screenH = MediaQuery.of(context).size.height;
     return BlocBuilder<HearthCubit, HearthState>(
       builder: (context, state) {
-        return Scaffold(
-          backgroundColor: HearthTheme.bgPure,
-          body: state.isLoading
-              ? const Center(
-                  child: CircularProgressIndicator(
-                    color: HearthTheme.askPrimary,
-                  ),
-                )
-              : Column(
-                  children: [
-                    _buildHeader(state),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        child: Column(
-                          children: [
-                            if (_candles != null && _candles!.isNotEmpty)
-                              SizedBox(
-                                height: screenH * 0.30,
-                                child: FuegoChart(
-                                  candles: _candles!,
-                                  pair: 'XFG/ΗΞΔŦ',
-                                  lineColor: HearthTheme.chartLine,
-                                  bgColor: HearthTheme.bgPure,
-                                ),
-                              ),
-                            if (_candles == null || _candles!.isEmpty)
-                              Container(
-                                height: screenH * 0.30,
-                                color: HearthTheme.bgPure,
-                                child: const Center(
-                                  child: Text(
-                                    'No chart data',
-                                    style: TextStyle(
-                                      color: HearthTheme.textMuted,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            if (state.pool != null)
-                              _buildPoolStats(state.pool!),
-                            if (state.pool != null) _buildHeatPriceBar(state),
-                            const SizedBox(height: 16),
-                            _buildTabSection(state),
-                          ],
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.keyB, alt: true): () =>
+                _setSide(false),
+            const SingleActivator(LogicalKeyboardKey.keyS, alt: true): () =>
+                _setSide(true),
+            const SingleActivator(LogicalKeyboardKey.keyM, alt: true): () =>
+                context.read<HearthCubit>().setOrderType(OrderType.market),
+            const SingleActivator(LogicalKeyboardKey.keyL, alt: true): () =>
+                context.read<HearthCubit>().setOrderType(OrderType.limit),
+            const SingleActivator(LogicalKeyboardKey.keyR, alt: true): () =>
+                context.read<HearthCubit>().loadPool(),
+            const SingleActivator(LogicalKeyboardKey.digit1, alt: true): () =>
+                _tabController.index = 0,
+            const SingleActivator(LogicalKeyboardKey.digit2, alt: true): () =>
+                _tabController.index = 1,
+            const SingleActivator(LogicalKeyboardKey.digit3, alt: true): () =>
+                _tabController.index = 2,
+            const SingleActivator(LogicalKeyboardKey.slash, shift: true):
+                _showShortcuts,
+          },
+          child: Focus(
+            autofocus: false,
+            child: Scaffold(
+              backgroundColor: TradingTokens.surfaceBase,
+              body: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildHeaderBar(state),
+                  if (state.error != null)
+                    TradingErrorBanner(
+                      message: state.error!,
+                      onRetry: () => context.read<HearthCubit>().loadPool(),
+                      onDismiss: () => context.read<HearthCubit>().clearError(),
+                    ),
+                  if (state.lastResult != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: TradingTokens.spaceSm,
+                        vertical: TradingTokens.spaceXs,
+                      ),
+                      decoration: BoxDecoration(
+                        color: TradingTokens.positiveTint,
+                        border: Border(
+                          bottom: BorderSide(color: TradingTokens.positiveSubtle),
                         ),
                       ),
+                      child: Row(
+                        children: [
+                          const Icon(
+                            Icons.check,
+                            size: 12,
+                            color: TradingTokens.positive,
+                          ),
+                          const SizedBox(width: TradingTokens.spaceXs),
+                          Text(
+                            state.lastResult!,
+                            style: TradingTokens.mono(
+                              size: TradingTokens.sizeTertiary,
+                              color: TradingTokens.positive,
+                              weight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ],
-                ),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        if (constraints.maxWidth >= TradingTokens.breakpointWide) {
+                          return _buildWideWorkspace(state);
+                        }
+                        return _buildCompactWorkspace(state);
+                      },
+                    ),
+                  ),
+                  _buildStatusBar(state),
+                ],
+              ),
+            ),
+          ),
         );
       },
     );
   }
 
-  Widget _buildHeader(HearthState state) {
-    const heatPegUsd = 1.58;
-    const xfgHeatRatio = 0.1;
-    final heatUsd = heatPegUsd;
-    final spot = state.pool?.price;
-    final spotNum =
-        (spot != null &&
-            double.tryParse(spot) != null &&
-            double.parse(spot) > 0)
-        ? double.parse(spot)
-        : xfgHeatRatio;
-    final xfgUsd = spotNum * heatUsd;
+  Widget _buildHeaderBar(HearthState state) {
+    final spotParsed = double.tryParse(state.pool?.price ?? '');
+    final hasLiveSpot = spotParsed != null && spotParsed > 0;
+    final xfgUsd = hasLiveSpot ? spotParsed * _heatPegUsd : null;
+    final change = _candleChange();
 
-    if (xfgUsd > _lastXfgUsd && _lastXfgUsd > 0) _priceUp = true;
-    if (xfgUsd < _lastXfgUsd && _lastXfgUsd > 0) _priceUp = false;
-    _lastXfgUsd = xfgUsd;
-
-    // Candle law: rising = Champagne Gold, falling = Midnight Blue.
     return Container(
-      color: HearthTheme.bgDeep,
       padding: EdgeInsets.only(
         top: MediaQuery.of(context).padding.top,
-        left: 12,
-        right: 12,
-        bottom: 10,
+        left: TradingTokens.spaceSm,
+        right: TradingTokens.spaceSm,
       ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          // XFG-denominated (left) — flexible to prevent overflow
-          Flexible(
-            flex: 2,
-            child: AnimatedBuilder(
-              animation: _pulseAnim,
-              builder: (context, _) {
-                return FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    'XFG = \$${xfgUsd.toStringAsFixed(2)}',
-                    style: HearthTheme.mono(
-                      size: 13,
-                      weight: FontWeight.w700,
-                      color: HearthTheme.xfgEmber.withValues(
-                        alpha: 0.4 + _pulseAnim.value * 0.6,
+      decoration: BoxDecoration(
+        color: TradingTokens.surfacePanel,
+        border: Border(
+          bottom: BorderSide(color: TradingTokens.borderDefault),
+        ),
+      ),
+      child: SizedBox(
+        height: TradingTokens.headerBarHeight,
+        child: Row(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    Text(
+                      'XFG/HΞ∆T',
+                      style: TradingTokens.mono(
+                        size: TradingTokens.sizeStandard,
+                        weight: FontWeight.w700,
+                        color: TradingTokens.textPrimary,
                       ),
                     ),
-                  ),
-                );
-              },
-            ),
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: _metricChip(
-              '24h ${_priceUp ? '+' : ''}0.00%',
-              _priceUp ? HearthTheme.askPrimary : HearthTheme.bidPrimary,
-            ),
-          ),
-          const SizedBox(width: 6),
-          // Center: XFG priced in ΗΞΔŦ — expanded but ellipsized
-          Expanded(
-            flex: 3,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                '1 XFG ≈ ${spotNum.toStringAsFixed(1)} HΞ∆T',
-                style: HearthTheme.mono(
-                  size: 13,
-                  weight: FontWeight.w700,
-                  color: HearthTheme.askPrimary,
+                    const SizedBox(width: TradingTokens.spaceSm),
+                    Text(
+                      hasLiveSpot ? spotParsed.toStringAsFixed(4) : '—',
+                      style: TradingTokens.mono(
+                        size: TradingTokens.sizePrimary,
+                        weight: FontWeight.w700,
+                        color: hasLiveSpot
+                            ? TradingTokens.textPrimary
+                            : TradingTokens.textDisabled,
+                      ),
+                    ),
+                    const SizedBox(width: TradingTokens.spaceSm),
+                    if (change != null)
+                      TradingDirectionText(
+                        text:
+                            '${change.$1 >= 0 ? '+' : ''}${change.$1.toStringAsFixed(4)} (${change.$2 >= 0 ? '+' : ''}${change.$2.toStringAsFixed(2)}%)',
+                        positive: change.$1 >= 0,
+                        size: TradingTokens.sizeTertiary,
+                      )
+                    else
+                      Text(
+                        '—',
+                        style: TradingTokens.mono(
+                          size: TradingTokens.sizeTertiary,
+                          color: TradingTokens.textTertiary,
+                        ),
+                      ),
+                    if (xfgUsd != null) ...[
+                      const SizedBox(width: TradingTokens.spaceSm),
+                      Text(
+                        'XFG \$${xfgUsd.toStringAsFixed(2)}',
+                        style: TradingTokens.mono(
+                          size: TradingTokens.sizeTertiary,
+                          color: TradingTokens.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             ),
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: _metricChip(
-              _formatVol(state.pool?.epochSwapFees.toString()),
-              HearthTheme.textSecondary,
+            const SizedBox(width: TradingTokens.spaceXs),
+            TradingStatusBadge(
+              label: state.isConnected
+                  ? 'LIVE'
+                  : (state.isLoading ? 'SYNC' : 'OFFLINE'),
+              color: state.isConnected
+                  ? TradingTokens.positive
+                  : (state.isLoading
+                        ? TradingTokens.accent
+                        : TradingTokens.negative),
             ),
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            flex: 2,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerRight,
-              child: Text(
-                'HΞ∆T ≋ \$${heatUsd.toStringAsFixed(2)}',
-                style: HearthTheme.mono(
-                  size: 13,
-                  weight: FontWeight.w700,
-                  color: HearthTheme.heatFlame,
-                ),
+            const SizedBox(width: TradingTokens.spaceXs),
+            TradingFocusable(
+              onTap: () => context.read<HearthCubit>().loadPool(),
+              tooltip: 'Refresh pool & book (Alt+R)',
+              padding: const EdgeInsets.all(TradingTokens.spaceXs),
+              child: Icon(
+                Icons.refresh,
+                size: 14,
+                color: TradingTokens.textSecondary,
               ),
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _metricChip(String label, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withOpacity(0.08),
-        borderRadius: BorderRadius.circular(4),
-      ),
-      child: Text(
-        label,
-        style: HearthTheme.mono(
-          size: 11,
-          weight: FontWeight.w600,
-          color: color,
+            TradingFocusable(
+              onTap: _showShortcuts,
+              tooltip: 'Keyboard shortcuts (Shift+?)',
+              padding: const EdgeInsets.all(TradingTokens.spaceXs),
+              child: Icon(
+                Icons.keyboard,
+                size: 14,
+                color: TradingTokens.textSecondary,
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  String _formatVol(String? vol) {
-    final v = double.tryParse(vol ?? '') ?? 0;
-    if (v >= 1000) return '${(v / 1000).toStringAsFixed(1)}K HΞ∆T';
-    return '${v.toStringAsFixed(0)} HΞ∆T';
-  }
-
-  Widget _buildPoolStats(PoolInfo pool) {
+  Widget _buildWideWorkspace(HearthState state) {
     return Container(
-      color: HearthTheme.bgDeep,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      color: TradingTokens.surfaceBase,
+      padding: const EdgeInsets.all(TradingTokens.hairlineWidth),
       child: Row(
-        children: [
-          _poolStat('XFG Res', pool.xfgBalance),
-          _poolDivider(),
-          _poolStat('HΞ∆T Res', pool.heatBalance),
-          _poolDivider(),
-          _poolStat('LP Shares', pool.heatTotalSupply),
-        ],
-      ),
-    );
-  }
-
-  Widget _poolStat(String label, String value) {
-    return Expanded(
-      child: Column(
-        children: [
-          Text(
-            value,
-            style: HearthTheme.mono(
-              size: 11,
-              weight: FontWeight.w600,
-              color: HearthTheme.textPrimary,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(label, style: HearthTheme.label(size: 9)),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildHeatPriceBar(HearthState state) {
-    const xfgHeatRatio = 0.1;
-    final spot = state.pool?.price;
-    final spotNum =
-        (spot != null &&
-            double.tryParse(spot) != null &&
-            double.parse(spot) > 0)
-        ? double.parse(spot)
-        : xfgHeatRatio;
-
-    const heatPegUsd = 1.58;
-
-    final mintRate = (spotNum > 0) ? 1 / spotNum : 10.0;
-    final leftLabel = mintRate >= 1
-        ? '␉${mintRate.toStringAsFixed(2)}'
-        : '${mintRate.toStringAsFixed(2)}𐅪';
-    final xfgUsd = spotNum * heatPegUsd;
-    final rightLabel = xfgUsd >= 1
-        ? '␉${xfgUsd.toStringAsFixed(2)}'
-        : '${xfgUsd.toStringAsFixed(2)}𐅪';
-
-    return Container(
-      color: HearthTheme.bgDeep,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Expanded(
+            flex: 5,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Current Mint Rate',
-                  style: HearthTheme.label(
-                    size: 10,
-                    color: HearthTheme.textMuted,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '$leftLabel HΞ∆T / 1 XFG',
-                  style: HearthTheme.mono(
-                    size: 15,
-                    weight: FontWeight.w700,
-                    color: HearthTheme.textWhite,
-                  ),
-                ),
+                Expanded(flex: 3, child: _buildChartPanel(state)),
+                const SizedBox(height: TradingTokens.hairlineWidth),
+                Expanded(flex: 2, child: _buildLiquidityPanel(state)),
               ],
             ),
           ),
-          Container(
-            width: 1,
-            height: 36,
-            color: HearthTheme.divider,
-            margin: const EdgeInsets.symmetric(horizontal: 12),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  '1 XFG Value',
-                  style: HearthTheme.label(
-                    size: 10,
-                    color: HearthTheme.textMuted,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '$rightLabel ≋',
-                  style: HearthTheme.mono(
-                    size: 15,
-                    weight: FontWeight.w700,
-                    color: HearthTheme.askPrimary,
-                  ),
-                ),
-              ],
-            ),
-          ),
+          const SizedBox(width: TradingTokens.hairlineWidth),
+          Expanded(flex: 3, child: _buildOrderBookPanel(state)),
+          const SizedBox(width: TradingTokens.hairlineWidth),
+          Expanded(flex: 3, child: _buildOrderTicketPanel(state)),
         ],
       ),
     );
   }
 
-  Widget _poolDivider() {
-    return Container(
-      width: 1,
-      height: 28,
-      color: HearthTheme.divider,
-      margin: const EdgeInsets.symmetric(horizontal: 4),
-    );
-  }
-
-  Widget _buildTabSection(HearthState state) {
-    return Container(
-      color: HearthTheme.bgDeep,
-      child: Column(
-        children: [
-          Container(
-            decoration: const BoxDecoration(
-              border: Border(
-                bottom: BorderSide(color: HearthTheme.divider, width: 0.5),
-              ),
-            ),
-            child: TabBar(
-              controller: _tabController,
-              labelColor: HearthTheme.askPrimary,
-              unselectedLabelColor: HearthTheme.textMuted,
-              indicatorColor: HearthTheme.askPrimary,
-              indicatorSize: TabBarIndicatorSize.label,
-              labelStyle: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-              unselectedLabelStyle: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-              ),
-              dividerColor: Colors.transparent,
-              tabs: const [
-                Tab(text: 'Order Book'),
-                Tab(text: 'Trade'),
-                Tab(text: 'Liquidity'),
-              ],
-            ),
-          ),
-          SizedBox(
-            height: 420,
-            child: TabBarView(
-              controller: _tabController,
-              children: [
-                _buildOrderBookTab(state),
-                _buildTradeTab(state),
-                _buildLiquidityTab(),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ───────────────────── ORDER BOOK ─────────────────────
-
-  Widget _buildOrderBookTab(HearthState state) {
-    if (state.orderBookState == null) {
-      return const Center(
-        child: Text(
-          'No order book data',
-          style: TextStyle(color: HearthTheme.textMuted, fontSize: 13),
-        ),
-      );
-    }
-    final book = state.orderBookState!;
-    final maxTotal = book.asks.isNotEmpty
-        ? book.asks
-              .map((e) => double.tryParse(e.amount) ?? 0)
-              .reduce((a, b) => a > b ? a : b)
-        : 1.0;
-    final maxBidTotal = book.bids.isNotEmpty
-        ? book.bids
-              .map((e) => double.tryParse(e.amount) ?? 0)
-              .reduce((a, b) => a > b ? a : b)
-        : 1.0;
-    final globalMax = maxTotal > maxBidTotal ? maxTotal : maxBidTotal;
-
+  Widget _buildCompactWorkspace(HearthState state) {
+    final levelCount =
+        (state.orderBookState?.asks.length ?? 0) +
+        (state.orderBookState?.bids.length ?? 0);
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _orderBookHeader(),
-        Expanded(
-          flex: 4,
-          child: ListView.builder(
-            itemCount: book.asks.length,
-            reverse: true,
-            itemBuilder: (context, i) =>
-                _depthRow(book.asks[i], false, globalMax),
+        SizedBox(height: 220, child: _buildChartPanel(state)),
+        _buildPoolStatsStrip(state.pool),
+        Container(
+          height: 30,
+          decoration: BoxDecoration(
+            color: TradingTokens.surfacePanel,
+            border: Border(
+              top: BorderSide(color: TradingTokens.borderDefault),
+              bottom: BorderSide(color: TradingTokens.borderDefault),
+            ),
+          ),
+          child: TabBar(
+            controller: _tabController,
+            labelColor: TradingTokens.textPrimary,
+            unselectedLabelColor: TradingTokens.textTertiary,
+            indicatorColor: TradingTokens.accent,
+            indicatorWeight: 2,
+            dividerColor: Colors.transparent,
+            labelStyle: TradingTokens.mono(
+              size: TradingTokens.sizeTertiary,
+              weight: FontWeight.w700,
+            ),
+            unselectedLabelStyle: TradingTokens.mono(
+              size: TradingTokens.sizeTertiary,
+              weight: FontWeight.w500,
+            ),
+            tabs: [
+              Tab(text: 'BOOK ($levelCount)'),
+              const Tab(text: 'TICKET'),
+              const Tab(text: 'LIQUIDITY'),
+            ],
           ),
         ),
-        _spreadBar(book, state),
         Expanded(
-          flex: 4,
-          child: ListView.builder(
-            itemCount: book.bids.length,
-            itemBuilder: (context, i) =>
-                _depthRow(book.bids[i], true, globalMax),
+          child: TabBarView(
+            controller: _tabController,
+            children: [
+              _buildOrderBookPanel(state),
+              _buildOrderTicketPanel(state),
+              _buildLiquidityPanel(state),
+            ],
           ),
         ),
       ],
     );
   }
 
-  Widget _orderBookHeader() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+  Widget _buildChartPanel(HearthState state) {
+    final hasCandles = _candles != null && _candles!.isNotEmpty;
+    return TradingPanel(
+      title: 'CHART',
+      isLoading: _candlesLoading,
+      isEmpty: !hasCandles,
+      emptyMessage: 'No price history available',
+      trailing: Text(
+        'HΞ∆T PEG \$${_heatPegUsd.toStringAsFixed(2)}',
+        style: TradingTokens.mono(
+          size: TradingTokens.sizeTertiary,
+          color: TradingTokens.textTertiary,
+        ),
+      ),
+      child: hasCandles
+          ? FuegoChart(
+              candles: _candles!,
+              pair: 'XFG/HΞ∆T',
+              bgColor: TradingTokens.surfaceBase,
+            )
+          : const SizedBox.shrink(),
+    );
+  }
+
+  Widget _buildPoolStatsStrip(PoolInfo? pool) {
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: TradingTokens.spaceSm,
+        vertical: TradingTokens.spaceXs,
+      ),
+      decoration: BoxDecoration(
+        color: TradingTokens.surfacePanel,
+        border: Border(
+          top: BorderSide(color: TradingTokens.borderDefault),
+        ),
+      ),
       child: Row(
         children: [
+          _statCell('XFG RES', pool?.xfgBalance ?? '—'),
+          _statDivider(),
+          _statCell('HΞ∆T RES', pool?.heatBalance ?? '—'),
+          _statDivider(),
+          _statCell('LP SUPPLY', pool?.heatTotalSupply ?? '—'),
+          _statDivider(),
+          _statCell('EPOCH FEES', _formatVol(pool?.epochSwapFees.toString())),
+        ],
+      ),
+    );
+  }
+
+  Widget _statCell(String label, String value) {
+    return Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          Text(label, style: TradingTokens.label()),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TradingTokens.mono(
+              size: TradingTokens.sizeSecondary,
+              weight: FontWeight.w600,
+              color: TradingTokens.textPrimary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statDivider() => Container(
+    width: TradingTokens.hairlineWidth,
+    height: 22,
+    color: TradingTokens.borderSubtle,
+    margin: const EdgeInsets.symmetric(horizontal: TradingTokens.spaceXs),
+  );
+
+  String _formatVol(String? vol) {
+    if (vol == null) return '—';
+    final v = double.tryParse(vol);
+    if (v == null) return '—';
+    if (v >= 1000) return '${(v / 1000).toStringAsFixed(1)}K HΞ∆T';
+    return '${v.toStringAsFixed(0)} HΞ∆T';
+  }
+
+  Widget _buildOrderBookPanel(HearthState state) {
+    final book = state.orderBookState;
+    final hasLevels =
+        book != null && (book.asks.isNotEmpty || book.bids.isNotEmpty);
+    final levelCount =
+        (book?.asks.length ?? 0) + (book?.bids.length ?? 0);
+
+    double globalMax = 1.0;
+    if (book != null) {
+      for (final e in [...book.asks, ...book.bids]) {
+        final v = double.tryParse(e.amount) ?? 0;
+        if (v > globalMax) globalMax = v;
+      }
+    }
+
+    return TradingPanel(
+      title: 'ORDER BOOK',
+      count: levelCount,
+      isLoading: state.isLoading && book == null,
+      isEmpty: !hasLevels,
+      emptyMessage: 'No active book depth',
+      emptyActionLabel: 'REFRESH',
+      onEmptyAction: () => context.read<HearthCubit>().loadPool(),
+      disconnected: !state.isConnected && !state.isLoading,
+      lastUpdatedAt: state.lastUpdatedAt,
+      onRetry: () => context.read<HearthCubit>().loadPool(),
+      child: book == null
+          ? const SizedBox.shrink()
+          : Column(
+              children: [
+                _orderBookHeader(),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: book.asks.length,
+                    reverse: true,
+                    itemExtent: TradingTokens.rowHeight,
+                    itemBuilder: (_, i) =>
+                        _depthRow(book.asks[i], false, globalMax),
+                  ),
+                ),
+                _spreadBar(book),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: book.bids.length,
+                    itemExtent: TradingTokens.rowHeight,
+                    itemBuilder: (_, i) =>
+                        _depthRow(book.bids[i], true, globalMax),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+
+  Widget _orderBookHeader() {
+    return Container(
+      height: TradingTokens.rowHeight,
+      padding: const EdgeInsets.symmetric(horizontal: TradingTokens.spaceSm),
+      decoration: BoxDecoration(
+        border: Border(bottom: BorderSide(color: TradingTokens.borderSubtle)),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 34,
+            child: Text('SIDE', style: TradingTokens.label()),
+          ),
           Expanded(
+            flex: 3,
             child: Text(
-              'Price (HΞ∆T)',
-              style: HearthTheme.label(size: 10, color: HearthTheme.textMuted),
+              'PRICE (HΞ∆T)',
+              textAlign: TextAlign.right,
+              style: TradingTokens.label(),
             ),
           ),
           Expanded(
+            flex: 3,
             child: Text(
-              'Amount (XFG)',
-              style: HearthTheme.label(size: 10, color: HearthTheme.textMuted),
+              'AMOUNT (XFG)',
               textAlign: TextAlign.right,
+              style: TradingTokens.label(),
             ),
           ),
           Expanded(
+            flex: 2,
             child: Text(
-              'Total',
-              style: HearthTheme.label(size: 10, color: HearthTheme.textMuted),
+              'ORDERS',
               textAlign: TextAlign.right,
+              style: TradingTokens.label(),
             ),
           ),
         ],
@@ -527,607 +827,514 @@ class _HearthScreenState extends State<HearthScreen>
   Widget _depthRow(OrderBookLevel level, bool isBid, double globalMax) {
     final amount = double.tryParse(level.amount) ?? 0.0;
     final pct = globalMax > 0 ? (amount / globalMax).clamp(0.0, 1.0) : 0.0;
-    final color = isBid ? HearthTheme.bidPrimary : HearthTheme.askPrimary;
-    final depthColor = isBid ? HearthTheme.bidDepth : HearthTheme.askDepth;
-    return Stack(
-      children: [
-        Positioned.fill(
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: FractionallySizedBox(
-              widthFactor: pct,
-              child: Container(color: depthColor),
-            ),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3.5),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  level.price,
-                  style: HearthTheme.mono(
-                    size: 12,
-                    weight: FontWeight.w600,
-                    color: color,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Text(
-                  level.amount,
-                  style: HearthTheme.mono(
-                    size: 11,
-                    color: HearthTheme.textSecondary,
-                  ),
-                  textAlign: TextAlign.right,
-                ),
-              ),
-              Expanded(
-                child: Text(
-                  '${level.orderCount}',
-                  style: HearthTheme.mono(
-                    size: 11,
-                    color: HearthTheme.textMuted,
-                  ),
-                  textAlign: TextAlign.right,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
+    final color = isBid ? TradingTokens.positive : TradingTokens.negative;
+    final tint = isBid ? TradingTokens.positiveTint : TradingTokens.negativeTint;
 
-  Widget _spreadBar(OrderBookState book, HearthState state) {
-    final spot = book.bestAsk?.price ?? book.spread;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-      decoration: const BoxDecoration(
-        color: HearthTheme.bgCard,
-        border: Border(
-          top: BorderSide(color: HearthTheme.divider, width: 0.5),
-          bottom: BorderSide(color: HearthTheme.divider, width: 0.5),
-        ),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
+    return TradingFocusable(
+      onTap: () => _prefillFromBook(level, isBid),
+      tooltip: 'Use ${level.price} in limit ticket',
+      child: Stack(
         children: [
-          Text(
-            spot,
-            style: HearthTheme.mono(
-              size: 14,
-              weight: FontWeight.w700,
-              color: HearthTheme.textWhite,
-            ),
-          ),
-          const SizedBox(width: 8),
-        ],
-      ),
-    );
-  }
-
-  // ───────────────────── TRADE FORM ─────────────────────
-
-  Widget _buildTradeTab(HearthState state) {
-    final isLimit = state.orderType == OrderType.limit;
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buySellToggle(state),
-          const SizedBox(height: 12),
-          _orderTypeRow(state),
-          const SizedBox(height: 12),
-          _amountInput(state),
-          if (isLimit) ...[const SizedBox(height: 10), _limitPriceInput(state)],
-          const SizedBox(height: 12),
-          _submitButton(state, isLimit),
-          if (!isLimit && state.quote != null) ...[
-            const SizedBox(height: 10),
-            _quoteDisplay(state.quote!, state),
-            const SizedBox(height: 8),
-            _confirmSwapButton(state),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buySellToggle(HearthState state) {
-    return Container(
-      decoration: BoxDecoration(
-        color: HearthTheme.bgInput,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      padding: const EdgeInsets.all(3),
-      child: Row(
-        children: [
-          Expanded(
-            child: GestureDetector(
-              onTap: () => setState(() {
-                _sellXfg = true;
-                _amountController.clear();
-                _updateUsd();
-              }),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                decoration: BoxDecoration(
-                  color: _sellXfg ? HearthTheme.askPrimary : Colors.transparent,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  'Sell XFG',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: _sellXfg
-                        ? HearthTheme.textWhite
-                        : HearthTheme.textMuted,
-                  ),
-                ),
+          Positioned.fill(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: FractionallySizedBox(
+                widthFactor: pct,
+                child: Container(color: tint),
               ),
             ),
           ),
-          Expanded(
-            child: GestureDetector(
-              onTap: () => setState(() {
-                _sellXfg = false;
-                _amountController.clear();
-                _updateUsd();
-              }),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                decoration: BoxDecoration(
-                  color: !_sellXfg
-                      ? HearthTheme.bidPrimary
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: Text(
-                  'Buy XFG',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: !_sellXfg
-                        ? HearthTheme.textWhite
-                        : HearthTheme.textMuted,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _orderTypeRow(HearthState state) {
-    return Row(
-      children: [
-        _typeChip('Market', state.orderType == OrderType.market, () {
-          context.read<HearthCubit>().setOrderType(OrderType.market);
-          _priceController.clear();
-        }),
-        const SizedBox(width: 8),
-        _typeChip('Limit', state.orderType == OrderType.limit, () {
-          context.read<HearthCubit>().setOrderType(OrderType.limit);
-        }),
-      ],
-    );
-  }
-
-  Widget _typeChip(String label, bool active, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(
-          color: active ? HearthTheme.bgElevated : Colors.transparent,
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(
-            color: active ? HearthTheme.textMuted : HearthTheme.border,
-            width: 0.5,
-          ),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-            color: active ? HearthTheme.textWhite : HearthTheme.textMuted,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _amountInput(HearthState state) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          _sellXfg ? 'Sell Amount (XFG)' : 'Sell Amount (HΞ∆T)',
-          style: HearthTheme.label(size: 10),
-        ),
-        const SizedBox(height: 6),
-        Container(
-          decoration: BoxDecoration(
-            color: HearthTheme.bgInput,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: HearthTheme.border, width: 0.5),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _amountController,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  style: HearthTheme.mono(
-                    size: 15,
-                    weight: FontWeight.w600,
-                    color: HearthTheme.textWhite,
-                  ),
-                  decoration: InputDecoration(
-                    border: InputBorder.none,
-                    hintText: '0.00',
-                    hintStyle: HearthTheme.mono(
-                      size: 15,
-                      color: HearthTheme.textDim,
-                    ),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-              ),
-              if (_amountUsd.isNotEmpty)
-                Text(
-                  _amountUsd,
-                  style: HearthTheme.mono(
-                    size: 11,
-                    color: HearthTheme.textSecondary,
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 6),
-        _percentShortcuts(),
-      ],
-    );
-  }
-
-  Widget _percentShortcuts() {
-    return Row(
-      children: [25, 50, 75, 100].map((pct) {
-        return Expanded(
-          child: GestureDetector(
-            onTap: () {
-              // percentage of available balance — placeholder for now
-            },
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 2),
-              padding: const EdgeInsets.symmetric(vertical: 4),
-              decoration: BoxDecoration(
-                color: HearthTheme.bgSurface,
-                borderRadius: BorderRadius.circular(3),
-              ),
-              child: Text(
-                '$pct%',
-                textAlign: TextAlign.center,
-                style: HearthTheme.label(
-                  size: 10,
-                  color: HearthTheme.textSecondary,
-                ),
-              ),
-            ),
-          ),
-        );
-      }).toList(),
-    );
-  }
-
-  Widget _limitPriceInput(HearthState state) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Limit Price (HΞ∆T per XFG)', style: HearthTheme.label(size: 10)),
-        const SizedBox(height: 6),
-        Container(
-          decoration: BoxDecoration(
-            color: HearthTheme.bgInput,
-            borderRadius: BorderRadius.circular(6),
-            border: Border.all(color: HearthTheme.border, width: 0.5),
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          child: TextField(
-            controller: _priceController,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            style: HearthTheme.mono(
-              size: 15,
-              weight: FontWeight.w600,
-              color: HearthTheme.textWhite,
-            ),
-            decoration: InputDecoration(
-              border: InputBorder.none,
-              hintText: state.pool?.price ?? '0.00',
-              hintStyle: HearthTheme.mono(size: 15, color: HearthTheme.textDim),
-              contentPadding: EdgeInsets.zero,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _submitButton(HearthState state, bool isLimit) {
-    final isSell = _sellXfg;
-    final color = isSell ? HearthTheme.askPrimary : HearthTheme.bidPrimary;
-    return SizedBox(
-      height: 44,
-      child: ElevatedButton(
-        onPressed: () {
-          final amount = _amountController.text.trim();
-          if (amount.isEmpty) return;
-          if (isLimit) {
-            final price = _priceController.text.trim();
-            if (price.isEmpty) return;
-            context.read<HearthCubit>().placeLimitOrder(
-              sellXfg: _sellXfg,
-              amount: amount,
-              price: price,
-            );
-          } else {
-            context.read<HearthCubit>().getQuote(
-              sellXfg: _sellXfg,
-              amount: amount,
-            );
-          }
-        },
-        style: ElevatedButton.styleFrom(
-          backgroundColor: color,
-          foregroundColor: HearthTheme.textWhite,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-          elevation: 0,
-        ),
-        child: Text(
-          isLimit
-              ? (isSell ? 'Place Sell Order' : 'Place Buy Order')
-              : (isSell ? 'Swap XFG → HΞ∆T' : 'Swap HΞ∆T → XFG'),
-          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-        ),
-      ),
-    );
-  }
-
-  Widget _confirmSwapButton(HearthState state) {
-    return SizedBox(
-      height: 42,
-      child: ElevatedButton(
-        onPressed: () {
-          final cubit = context.read<HearthCubit>();
-          final q = cubit.state.quote!;
-          final input = _amountController.text.trim();
-          if (input.isEmpty) return;
-          cubit.executeSwap(
-            sellXfg: _sellXfg,
-            inputAmount: input,
-            minOutput: q.outputAmount,
-          );
-        },
-        style: ElevatedButton.styleFrom(
-          backgroundColor: HearthTheme.bidPrimary,
-          foregroundColor: HearthTheme.textWhite,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-          elevation: 0,
-        ),
-        child: const Text(
-          'Confirm Swap',
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-        ),
-      ),
-    );
-  }
-
-  Widget _quoteDisplay(AmmQuote quote, HearthState state) {
-    final heatAmount = _sellXfg
-        ? quote.outputAmount
-        : _amountController.text.trim();
-    final heatVal = double.tryParse(heatAmount) ?? 0;
-    const heatPegUsd = 1.58;
-    final usd = heatVal * heatPegUsd;
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: HearthTheme.bgCard,
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Column(
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('You receive', style: HearthTheme.label(size: 10)),
-              Flexible(
-                child: Text(
-                  quote.outputAmount,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: HearthTheme.mono(
-                    size: 14,
-                    weight: FontWeight.w700,
-                    color: HearthTheme.textWhite,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                '≈ \$${usd.toStringAsFixed(2)}',
-                style: HearthTheme.mono(
-                  size: 11,
-                  color: HearthTheme.textSecondary,
-                ),
-              ),
-              Text(
-                'Fee: ${quote.fee}',
-                style: HearthTheme.mono(size: 10, color: HearthTheme.textMuted),
-              ),
-            ],
-          ),
-          const SizedBox(height: 2),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text('Price Impact', style: HearthTheme.label(size: 9)),
-              Text(
-                '${(int.tryParse(quote.priceImpactBps) ?? 0) / 100}%',
-                style: HearthTheme.mono(
-                  size: 10,
-                  color: HearthTheme.textSecondary,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ───────────────────── LIQUIDITY ─────────────────────
-
-  Widget _buildLiquidityTab() {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
           Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: HearthTheme.bgCard,
-              borderRadius: BorderRadius.circular(6),
+            height: TradingTokens.rowHeight,
+            padding: const EdgeInsets.symmetric(
+              horizontal: TradingTokens.spaceSm,
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+            child: Row(
               children: [
-                Row(
-                  children: [
-                    Text(
-                      'PROVIDE LIQUIDITY',
-                      style: HearthTheme.label(
-                        size: 10,
-                        color: HearthTheme.askPrimary,
-                      ),
+                SizedBox(
+                  width: 34,
+                  child: Text(
+                    isBid ? '▲B' : '▼A',
+                    style: TradingTokens.mono(
+                      size: TradingTokens.sizeTertiary,
+                      weight: FontWeight.w700,
+                      color: color,
                     ),
-                    const Spacer(),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: HearthTheme.bidPrimary.withOpacity(0.15),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        'AUTO-COMPOUND',
-                        style: HearthTheme.label(
-                          size: 8,
-                          color: HearthTheme.bidPrimary,
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  'Fees auto-compound into pool reserves. Your LP shares appreciate as the pool earns.',
-                  style: HearthTheme.mono(
-                    size: 11,
-                    color: HearthTheme.textSecondary,
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    level.price,
+                    textAlign: TextAlign.right,
+                    style: TradingTokens.mono(
+                      size: TradingTokens.sizeSecondary,
+                      weight: FontWeight.w600,
+                      color: color,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 3,
+                  child: Text(
+                    level.amount,
+                    textAlign: TextAlign.right,
+                    style: TradingTokens.mono(
+                      size: TradingTokens.sizeSecondary,
+                      color: TradingTokens.textPrimary,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  flex: 2,
+                  child: Text(
+                    '${level.orderCount}',
+                    textAlign: TextAlign.right,
+                    style: TradingTokens.mono(
+                      size: TradingTokens.sizeTertiary,
+                      color: TradingTokens.textTertiary,
+                    ),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 44,
-                  child: OutlinedButton(
-                    onPressed: () => _showAddLiquidity(context),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: HearthTheme.bidPrimary,
-                      side: const BorderSide(
-                        color: HearthTheme.bidPrimary,
-                        width: 1,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
-                      ),
+        ],
+      ),
+    );
+  }
+
+  Widget _spreadBar(OrderBookState book) {
+    final ask = book.bestAsk?.price ?? '—';
+    final spread = book.spread.isNotEmpty ? book.spread : '—';
+    return Container(
+      height: TradingTokens.rowHeight + 2,
+      padding: const EdgeInsets.symmetric(horizontal: TradingTokens.spaceSm),
+      decoration: BoxDecoration(
+        color: TradingTokens.surfaceRaised,
+        border: Border(
+          top: BorderSide(color: TradingTokens.borderDefault),
+          bottom: BorderSide(color: TradingTokens.borderDefault),
+        ),
+      ),
+      child: Row(
+        children: [
+          Text('BEST ASK', style: TradingTokens.label()),
+          const SizedBox(width: TradingTokens.spaceXs),
+          Text(
+            ask,
+            style: TradingTokens.mono(
+              size: TradingTokens.sizeStandard,
+              weight: FontWeight.w700,
+              color: TradingTokens.textPrimary,
+            ),
+          ),
+          const Spacer(),
+          Text('SPREAD ', style: TradingTokens.label()),
+          Text(
+            spread,
+            style: TradingTokens.mono(
+              size: TradingTokens.sizeTertiary,
+              color: TradingTokens.textSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOrderTicketPanel(HearthState state) {
+    final isLimit = state.orderType == OrderType.limit;
+    final canOrder = state.isConnected && state.pool != null;
+    final directional = _sellXfg
+        ? TradingTokens.negative
+        : TradingTokens.positive;
+
+    return TradingPanel(
+      title: 'ORDER TICKET',
+      disconnected: !state.isConnected && !state.isLoading,
+      lastUpdatedAt: state.lastUpdatedAt,
+      onRetry: () => context.read<HearthCubit>().loadPool(),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(TradingTokens.spaceSm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: TradingFocusable(
+                    onTap: () => _setSide(false),
+                    tooltip: 'Buy XFG (Alt+B)',
+                    selected: !_sellXfg,
+                    selectedColor: TradingTokens.positive,
+                    backgroundColor: TradingTokens.surfaceRaised,
+                    borderColor: !_sellXfg
+                        ? TradingTokens.positive
+                        : TradingTokens.borderDefault,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: TradingTokens.spaceSm,
                     ),
-                    child: const Text(
-                      'Add Liquidity',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                    child: Text(
+                      '▲ BUY XFG',
+                      textAlign: TextAlign.center,
+                      style: TradingTokens.mono(
+                        size: TradingTokens.sizeSecondary,
+                        weight: FontWeight.w700,
+                        color: !_sellXfg
+                            ? TradingTokens.onSolid
+                            : TradingTokens.textSecondary,
                       ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: SizedBox(
-                  height: 44,
-                  child: OutlinedButton(
-                    onPressed: () => _showRemoveLiquidity(context),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: HearthTheme.askPrimary,
-                      side: const BorderSide(
-                        color: HearthTheme.askPrimary,
-                        width: 1,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
-                      ),
+                const SizedBox(width: TradingTokens.hairlineWidth),
+                Expanded(
+                  child: TradingFocusable(
+                    onTap: () => _setSide(true),
+                    tooltip: 'Sell XFG (Alt+S)',
+                    selected: _sellXfg,
+                    selectedColor: TradingTokens.negative,
+                    backgroundColor: TradingTokens.surfaceRaised,
+                    borderColor: _sellXfg
+                        ? TradingTokens.negative
+                        : TradingTokens.borderDefault,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: TradingTokens.spaceSm,
                     ),
-                    child: const Text(
-                      'Withdraw Earnings',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                    child: Text(
+                      '▼ SELL XFG',
+                      textAlign: TextAlign.center,
+                      style: TradingTokens.mono(
+                        size: TradingTokens.sizeSecondary,
+                        weight: FontWeight.w700,
+                        color: _sellXfg
+                            ? TradingTokens.onSolid
+                            : TradingTokens.textSecondary,
                       ),
                     ),
                   ),
+                ),
+              ],
+            ),
+            const SizedBox(height: TradingTokens.spaceSm),
+            Row(
+              children: [
+                _orderTypeButton(
+                  'MARKET',
+                  'Market order (Alt+M)',
+                  !isLimit,
+                  () {
+                    context.read<HearthCubit>().setOrderType(OrderType.market);
+                    _priceController.clear();
+                  },
+                ),
+                const SizedBox(width: TradingTokens.spaceXs),
+                _orderTypeButton(
+                  'LIMIT',
+                  'Limit order (Alt+L)',
+                  isLimit,
+                  () => context.read<HearthCubit>().setOrderType(OrderType.limit),
+                ),
+              ],
+            ),
+            const SizedBox(height: TradingTokens.spaceSm),
+            Text(
+              _sellXfg ? 'AMOUNT (XFG)' : 'AMOUNT (HΞ∆T)',
+              style: TradingTokens.label(),
+            ),
+            const SizedBox(height: TradingTokens.spaceXs),
+            TextField(
+              controller: _amountController,
+              focusNode: _amountFocus,
+              enabled: canOrder,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              textAlign: TextAlign.right,
+              style: TradingTokens.mono(
+                size: TradingTokens.sizePrimary,
+                weight: FontWeight.w600,
+              ),
+              decoration: TradingTokens.inputDecoration(
+                hintText: '0.0000',
+                suffix: _amountUsd.isNotEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.only(
+                          left: TradingTokens.spaceXs,
+                        ),
+                        child: Text(
+                          _amountUsd,
+                          style: TradingTokens.mono(
+                            size: TradingTokens.sizeTertiary,
+                            color: TradingTokens.textTertiary,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+            ),
+            const SizedBox(height: TradingTokens.spaceXs),
+            Row(
+              children: [
+                for (final pct in const [25, 50, 75, 100]) ...[
+                  Expanded(
+                    child: TradingFocusable(
+                      onTap: canOrder ? () => _applyBalancePercent(pct) : null,
+                      tooltip: 'Fill $pct% of unlocked balance',
+                      backgroundColor: TradingTokens.surfaceRaised,
+                      borderColor: TradingTokens.borderDefault,
+                      padding: const EdgeInsets.symmetric(
+                        vertical: TradingTokens.spaceXs,
+                      ),
+                      child: Text(
+                        '$pct%',
+                        textAlign: TextAlign.center,
+                        style: TradingTokens.mono(
+                          size: TradingTokens.sizeTertiary,
+                          color: canOrder
+                              ? TradingTokens.textSecondary
+                              : TradingTokens.textDisabled,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (pct != 100) const SizedBox(width: TradingTokens.spaceXxs),
+                ],
+              ],
+            ),
+            if (isLimit) ...[
+              const SizedBox(height: TradingTokens.spaceSm),
+              Text('LIMIT PRICE (HΞ∆T / XFG)', style: TradingTokens.label()),
+              const SizedBox(height: TradingTokens.spaceXs),
+              TextField(
+                controller: _priceController,
+                focusNode: _priceFocus,
+                enabled: canOrder,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                textAlign: TextAlign.right,
+                style: TradingTokens.mono(
+                  size: TradingTokens.sizePrimary,
+                  weight: FontWeight.w600,
+                ),
+                decoration: TradingTokens.inputDecoration(
+                  hintText: state.pool?.price ?? '0.0000',
                 ),
               ),
             ],
+            if (_validationError != null) ...[
+              const SizedBox(height: TradingTokens.spaceSm),
+              TradingErrorBanner(
+                message: _validationError!,
+                onDismiss: () => setState(() => _validationError = null),
+              ),
+            ],
+            const SizedBox(height: TradingTokens.spaceSm),
+            ElevatedButton(
+              onPressed: canOrder ? () => _submitOrder(state, isLimit) : null,
+              style: TradingTokens.solidButton(background: directional),
+              child: Text(
+                isLimit
+                    ? (_sellXfg ? '▼ PLACE SELL LIMIT' : '▲ PLACE BUY LIMIT')
+                    : (_sellXfg ? '▼ QUOTE SELL XFG' : '▲ QUOTE BUY XFG'),
+              ),
+            ),
+            if (!isLimit && state.quote != null) ...[
+              const SizedBox(height: TradingTokens.spaceSm),
+              _quoteBox(state.quote!),
+              const SizedBox(height: TradingTokens.spaceXs),
+              ElevatedButton(
+                onPressed: canOrder ? () => _confirmMarketSwap(state) : null,
+                style: TradingTokens.solidButton(background: directional),
+                child: Text(
+                  _sellXfg ? '▼ CONFIRM SELL SWAP' : '▲ CONFIRM BUY SWAP',
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _orderTypeButton(
+    String label,
+    String tooltip,
+    bool active,
+    VoidCallback onTap,
+  ) {
+    return TradingFocusable(
+      onTap: onTap,
+      tooltip: tooltip,
+      selected: active,
+      selectedColor: TradingTokens.surfaceActive,
+      backgroundColor: TradingTokens.surfaceRaised,
+      borderColor: active ? TradingTokens.accent : TradingTokens.borderDefault,
+      padding: const EdgeInsets.symmetric(
+        horizontal: TradingTokens.spaceSm,
+        vertical: TradingTokens.spaceXs,
+      ),
+      child: Text(
+        label,
+        style: TradingTokens.mono(
+          size: TradingTokens.sizeTertiary,
+          weight: FontWeight.w700,
+          color: active ? TradingTokens.textPrimary : TradingTokens.textTertiary,
+        ),
+      ),
+    );
+  }
+
+  Widget _quoteBox(AmmQuote quote) {
+    final heatStr = _sellXfg
+        ? quote.outputAmount
+        : _amountController.text.trim();
+    final heatVal = double.tryParse(heatStr) ?? 0;
+    final usd = heatVal * _heatPegUsd;
+    final impact = (int.tryParse(quote.priceImpactBps) ?? 0) / 100.0;
+    return Container(
+      padding: const EdgeInsets.all(TradingTokens.spaceSm),
+      decoration: BoxDecoration(
+        color: TradingTokens.surfaceRaised,
+        border: Border.all(color: TradingTokens.borderDefault),
+      ),
+      child: Column(
+        children: [
+          _quoteRow('RECEIVE', quote.outputAmount, primary: true),
+          _quoteRow('EST. USD', '≈\$${usd.toStringAsFixed(2)}'),
+          _quoteRow('FEE', quote.fee),
+          _quoteRow('IMPACT', '${impact.toStringAsFixed(2)}%'),
+        ],
+      ),
+    );
+  }
+
+  Widget _quoteRow(String label, String value, {bool primary = false}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: TradingTokens.spaceXxs),
+      child: Row(
+        children: [
+          Text(label, style: TradingTokens.label()),
+          const Spacer(),
+          Text(
+            value,
+            style: TradingTokens.mono(
+              size: primary
+                  ? TradingTokens.sizeStandard
+                  : TradingTokens.sizeSecondary,
+              weight: primary ? FontWeight.w700 : FontWeight.w500,
+              color: primary
+                  ? TradingTokens.textPrimary
+                  : TradingTokens.textSecondary,
+            ),
           ),
-          const SizedBox(height: 12),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLiquidityPanel(HearthState state) {
+    final pool = state.pool;
+    return TradingPanel(
+      title: 'POOL & LIQUIDITY',
+      disconnected: !state.isConnected && !state.isLoading,
+      lastUpdatedAt: state.lastUpdatedAt,
+      onRetry: () => context.read<HearthCubit>().loadPool(),
+      trailing: const TradingStatusBadge(
+        label: 'AUTO-COMPOUND',
+        color: TradingTokens.accent,
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(TradingTokens.spaceSm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _quoteRow('XFG RESERVE', pool?.xfgBalance ?? '—'),
+            _quoteRow('HΞ∆T RESERVE', pool?.heatBalance ?? '—'),
+            _quoteRow('LP TOTAL SUPPLY', pool?.heatTotalSupply ?? '—'),
+            _quoteRow(
+              'EPOCH SWAP FEES',
+              _formatVol(pool?.epochSwapFees.toString()),
+            ),
+            const SizedBox(height: TradingTokens.spaceSm),
+            Text(
+              'Swap spread fees auto-compound into pool reserves.',
+              style: TradingTokens.prose(size: TradingTokens.sizeTertiary),
+            ),
+            const SizedBox(height: TradingTokens.spaceSm),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: state.isConnected
+                        ? () => _showAddLiquidity(context)
+                        : null,
+                    style: TradingTokens.outlineButton(
+                      foreground: TradingTokens.positive,
+                      borderColor: TradingTokens.positiveSubtle,
+                    ),
+                    child: const Text('+ ADD LP'),
+                  ),
+                ),
+                const SizedBox(width: TradingTokens.spaceSm),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: state.isConnected
+                        ? () => _showRemoveLiquidity(context)
+                        : null,
+                    style: TradingTokens.outlineButton(
+                      foreground: TradingTokens.negative,
+                      borderColor: TradingTokens.negativeSubtle,
+                    ),
+                    child: const Text('- WITHDRAW LP'),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusBar(HearthState state) {
+    return Container(
+      height: 22,
+      padding: const EdgeInsets.symmetric(horizontal: TradingTokens.spaceSm),
+      decoration: BoxDecoration(
+        color: TradingTokens.surfacePanel,
+        border: Border(top: BorderSide(color: TradingTokens.borderDefault)),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'HEARTH AMM · FEE 1.0% (69% CD / 20% LP / 11% TREASURY)',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TradingTokens.mono(
+                size: TradingTokens.sizeTertiary,
+                color: TradingTokens.textTertiary,
+              ),
+            ),
+          ),
+          const SizedBox(width: TradingTokens.spaceSm),
+          Text(
+            'UPD ${formatStaleTimestamp(state.lastUpdatedAt)}',
+            style: TradingTokens.mono(
+              size: TradingTokens.sizeTertiary,
+              color: TradingTokens.textTertiary,
+            ),
+          ),
         ],
       ),
     );
   }
 
   void _showAddLiquidity(BuildContext context) {
-    showDialog(
+    showDialog<void>(
       context: context,
+      barrierColor: TradingTokens.surfaceOverlay,
       builder: (_) => BlocProvider.value(
         value: context.read<HearthCubit>(),
         child: const AddLiquidityDialog(),
@@ -1136,8 +1343,9 @@ class _HearthScreenState extends State<HearthScreen>
   }
 
   void _showRemoveLiquidity(BuildContext context) {
-    showDialog(
+    showDialog<void>(
       context: context,
+      barrierColor: TradingTokens.surfaceOverlay,
       builder: (_) => BlocProvider.value(
         value: context.read<HearthCubit>(),
         child: const RemoveLiquidityDialog(),

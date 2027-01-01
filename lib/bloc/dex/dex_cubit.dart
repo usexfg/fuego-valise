@@ -35,6 +35,7 @@ class DexState {
   final PaymentProofSdk? lastProof;
   final String? lastResult;
   final bool isConnected;
+  final DateTime? lastUpdatedAt;
 
   final bool isSwapDaemonConnected;
   final String? swapDaemonError;
@@ -67,6 +68,7 @@ class DexState {
     this.lastProof,
     this.lastResult,
     this.isConnected = false,
+    this.lastUpdatedAt,
     this.isSwapDaemonConnected = false,
     this.swapDaemonError,
     this.swapChains = const [],
@@ -96,6 +98,7 @@ class DexState {
     PaymentProofSdk? lastProof,
     String? lastResult,
     bool? isConnected,
+    DateTime? lastUpdatedAt,
     bool? isSwapDaemonConnected,
     String? swapDaemonError,
     List<SwapChain>? swapChains,
@@ -123,6 +126,7 @@ class DexState {
     lastProof: lastProof ?? this.lastProof,
     lastResult: lastResult,
     isConnected: isConnected ?? this.isConnected,
+    lastUpdatedAt: lastUpdatedAt ?? this.lastUpdatedAt,
     isSwapDaemonConnected: isSwapDaemonConnected ?? this.isSwapDaemonConnected,
     swapDaemonError: swapDaemonError,
     swapChains: swapChains ?? this.swapChains,
@@ -381,6 +385,12 @@ class DexCubit extends Cubit<DexState> {
   /// Toggle PTLC requirement (no downgrade to HTLC). Persists in state only.
   void toggleRequirePtlc(bool v) => emit(state.copyWith(requirePtlc: v));
 
+  void clearError() {
+    if (state.error != null) {
+      emit(state.copyWith(error: null, lastResult: state.lastResult));
+    }
+  }
+
   /// Select a pair by chain ticker (e.g. "BTC"); no-op for unknown tickers.
   void selectPairById(String ticker) {
     for (final pair in SwapPairSdk.values) {
@@ -465,7 +475,14 @@ class DexCubit extends Cubit<DexState> {
       final selected = allOffers
           .where((offer) => offer.pair == state.selectedPair)
           .toList();
-      emit(state.copyWith(offers: selected, isLoading: false, error: null));
+      emit(
+        state.copyWith(
+          offers: selected,
+          isLoading: false,
+          error: null,
+          lastUpdatedAt: DateTime.now(),
+        ),
+      );
     } catch (e) {
       debugPrint('DexCubit: loadOffers failed: $e');
     }
@@ -478,6 +495,7 @@ class DexCubit extends Cubit<DexState> {
       emit(
         state.copyWith(
           price: SwapPriceSdk.fromJson(r, pairOverride: state.selectedPair),
+          lastUpdatedAt: DateTime.now(),
         ),
       );
     } catch (e) {
@@ -495,7 +513,12 @@ class DexCubit extends Cubit<DexState> {
       final trades = (r['trades'] as List<dynamic>? ?? [])
           .map((t) => SwapTradeSdk.fromJson(t as Map<String, dynamic>))
           .toList();
-      emit(state.copyWith(recentTrades: trades));
+      emit(
+        state.copyWith(
+          recentTrades: trades,
+          lastUpdatedAt: DateTime.now(),
+        ),
+      );
     } catch (e) {
       debugPrint('DexCubit: loadTrades failed: $e');
     }

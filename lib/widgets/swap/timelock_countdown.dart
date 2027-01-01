@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../../utils/theme.dart';
+import '../../utils/trading_tokens.dart';
 
 class TimelockCountdown extends StatelessWidget {
   const TimelockCountdown({
@@ -29,132 +29,101 @@ class TimelockCountdown extends StatelessWidget {
       'CTR_CLAIMED',
       'CTR_REFUNDED',
     };
-    if (terminal.contains(state)) {
-      return true;
-    }
-    return false;
+    return terminal.contains(state);
   }
 
-  bool get _isFailed {
-    if (state.contains('FAILED')) {
-      return true;
-    }
-    if (state.contains('REFUND')) {
-      return true;
-    }
-    return false;
-  }
+  bool get _isFailed => state.contains('FAILED') || state.contains('REFUND');
 
   @override
   Widget build(BuildContext context) {
     if (timeoutHeight == null || currentHeight == null) {
-      return const Text(
-        'Timelock — awaiting heights',
-        style: TextStyle(
-          color: AppTheme.textMuted,
-          fontSize: 11,
-          fontStyle: FontStyle.italic,
+      return Text(
+        'TIMELOCK — AWAITING HEIGHTS',
+        style: TradingTokens.mono(
+          size: TradingTokens.sizeTertiary,
+          color: TradingTokens.textTertiary,
         ),
       );
     }
-    final int th = timeoutHeight!;
-    final int ch = currentHeight!;
-    final int remaining = th - ch;
-    final bool isRefundable = remaining <= 0;
-    final Color urgency;
-    if (remaining < 10) {
-      urgency = AppTheme.errorColor;
-    } else if (remaining < 50) {
-      urgency = AppTheme.warningColor;
-    } else {
-      urgency = AppTheme.primaryColor;
-    }
-    final double progress;
-    if (th <= 0) {
-      progress = 0.0;
-    } else {
-      final double raw = (th - remaining) / th;
-      if (raw < 0.0) {
-        progress = 0.0;
-      } else if (raw > 1.0) {
-        progress = 1.0;
-      } else {
-        progress = raw;
-      }
-    }
-    final String headline;
-    if (isRefundable) {
-      headline = 'Refundable now';
-    } else {
-      headline = 'XFG refundable in $remaining blocks';
-    }
+    final th = timeoutHeight!;
+    final ch = currentHeight!;
+    final remaining = th - ch;
+    final isRefundable = remaining <= 0;
+    final Color urgency = remaining < 10
+        ? TradingTokens.negative
+        : remaining < 50
+        ? TradingTokens.accent
+        : TradingTokens.positive;
+    final progress = th <= 0 ? 0.0 : ((th - remaining) / th).clamp(0.0, 1.0);
+    final headline = isRefundable
+        ? 'REFUNDABLE NOW'
+        : 'XFG REFUNDABLE IN $remaining BLOCKS';
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           children: [
-            Icon(Icons.hourglass_bottom, size: 14, color: urgency),
-            const SizedBox(width: 6),
+            Icon(Icons.hourglass_bottom, size: 12, color: urgency),
+            const SizedBox(width: TradingTokens.spaceXs),
             Expanded(
               child: Text(
                 headline,
-                style: TextStyle(
+                style: TradingTokens.mono(
+                  size: TradingTokens.sizeSecondary,
+                  weight: FontWeight.w700,
                   color: urgency,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
                 ),
+              ),
+            ),
+            Text(
+              '#$ch / #$th',
+              style: TradingTokens.mono(
+                size: TradingTokens.sizeTertiary,
+                color: TradingTokens.textTertiary,
               ),
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        ClipRRect(
-          borderRadius: BorderRadius.circular(4),
-          child: LinearProgressIndicator(
-            value: progress,
-            minHeight: 4,
-            backgroundColor: AppTheme.surfaceColor,
-            valueColor: AlwaysStoppedAnimation<Color>(urgency),
-          ),
+        const SizedBox(height: TradingTokens.spaceXs),
+        LinearProgressIndicator(
+          value: progress,
+          minHeight: 3,
+          backgroundColor: TradingTokens.surfacePanel,
+          valueColor: AlwaysStoppedAnimation<Color>(urgency),
         ),
-        const SizedBox(height: 6),
-        const Text(
-          'Counterparty must commit before you can refund — CTR timeout is before XFG timeout (safe gap).',
-          style: TextStyle(
-            color: AppTheme.textMuted,
-            fontSize: 10,
-            height: 1.35,
-            fontStyle: FontStyle.italic,
+        const SizedBox(height: TradingTokens.spaceXs),
+        Text(
+          'Counterparty timeout expires before XFG timeout (safe gap).',
+          style: TradingTokens.prose(
+            size: TradingTokens.sizeTertiary,
+            color: TradingTokens.textTertiary,
           ),
         ),
         if (_isTerminal && _isFailed) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: TradingTokens.spaceXs),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            padding: const EdgeInsets.symmetric(
+              horizontal: TradingTokens.spaceSm,
+              vertical: TradingTokens.spaceXs,
+            ),
             decoration: BoxDecoration(
-              color: AppTheme.warningColor.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(
-                color: AppTheme.warningColor.withValues(alpha: 0.25),
-              ),
+              color: TradingTokens.accentTint,
+              border: Border.all(color: TradingTokens.accentSubtle),
             ),
             child: Row(
               children: [
-                const Icon(
-                  Icons.replay,
-                  size: 12,
-                  color: AppTheme.warningColor,
-                ),
-                const SizedBox(width: 6),
+                const Icon(Icons.replay, size: 12, color: TradingTokens.accent),
+                const SizedBox(width: TradingTokens.spaceXs),
                 Expanded(
                   child: Text(
                     state == 'ADAPTOR_REFUNDED' || state == 'AFK_REFUNDED'
-                        ? 'Refunded — funds returned via timelock'
-                        : 'Terminal — $state',
-                    style: const TextStyle(
-                      color: AppTheme.warningColor,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                        ? 'REFUNDED — FUNDS RETURNED VIA TIMELOCK'
+                        : 'TERMINAL — $state',
+                    style: TradingTokens.mono(
+                      size: TradingTokens.sizeTertiary,
+                      weight: FontWeight.w600,
+                      color: TradingTokens.accent,
                     ),
                   ),
                 ),

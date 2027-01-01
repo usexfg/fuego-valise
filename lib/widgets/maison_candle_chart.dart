@@ -1,26 +1,22 @@
 import 'package:flutter/material.dart';
 import '../models/candlestick.dart';
+import '../utils/trading_tokens.dart';
 
-/// Maison quotation-board candle chart.
-///
-/// Candle law (see `references/chart-doctrine.md` in fuego-maison-brand):
-/// rising = Champagne Gold filled, falling = hollow (Muted Gold border).
-/// Filled-vs-hollow passes the B&W test by construction — no green, no red.
 class MaisonCandleChart extends StatefulWidget {
   final List<Candlestick> candles;
-  final Color upColor;
-  final Color downColor;
-  final Color gridColor;
-  final Color textColor;
+  final Color? upColor;
+  final Color? downColor;
+  final Color? gridColor;
+  final Color? textColor;
   final int maxVisible;
 
   const MaisonCandleChart({
     super.key,
     required this.candles,
-    this.upColor = const Color(0xFFC5A059),
-    this.downColor = const Color(0xFF8C734B),
-    this.gridColor = const Color(0x148C734B),
-    this.textColor = const Color(0xFF808080),
+    this.upColor,
+    this.downColor,
+    this.gridColor,
+    this.textColor,
     this.maxVisible = 120,
   });
 
@@ -45,10 +41,10 @@ class _MaisonCandleChartState extends State<MaisonCandleChart> {
                   widget.candles.length - widget.maxVisible,
                 )
               : widget.candles,
-          upColor: widget.upColor,
-          downColor: widget.downColor,
-          gridColor: widget.gridColor,
-          textColor: widget.textColor,
+          upColor: widget.upColor ?? TradingTokens.positive,
+          downColor: widget.downColor ?? TradingTokens.negative,
+          gridColor: widget.gridColor ?? TradingTokens.borderSubtle,
+          textColor: widget.textColor ?? TradingTokens.textTertiary,
           touch: _touch,
         ),
         child: const SizedBox.expand(),
@@ -78,8 +74,8 @@ class _CandlePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (candles.isEmpty || size.isEmpty) return;
 
-    const labelW = 52.0;
-    const volH = 0.20; // volume strip fraction
+    const labelW = 60.0;
+    const volH = 0.20;
     final plotW = size.width - labelW;
     final priceH = size.height * (1 - volH) - 8;
     final volTop = size.height * (1 - volH);
@@ -99,7 +95,6 @@ class _CandlePainter extends CustomPainter {
 
     double py(double p) => priceH - (p - lo) / (hi - lo) * priceH;
 
-    // Grid — three quiet lines.
     final grid = Paint()
       ..color = gridColor
       ..strokeWidth = 1;
@@ -107,6 +102,7 @@ class _CandlePainter extends CustomPainter {
       final y = priceH * (i + 1) / 4;
       canvas.drawLine(Offset(0, y), Offset(plotW, y), grid);
     }
+    canvas.drawLine(Offset(plotW, 0), Offset(plotW, size.height), grid);
 
     final slot = plotW / candles.length;
     final bodyW = (slot * 0.6).clamp(1.5, 14.0);
@@ -123,20 +119,18 @@ class _CandlePainter extends CustomPainter {
     final downWick = Paint()
       ..color = downColor
       ..strokeWidth = 1;
-    final volUp = Paint()..color = upColor.withValues(alpha: 0.35);
-    final volDown = Paint()..color = downColor.withValues(alpha: 0.35);
+    final volUp = Paint()..color = upColor.withValues(alpha: 0.30);
+    final volDown = Paint()..color = downColor.withValues(alpha: 0.30);
 
     for (var i = 0; i < candles.length; i++) {
       final c = candles[i];
       final x = slot * i + slot / 2;
       final up = c.close >= c.open;
-      // Wick.
       canvas.drawLine(
         Offset(x, py(c.high)),
         Offset(x, py(c.low)),
         up ? upWick : downWick,
       );
-      // Body.
       final top = py(up ? c.close : c.open);
       final bottom = py(up ? c.open : c.close);
       final rect = Rect.fromLTRB(
@@ -150,7 +144,6 @@ class _CandlePainter extends CustomPainter {
       } else {
         canvas.drawRect(rect, downBorder);
       }
-      // Volume.
       if (volMax > 0 && c.volume > 0) {
         final vh = (c.volume / volMax) * (size.height - volTop - 2);
         canvas.drawRect(
@@ -165,11 +158,12 @@ class _CandlePainter extends CustomPainter {
       }
     }
 
-    // Last-price dashed line + pill.
-    final last = candles.last.close;
-    final ly = py(last).clamp(0.0, priceH);
+    final lastCandle = candles.last;
+    final lastUp = lastCandle.close >= lastCandle.open;
+    final lastColor = lastUp ? upColor : downColor;
+    final ly = py(lastCandle.close).clamp(0.0, priceH);
     final dash = Paint()
-      ..color = upColor
+      ..color = lastColor
       ..strokeWidth = 1;
     const step = 5.0, gap = 4.0;
     for (var x = 0.0; x < plotW; x += step + gap) {
@@ -179,16 +173,13 @@ class _CandlePainter extends CustomPainter {
         dash,
       );
     }
-    _pill(canvas, _fmt(last), plotW + 2, ly, labelW - 4, upColor);
+    _axisLabel(canvas, _fmt(lastCandle.close), plotW + 4, ly, labelW - 6, lastColor);
+    _axisLabel(canvas, _fmt(hi - pad), plotW + 4, 8, labelW - 6, textColor);
+    _axisLabel(canvas, _fmt(lo + pad), plotW + 4, priceH - 8, labelW - 6, textColor);
 
-    // Min/max labels.
-    _pill(canvas, _fmt(hi - pad), plotW + 2, 8, labelW - 4, textColor);
-    _pill(canvas, _fmt(lo + pad), plotW + 2, priceH - 8, labelW - 4, textColor);
-
-    // Crosshair on touch.
     if (touch != null && touch!.dx >= 0 && touch!.dx <= plotW) {
       final cross = Paint()
-        ..color = upColor.withValues(alpha: 0.7)
+        ..color = TradingTokens.accent.withValues(alpha: 0.7)
         ..strokeWidth = 1;
       canvas.drawLine(
         Offset(touch!.dx, 0),
@@ -198,17 +189,24 @@ class _CandlePainter extends CustomPainter {
       final ty = touch!.dy.clamp(0.0, priceH);
       canvas.drawLine(Offset(0, ty), Offset(plotW, ty), cross);
       final price = hi - (ty / priceH) * (hi - lo);
-      _pill(canvas, _fmt(price), plotW + 2, ty, labelW - 4, upColor);
+      _axisLabel(
+        canvas,
+        _fmt(price),
+        plotW + 4,
+        ty,
+        labelW - 6,
+        TradingTokens.accent,
+      );
 
-      // OHLC readout of the touched candle.
       final idx = (touch!.dx / slot).floor().clamp(0, candles.length - 1);
       final c = candles[idx];
+      final up = c.close >= c.open;
       _text(
         canvas,
-        'O ${_fmt(c.open)}  H ${_fmt(c.high)}  L ${_fmt(c.low)}  C ${_fmt(c.close)}',
-        const Offset(6, 4),
-        textColor,
-        10,
+        '${up ? '▲' : '▼'} O ${_fmt(c.open)}  H ${_fmt(c.high)}  L ${_fmt(c.low)}  C ${_fmt(c.close)}',
+        const Offset(6, 26),
+        up ? upColor : downColor,
+        TradingTokens.sizeTertiary,
       );
     }
   }
@@ -219,7 +217,7 @@ class _CandlePainter extends CustomPainter {
     return v.toStringAsFixed(6);
   }
 
-  void _pill(
+  void _axisLabel(
     Canvas canvas,
     String s,
     double x,
@@ -230,36 +228,39 @@ class _CandlePainter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: s,
-        style: TextStyle(
+        style: TradingTokens.mono(
+          size: TradingTokens.sizeTertiary,
+          weight: FontWeight.w600,
           color: color,
-          fontSize: 9,
-          fontFamily: 'IBMPlexMono',
-          fontWeight: FontWeight.w500,
         ),
       ),
+      textAlign: TextAlign.right,
       textDirection: TextDirection.ltr,
-    )..layout(maxWidth: w);
-    final cy = (y - 8).clamp(0.0, double.infinity);
+    )..layout(minWidth: w, maxWidth: w);
+    final cy = (y - 6).clamp(0.0, double.infinity);
     tp.paint(canvas, Offset(x, cy));
   }
 
   void _text(Canvas canvas, String s, Offset at, Color color, double size) {
-    final tp = TextPainter(
+    TextPainter(
       text: TextSpan(
         text: s,
-        style: TextStyle(
+        style: TradingTokens.mono(
+          size: size,
+          weight: FontWeight.w600,
           color: color,
-          fontSize: size,
-          fontFamily: 'IBMPlexMono',
-          fontWeight: FontWeight.w500,
         ),
       ),
       textDirection: TextDirection.ltr,
-    )..layout();
-    tp.paint(canvas, at);
+    )
+      ..layout()
+      ..paint(canvas, at);
   }
 
   @override
   bool shouldRepaint(covariant _CandlePainter old) =>
-      old.candles != candles || old.touch != touch;
+      old.candles != candles ||
+      old.touch != touch ||
+      old.upColor != upColor ||
+      old.downColor != downColor;
 }

@@ -5,11 +5,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../bloc/dex/dex_cubit.dart';
 import '../../main.dart';
-import '../../models/chain_info.dart';
 import '../../services/swap_daemon_client.dart';
 import '../../services/swap_notification_service.dart';
-import '../../utils/theme.dart';
-import '../../widgets/swap/success_confetti.dart';
+import '../../utils/trading_tokens.dart';
 import '../../widgets/swap/confirmation_cluster.dart';
 import '../../widgets/swap/contract_inspector_sheet.dart';
 import '../../widgets/swap/failure_card.dart';
@@ -18,12 +16,8 @@ import '../../widgets/swap/swap_card.dart';
 import '../../widgets/swap/swap_receipt.dart';
 import '../../widgets/swap/swap_timeline_stepper.dart';
 import '../../widgets/swap/timelock_countdown.dart';
+import '../../widgets/trading/trading_primitives.dart';
 
-/// Direct peer-to-peer atomic swaps with a CHOSEN counterparty.
-///
-/// This is intentionally NOT an orderbook or a swap-widget: there is no
-/// automatic liquidity here. Both parties negotiate out-of-band (chat,
-/// forum, trade desk) and exchange the swap endpoint + amounts first.
 class PeerSwapScreen extends StatefulWidget {
   const PeerSwapScreen({super.key});
 
@@ -49,9 +43,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
     if (!_spvWired) {
       _spvWired = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) {
-          return;
-        }
+        if (!mounted) return;
         unawaited(context.read<DexCubit>().refreshSwapDaemon());
         try {
           SwapNotificationService.init(daemonManager.eventBus, context);
@@ -87,10 +79,14 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
       final peer = _peerController.text.trim();
       final peerKey = _peerKeyController.text.trim();
       final confirmed = await _requireTypedConfirmation(
-        title: 'Initiate swap',
-        details:
-            'Send $xfgAmount atomic XFG for $counterpartyAmount atomic ${chain.ticker} through ${chain.name}?',
-        action: 'Initiate Swap',
+        title: 'Initiate Swap',
+        rows: [
+          ('CHAIN', '${chain.ticker} (${chain.name})'),
+          ('SEND XFG (ATOMIC)', xfgAmount),
+          ('RECEIVE ${chain.ticker} (ATOMIC)', counterpartyAmount),
+          ('PEER', peer.isEmpty ? '—' : peer),
+        ],
+        action: 'INITIATE SWAP',
       );
       if (!confirmed || !mounted) return;
       setState(() => _formError = null);
@@ -107,82 +103,51 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
   }
 
   Future<void> _acceptSwap(SwapInfo swap) async {
-    if (!await _requireTypedConfirmation(
-      title: 'Accept swap',
-      details: 'Accept swap ${swap.swapId} for ${swap.pairName}?',
-      action: 'Accept',
-    )) {
-      return;
-    }
-    if (mounted) await context.read<DexCubit>().acceptSwap(swap.swapId);
+    final confirmed = await _requireTypedConfirmation(
+      title: 'Accept Swap',
+      rows: [
+        ('SWAP ID', swap.swapId),
+        ('PAIR', swap.pairName),
+        ('XFG', swap.xfgAmountDecimal.toStringAsFixed(4)),
+        ('CTR', '${swap.ctrAmountDecimal.toStringAsFixed(6)} ${swap.pairName}'),
+      ],
+      action: 'ACCEPT SWAP',
+    );
+    if (!confirmed || !mounted) return;
+    await context.read<DexCubit>().acceptSwap(swap.swapId);
   }
 
   Future<void> _refundSwap(SwapInfo swap) async {
-    if (!await _requireTypedConfirmation(
-      title: 'Refund swap',
-      details: 'Trigger the refund path for swap ${swap.swapId}?',
-      action: 'Refund',
+    final confirmed = await _requireTypedConfirmation(
+      title: 'Refund Swap',
+      rows: [
+        ('SWAP ID', swap.swapId),
+        ('PAIR', swap.pairName),
+        ('STATE', swap.displayState),
+      ],
+      action: 'TRIGGER REFUND',
       destructive: true,
-    )) {
-      return;
-    }
-    if (mounted) await context.read<DexCubit>().refundSpvSwap(swap.swapId);
+    );
+    if (!confirmed || !mounted) return;
+    await context.read<DexCubit>().refundSpvSwap(swap.swapId);
   }
 
   Future<bool> _requireTypedConfirmation({
     required String title,
-    required String details,
+    required List<(String, String)> rows,
     required String action,
     bool destructive = false,
   }) async {
-    final controller = TextEditingController();
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: AppTheme.cardColor,
-        title: Text(title, style: const TextStyle(color: AppTheme.textPrimary)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              details,
-              style: const TextStyle(color: AppTheme.textSecondary),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Type YES to confirm',
-              style: TextStyle(color: AppTheme.textMuted, fontSize: 12),
-            ),
-            TextField(
-              controller: controller,
-              autofocus: true,
-              textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(hintText: 'YES'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Back'),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, controller.text.trim() == 'YES'),
-            child: Text(
-              action,
-              style: TextStyle(
-                color: destructive
-                    ? AppTheme.errorColor
-                    : AppTheme.primaryColor,
-              ),
-            ),
-          ),
-        ],
+      barrierColor: TradingTokens.surfaceOverlay,
+      builder: (_) => _PeerTypedConfirmDialog(
+        title: title,
+        rows: rows,
+        action: action,
+        destructive: destructive,
       ),
     );
-    controller.dispose();
     return confirmed == true;
   }
 
@@ -190,7 +155,7 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
   Widget build(BuildContext context) {
     return BlocBuilder<DexCubit, DexState>(
       builder: (BuildContext context, DexState state) {
-        final String ticker = state.selectedSwapChain?.ticker ?? 'asset';
+        final String ticker = state.selectedSwapChain?.ticker ?? 'ASSET';
         final List<SwapInfo> allActive = state.spvSwaps
             .where((SwapInfo s) => !s.isTerminal)
             .toList();
@@ -199,45 +164,69 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
             .toList();
         final List<SwapInfo> active = _filtered(allActive);
         final List<SwapInfo> history = _filtered(allHistory);
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _whatIsThis(),
-              const SizedBox(height: 16),
-              _chainSelector(state),
-              const SizedBox(height: 16),
-              _form(state, ticker, allActive),
-              if (_formError != null) ...[
-                const SizedBox(height: 12),
-                _statusCard(_formError!, true),
+
+        return Container(
+          color: TradingTokens.surfacePanel,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(TradingTokens.spaceSm),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _headerNote(),
+                const SizedBox(height: TradingTokens.spaceSm),
+                _chainSelector(state),
+                const SizedBox(height: TradingTokens.spaceSm),
+                _form(state, ticker),
+                if (_formError != null) ...[
+                  const SizedBox(height: TradingTokens.spaceSm),
+                  TradingErrorBanner(
+                    message: _formError!,
+                    onDismiss: () => setState(() => _formError = null),
+                  ),
+                ],
+                if (state.lastResult != null) ...[
+                  const SizedBox(height: TradingTokens.spaceSm),
+                  Container(
+                    padding: const EdgeInsets.all(TradingTokens.spaceSm),
+                    decoration: BoxDecoration(
+                      color: TradingTokens.positiveTint,
+                      border: Border.all(color: TradingTokens.positiveSubtle),
+                    ),
+                    child: Text(
+                      state.lastResult!,
+                      style: TradingTokens.mono(
+                        size: TradingTokens.sizeSecondary,
+                        color: TradingTokens.positive,
+                      ),
+                    ),
+                  ),
+                ],
+                if (state.error != null) ...[
+                  const SizedBox(height: TradingTokens.spaceSm),
+                  TradingErrorBanner(
+                    message: state.error!,
+                    onRetry: () => context.read<DexCubit>().refreshSwapDaemon(),
+                    onDismiss: () => context.read<DexCubit>().clearError(),
+                  ),
+                ],
+                if (allActive.isNotEmpty || allHistory.isNotEmpty) ...[
+                  const SizedBox(height: TradingTokens.spaceSm),
+                  _filterBar(state),
+                ],
+                if (active.isNotEmpty) ...[
+                  const SizedBox(height: TradingTokens.spaceSm),
+                  _activeSection(active),
+                ],
+                if (history.isNotEmpty) ...[
+                  const SizedBox(height: TradingTokens.spaceMd),
+                  _historySection(history),
+                ],
+                if (allActive.isEmpty && allHistory.isEmpty) ...[
+                  const SizedBox(height: TradingTokens.spaceSm),
+                  const _EmptySwapsHint(),
+                ],
               ],
-              if (state.lastResult != null) ...[
-                const SizedBox(height: 12),
-                _statusCard(state.lastResult!, false),
-              ],
-              if (state.error != null) ...[
-                const SizedBox(height: 12),
-                _statusCard(state.error!, true),
-              ],
-              if (allActive.isNotEmpty || allHistory.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                _filterBar(state),
-              ],
-              if (active.isNotEmpty) ...[
-                const SizedBox(height: 16),
-                _activeSection(active),
-              ],
-              if (history.isNotEmpty) ...[
-                const SizedBox(height: 20),
-                _historySection(history),
-              ],
-              if (allActive.isEmpty && allHistory.isEmpty) ...[
-                const SizedBox(height: 20),
-                const _EmptySwapsHint(),
-              ],
-            ],
+            ),
           ),
         );
       },
@@ -259,44 +248,25 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
     return out;
   }
 
-  Widget _whatIsThis() {
+  Widget _headerNote() {
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(TradingTokens.spaceSm),
       decoration: BoxDecoration(
-        color: AppTheme.primaryColor.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: AppTheme.primaryColor.withValues(alpha: 0.3)),
+        color: TradingTokens.surfaceRaised,
+        border: Border.all(color: TradingTokens.borderDefault),
       ),
-      child: const Column(
+      child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Icon(
-                Icons.handshake_outlined,
-                color: AppTheme.primaryColor,
-                size: 18,
-              ),
-              SizedBox(width: 8),
-              Text(
-                'Direct peer swap',
-                style: TextStyle(
-                  color: AppTheme.primaryColor,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            ],
+          const TradingStatusBadge(
+            label: 'P2P DIRECT',
+            color: TradingTokens.accent,
           ),
-          SizedBox(height: 8),
-          Text(
-            'This is for atomic swaps with a specific counterparty you already know. '
-            'You must agree the amounts out-of-band and exchange endpoints first.\n\n'
-            'To fill an open offer from the orderbook, use the Accept tab.',
-            style: TextStyle(
-              color: AppTheme.textSecondary,
-              fontSize: 12,
-              height: 1.4,
+          const SizedBox(width: TradingTokens.spaceSm),
+          Expanded(
+            child: Text(
+              'Direct atomic swaps with a chosen counterparty after exchanging endpoints and amounts out-of-band.',
+              style: TradingTokens.prose(size: TradingTokens.sizeTertiary),
             ),
           ),
         ],
@@ -306,59 +276,51 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
 
   Widget _chainSelector(DexState state) {
     if (state.swapChains.isEmpty) {
-      return Text(
-        state.swapDaemonError ?? 'No protocol chains reported by xfg-swapd',
-        style: const TextStyle(color: AppTheme.errorColor, fontSize: 12),
+      return TradingErrorBanner(
+        message:
+            state.swapDaemonError ?? 'No protocol chains reported by xfg-swapd',
+        onRetry: () => context.read<DexCubit>().refreshSwapDaemon(),
       );
     }
-    return LayoutBuilder(
-      builder: (context, constraints) => Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: state.swapChains.map((SwapChain chain) {
-          final ticker = chain.ticker;
-          final bool selected = chain.id == state.selectedSwapChainId;
-          final Color color = ChainInfo.colors[ticker] ?? AppTheme.primaryColor;
-          return GestureDetector(
+    return Wrap(
+      spacing: TradingTokens.spaceXs,
+      runSpacing: TradingTokens.spaceXs,
+      children: state.swapChains.map((SwapChain chain) {
+        final selected = chain.id == state.selectedSwapChainId;
+        return Opacity(
+          opacity: chain.executable ? 1.0 : 0.45,
+          child: TradingFocusable(
             onTap: chain.executable
                 ? () => context.read<DexCubit>().selectSwapChain(chain.id)
                 : null,
-            child: Tooltip(
-              message: chain.executable
-                  ? chain.name
-                  : (chain.readinessError.isEmpty
-                        ? '${chain.name} is not ready'
-                        : chain.readinessError),
-              child: Opacity(
-                opacity: chain.executable ? 1 : 0.45,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? color.withValues(alpha: 0.2)
-                        : AppTheme.cardColor,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(
-                      color: selected ? color : AppTheme.surfaceColor,
-                    ),
-                  ),
-                  child: Text(
-                    ticker,
-                    style: TextStyle(
-                      color: selected ? color : AppTheme.textMuted,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                ),
+            tooltip: chain.executable
+                ? chain.name
+                : (chain.readinessError.isEmpty
+                      ? '${chain.name} is not ready'
+                      : chain.readinessError),
+            selected: selected,
+            selectedColor: TradingTokens.surfaceActive,
+            backgroundColor: TradingTokens.surfaceRaised,
+            borderColor: selected
+                ? TradingTokens.accent
+                : TradingTokens.borderDefault,
+            padding: const EdgeInsets.symmetric(
+              horizontal: TradingTokens.spaceSm,
+              vertical: TradingTokens.spaceXs,
+            ),
+            child: Text(
+              chain.ticker,
+              style: TradingTokens.mono(
+                size: TradingTokens.sizeTertiary,
+                weight: FontWeight.w700,
+                color: selected
+                    ? TradingTokens.accent
+                    : TradingTokens.textSecondary,
               ),
             ),
-          );
-        }).toList(),
-      ),
+          ),
+        );
+      }).toList(),
     );
   }
 
@@ -367,50 +329,45 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              for (final String tab in tabs) ...[
-                ChoiceChip(
-                  label: Text(
-                    tab,
-                    style: TextStyle(
-                      color: _activeFilter == tab
-                          ? Colors.white
-                          : AppTheme.textSecondary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  selected: _activeFilter == tab,
-                  selectedColor: AppTheme.primaryColor,
-                  backgroundColor: AppTheme.cardColor,
-                  side: BorderSide(
-                    color: _activeFilter == tab
-                        ? AppTheme.primaryColor
-                        : AppTheme.surfaceColor,
-                  ),
-                  onSelected: (bool v) {
-                    if (v) {
-                      unawaited(HapticFeedback.selectionClick());
-                      setState(() {
-                        _activeFilter = tab;
-                      });
-                    }
-                  },
-                ),
-                const SizedBox(width: 8),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
         Wrap(
-          spacing: 6,
-          runSpacing: 6,
+          spacing: TradingTokens.spaceXs,
+          runSpacing: TradingTokens.spaceXs,
           children: [
-            _chainFilterChip(null, 'All chains'),
+            for (final tab in tabs)
+              TradingFocusable(
+                onTap: () {
+                  unawaited(HapticFeedback.selectionClick());
+                  setState(() => _activeFilter = tab);
+                },
+                selected: _activeFilter == tab,
+                selectedColor: TradingTokens.surfaceActive,
+                backgroundColor: TradingTokens.surfaceRaised,
+                borderColor: _activeFilter == tab
+                    ? TradingTokens.accent
+                    : TradingTokens.borderDefault,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: TradingTokens.spaceSm,
+                  vertical: TradingTokens.spaceXs,
+                ),
+                child: Text(
+                  tab.toUpperCase(),
+                  style: TradingTokens.mono(
+                    size: TradingTokens.sizeTertiary,
+                    weight: FontWeight.w700,
+                    color: _activeFilter == tab
+                        ? TradingTokens.textPrimary
+                        : TradingTokens.textTertiary,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: TradingTokens.spaceXs),
+        Wrap(
+          spacing: TradingTokens.spaceXs,
+          runSpacing: TradingTokens.spaceXs,
+          children: [
+            _chainFilterChip(null, 'ALL CHAINS'),
             for (final SwapChain chain in state.swapChains)
               _chainFilterChip(chain.ticker, chain.ticker),
           ],
@@ -420,208 +377,135 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
   }
 
   Widget _chainFilterChip(String? chain, String label) {
-    final bool selected = _chainFilter == chain;
-    final Color base = chain == null
-        ? AppTheme.primaryColor
-        : (ChainInfo.colors[chain] ?? AppTheme.primaryColor);
-    return GestureDetector(
+    final selected = _chainFilter == chain;
+    return TradingFocusable(
       onTap: () {
         unawaited(HapticFeedback.selectionClick());
-        setState(() {
-          _chainFilter = chain;
-        });
+        setState(() => _chainFilter = chain);
       },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-        decoration: BoxDecoration(
-          color: selected ? base.withValues(alpha: 0.18) : AppTheme.cardColor,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: selected ? base : AppTheme.surfaceColor),
-        ),
-        child: Text(
-          label,
-          style: TextStyle(
-            color: selected ? base : AppTheme.textMuted,
-            fontSize: 10,
-            fontWeight: FontWeight.w700,
-          ),
+      selected: selected,
+      selectedColor: TradingTokens.surfaceActive,
+      backgroundColor: TradingTokens.surfaceRaised,
+      borderColor: selected ? TradingTokens.accent : TradingTokens.borderSubtle,
+      padding: const EdgeInsets.symmetric(
+        horizontal: TradingTokens.spaceXs,
+        vertical: TradingTokens.spaceXxs,
+      ),
+      child: Text(
+        label,
+        style: TradingTokens.mono(
+          size: TradingTokens.sizeTertiary,
+          weight: FontWeight.w600,
+          color: selected ? TradingTokens.accent : TradingTokens.textTertiary,
         ),
       ),
     );
   }
 
-  Widget _form(DexState state, String ticker, List<SwapInfo> active) {
+  Widget _form(DexState state, String ticker) {
     final chain = state.selectedSwapChain;
-    final bool connected = state.isSwapDaemonConnected;
-    final bool ready = connected && chain != null && chain.executable;
+    final connected = state.isSwapDaemonConnected;
+    final ready = connected && chain != null && chain.executable;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!connected)
-          Container(
-            padding: const EdgeInsets.all(12),
-            margin: const EdgeInsets.only(bottom: 12),
-            decoration: BoxDecoration(
-              color: AppTheme.errorColor.withValues(alpha: 0.1),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                color: AppTheme.errorColor.withValues(alpha: 0.3),
-              ),
-            ),
-            child: const Row(
-              children: [
-                Icon(Icons.error_outline, color: AppTheme.errorColor, size: 16),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'xfg-swapd not running — start it from Settings',
-                    style: TextStyle(color: AppTheme.errorColor, fontSize: 12),
+        if (!connected) ...[
+          TradingErrorBanner(
+            message: 'xfg-swapd disconnected — start it from Settings',
+            onRetry: () => context.read<DexCubit>().refreshSwapDaemon(),
+          ),
+          const SizedBox(height: TradingTokens.spaceSm),
+        ],
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('XFG AMOUNT', style: TradingTokens.label()),
+                  const SizedBox(height: TradingTokens.spaceXs),
+                  TextField(
+                    controller: _amountController,
+                    enabled: connected,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    textAlign: TextAlign.right,
+                    decoration: TradingTokens.inputDecoration(
+                      hintText: '100.00',
+                    ),
+                    style: TradingTokens.mono(size: TradingTokens.sizeStandard),
                   ),
-                ),
-              ],
-            ),
-          ),
-        TextField(
-          controller: _amountController,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            labelText: 'XFG Amount',
-            labelStyle: const TextStyle(color: AppTheme.textSecondary),
-            hintText: '100.00',
-            hintStyle: TextStyle(
-              color: AppTheme.textSecondary.withValues(alpha: 0.5),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderSide: BorderSide(
-                color: AppTheme.textSecondary.withValues(alpha: 0.3),
+                ],
               ),
             ),
-            focusedBorder: const OutlineInputBorder(
-              borderSide: BorderSide(color: AppTheme.primaryColor),
-            ),
-          ),
-          style: const TextStyle(color: AppTheme.textPrimary),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _counterpartyAmountController,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: InputDecoration(
-            labelText: '$ticker Amount',
-            labelStyle: const TextStyle(color: AppTheme.textSecondary),
-            hintText: 'Exact amount agreed with the counterparty',
-            hintStyle: TextStyle(
-              color: AppTheme.textSecondary.withValues(alpha: 0.5),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderSide: BorderSide(
-                color: AppTheme.textSecondary.withValues(alpha: 0.3),
+            const SizedBox(width: TradingTokens.spaceSm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('$ticker AMOUNT', style: TradingTokens.label()),
+                  const SizedBox(height: TradingTokens.spaceXs),
+                  TextField(
+                    controller: _counterpartyAmountController,
+                    enabled: connected,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    textAlign: TextAlign.right,
+                    decoration: TradingTokens.inputDecoration(
+                      hintText: '0.0000',
+                    ),
+                    style: TradingTokens.mono(size: TradingTokens.sizeStandard),
+                  ),
+                ],
               ),
             ),
-            focusedBorder: const OutlineInputBorder(
-              borderSide: BorderSide(color: AppTheme.primaryColor),
-            ),
-          ),
-          style: const TextStyle(color: AppTheme.textPrimary),
+          ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: TradingTokens.spaceSm),
+        Text('PEER ENDPOINT', style: TradingTokens.label()),
+        const SizedBox(height: TradingTokens.spaceXs),
         TextField(
           controller: _peerController,
-          decoration: InputDecoration(
-            labelText: 'Peer Endpoint (from your counterparty)',
-            labelStyle: const TextStyle(color: AppTheme.textSecondary),
+          enabled: connected,
+          decoration: TradingTokens.inputDecoration(
             hintText: '192.168.1.100:18901',
-            hintStyle: TextStyle(
-              color: AppTheme.textSecondary.withValues(alpha: 0.5),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderSide: BorderSide(
-                color: AppTheme.textSecondary.withValues(alpha: 0.3),
-              ),
-            ),
-            focusedBorder: const OutlineInputBorder(
-              borderSide: BorderSide(color: AppTheme.primaryColor),
-            ),
           ),
-          style: const TextStyle(color: AppTheme.textPrimary),
+          style: TradingTokens.mono(size: TradingTokens.sizeSecondary),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: TradingTokens.spaceSm),
+        Text('COUNTERPARTY SWAP PUBLIC KEY', style: TradingTokens.label()),
+        const SizedBox(height: TradingTokens.spaceXs),
         TextField(
           controller: _peerKeyController,
+          enabled: connected,
           autocorrect: false,
           enableSuggestions: false,
-          decoration: InputDecoration(
-            labelText: 'Counterparty Swap Public Key',
-            labelStyle: const TextStyle(color: AppTheme.textSecondary),
-            hintText: '64 hexadecimal characters',
-            hintStyle: TextStyle(
-              color: AppTheme.textSecondary.withValues(alpha: 0.5),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderSide: BorderSide(
-                color: AppTheme.textSecondary.withValues(alpha: 0.3),
-              ),
-            ),
-            focusedBorder: const OutlineInputBorder(
-              borderSide: BorderSide(color: AppTheme.primaryColor),
-            ),
+          decoration: TradingTokens.inputDecoration(
+            hintText: '64 hex characters',
           ),
-          style: const TextStyle(color: AppTheme.textPrimary),
+          style: TradingTokens.mono(size: TradingTokens.sizeSecondary),
         ),
         if (chain != null && !chain.executable) ...[
-          const SizedBox(height: 10),
-          Text(
-            chain.readinessError.isEmpty
+          const SizedBox(height: TradingTokens.spaceSm),
+          TradingErrorBanner(
+            message: chain.readinessError.isEmpty
                 ? '${chain.name} is not ready'
                 : chain.readinessError,
-            style: const TextStyle(color: AppTheme.errorColor, fontSize: 11),
           ),
         ],
-        const SizedBox(height: 16),
+        const SizedBox(height: TradingTokens.spaceSm),
         ElevatedButton(
           onPressed: (state.isSwapInitiating || !ready)
               ? null
               : () => _initiateSwap(state),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: AppTheme.primaryColor,
-            padding: const EdgeInsets.symmetric(vertical: 14),
+          style: TradingTokens.solidButton(background: TradingTokens.positive),
+          child: Text(
+            state.isSwapInitiating ? 'INITIATING...' : '▲ INITIATE SWAP',
           ),
-          child: state.isSwapInitiating
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: Colors.white,
-                  ),
-                )
-              : const Text(
-                  'INITIATE SWAP',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
         ),
       ],
-    );
-  }
-
-  Widget _statusCard(String text, bool isError) {
-    return Container(
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: (isError ? AppTheme.errorColor : AppTheme.successColor)
-            .withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-          color: isError ? AppTheme.errorColor : AppTheme.successColor,
-          fontSize: 12,
-        ),
-      ),
     );
   }
 
@@ -629,15 +513,11 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'Active Swaps',
-          style: TextStyle(
-            color: AppTheme.textPrimary,
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-          ),
+        Text(
+          'ACTIVE SWAPS (${active.length})',
+          style: TradingTokens.label(color: TradingTokens.textSecondary),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: TradingTokens.spaceXs),
         for (final SwapInfo swap in active) ...[
           SwapCard(
             swap: swap,
@@ -650,9 +530,9 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                 ? () => _showSwapDetail(swap)
                 : null,
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: TradingTokens.spaceXs),
           SwapTimelineStepper(swap: swap),
-          const SizedBox(height: 8),
+          const SizedBox(height: TradingTokens.spaceXs),
           ConfirmationCluster(
             chain: swap.pairName,
             confirmations: swap.confirmations,
@@ -662,9 +542,12 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
             txid: swap.ctrLockTxId,
             spvError: swap.spvError,
           ),
-          const SizedBox(height: 12),
-          const Divider(color: AppTheme.surfaceColor, height: 1),
-          const SizedBox(height: 12),
+          const SizedBox(height: TradingTokens.spaceSm),
+          Container(
+            height: TradingTokens.hairlineWidth,
+            color: TradingTokens.borderDefault,
+          ),
+          const SizedBox(height: TradingTokens.spaceSm),
         ],
       ],
     );
@@ -675,46 +558,43 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text(
-          'History',
-          style: TextStyle(
-            color: AppTheme.textPrimary,
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-          ),
+        Text(
+          'HISTORY (${filteredHistory.length})',
+          style: TradingTokens.label(color: TradingTokens.textSecondary),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: TradingTokens.spaceXs),
         _historyFilterChips(),
-        const SizedBox(height: 12),
+        const SizedBox(height: TradingTokens.spaceSm),
         for (final SwapInfo swap in filteredHistory) ...[
-          if (swap.isFailedCommit) ...[
+          if (swap.isFailedCommit)
             FailureCard(
               swap: swap,
               onRefund: () => _refundSwap(swap),
               onRetry: () {
                 context.read<DexCubit>().loadSpvSwaps();
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Retrying SPV verification…'),
-                    backgroundColor: AppTheme.infoColor,
+                  SnackBar(
+                    content: Text(
+                      'Retrying SPV verification...',
+                      style: TradingTokens.mono(
+                        size: TradingTokens.sizeSecondary,
+                        color: TradingTokens.onSolid,
+                      ),
+                    ),
+                    backgroundColor: TradingTokens.accent,
+                    duration: const Duration(seconds: 3),
                   ),
                 );
               },
               onContact: () {
                 unawaited(HapticFeedback.selectionClick());
-                final String peer = swap.peerEndpoint;
+                final peer = swap.peerEndpoint;
                 if (peer.isNotEmpty) {
                   Clipboard.setData(ClipboardData(text: peer));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Peer endpoint copied'),
-                      backgroundColor: AppTheme.successColor,
-                    ),
-                  );
                 }
               },
-            ),
-          ] else ...[
+            )
+          else
             Opacity(
               opacity: 0.9,
               child: SwapCard(
@@ -726,36 +606,20 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                     : null,
               ),
             ),
-          ],
-          const SizedBox(height: 8),
+          const SizedBox(height: TradingTokens.spaceXs),
         ],
-        if (filteredHistory.isEmpty) ...[
+        if (filteredHistory.isEmpty)
           Container(
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.all(TradingTokens.spaceSm),
             decoration: BoxDecoration(
-              color: AppTheme.cardColor,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: AppTheme.surfaceColor),
+              color: TradingTokens.surfaceRaised,
+              border: Border.all(color: TradingTokens.borderDefault),
             ),
-            child: Row(
-              children: [
-                const Icon(
-                  Icons.filter_list_off,
-                  color: AppTheme.textMuted,
-                  size: 16,
-                ),
-                const SizedBox(width: 8),
-                Text(
-                  'No $_historyFilter swaps',
-                  style: const TextStyle(
-                    color: AppTheme.textSecondary,
-                    fontSize: 11,
-                  ),
-                ),
-              ],
+            child: Text(
+              'No $_historyFilter swaps.',
+              style: TradingTokens.prose(size: TradingTokens.sizeSecondary),
             ),
           ),
-        ],
       ],
     );
   }
@@ -764,42 +628,20 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
     List<SwapInfo> out = history;
     if (_historyFilter == 'Success') {
       out = out.where((SwapInfo s) {
-        if (!s.isTerminal) {
-          return false;
-        }
-        if (s.isFailedCommit) {
-          return false;
-        }
-        // Success: completed claims
+        if (!s.isTerminal || s.isFailedCommit) return false;
         if (s.state.contains('CLAIMED') || s.state.contains('SPENT')) {
           return true;
         }
-        // Fallback: terminal but not refunded/failed
-        if (!s.state.contains('REFUND') && !s.state.contains('FAILED')) {
-          return true;
-        }
-        return false;
+        return !s.state.contains('REFUND') && !s.state.contains('FAILED');
       }).toList();
     } else if (_historyFilter == 'Refunded') {
-      out = out.where((SwapInfo s) {
-        if (s.state.contains('REFUND')) {
-          return true;
-        }
-        return false;
-      }).toList();
+      out = out.where((SwapInfo s) => s.state.contains('REFUND')).toList();
     } else if (_historyFilter == 'Failed') {
       out = out.where((SwapInfo s) {
-        if (s.state.contains('FAILED')) {
-          return true;
-        }
-        // Also treat spvError-driven failures that are terminal but not refunded
-        if (s.isFailedCommit && !s.state.contains('REFUND')) {
-          return true;
-        }
-        return false;
+        if (s.state.contains('FAILED')) return true;
+        return s.isFailedCommit && !s.state.contains('REFUND');
       }).toList();
     }
-    // Chain filter still applies inside history if set
     if (_chainFilter != null) {
       out = out.where((SwapInfo s) => s.pairName == _chainFilter).toList();
     }
@@ -808,58 +650,42 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
 
   Widget _historyFilterChips() {
     const List<String> tabs = ['All', 'Success', 'Refunded', 'Failed'];
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (final String tab in tabs) ...[
-            ChoiceChip(
-              label: Text(
-                tab,
-                style: TextStyle(
-                  color: _historyFilter == tab
-                      ? Colors.white
-                      : AppTheme.textSecondary,
-                  fontSize: 11,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              selected: _historyFilter == tab,
-              selectedColor: AppTheme.primaryColor,
-              backgroundColor: AppTheme.cardColor,
-              side: BorderSide(
-                color: _historyFilter == tab
-                    ? AppTheme.primaryColor
-                    : AppTheme.surfaceColor,
-              ),
-              onSelected: (bool v) {
-                if (v) {
-                  unawaited(HapticFeedback.selectionClick());
-                  setState(() {
-                    _historyFilter = tab;
-                  });
-                }
-              },
+    return Wrap(
+      spacing: TradingTokens.spaceXs,
+      runSpacing: TradingTokens.spaceXs,
+      children: [
+        for (final tab in tabs)
+          TradingFocusable(
+            onTap: () {
+              unawaited(HapticFeedback.selectionClick());
+              setState(() => _historyFilter = tab);
+            },
+            selected: _historyFilter == tab,
+            selectedColor: TradingTokens.surfaceActive,
+            backgroundColor: TradingTokens.surfaceRaised,
+            borderColor: _historyFilter == tab
+                ? TradingTokens.accent
+                : TradingTokens.borderDefault,
+            padding: const EdgeInsets.symmetric(
+              horizontal: TradingTokens.spaceSm,
+              vertical: TradingTokens.spaceXs,
             ),
-            const SizedBox(width: 8),
-          ],
-        ],
-      ),
+            child: Text(
+              tab.toUpperCase(),
+              style: TradingTokens.mono(
+                size: TradingTokens.sizeTertiary,
+                weight: FontWeight.w700,
+                color: _historyFilter == tab
+                    ? TradingTokens.textPrimary
+                    : TradingTokens.textTertiary,
+              ),
+            ),
+          ),
+      ],
     );
   }
 
   void _showSwapDetail(SwapInfo swap) {
-    final bool isSuccess =
-        swap.state == 'ADAPTOR_XFG_SPENT' || swap.state == 'AFK_CLAIMED';
-    if (isSuccess) {
-      unawaited(HapticFeedback.mediumImpact());
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) {
-          return;
-        }
-        showSuccessConfetti(context);
-      });
-    }
     final String ts = swap.updatedAt > 0
         ? DateTime.fromMillisecondsSinceEpoch(
             swap.updatedAt * 1000,
@@ -867,10 +693,9 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
         : '';
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: AppTheme.cardColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
+      backgroundColor: TradingTokens.surfaceRaised,
+      barrierColor: TradingTokens.surfaceOverlay,
+      shape: TradingTokens.sharpShape,
       isScrollControlled: true,
       builder: (BuildContext ctx) {
         return DraggableScrollableSheet(
@@ -881,85 +706,48 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
           builder: (BuildContext context, ScrollController scrollController) {
             return SingleChildScrollView(
               controller: scrollController,
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+              padding: const EdgeInsets.all(TradingTokens.spaceMd),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: AppTheme.textMuted.withValues(alpha: 0.4),
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
                   Row(
                     children: [
                       Expanded(
                         child: Text(
-                          'Swap ${swap.swapId.length > 12 ? '${swap.swapId.substring(0, 12)}…' : swap.swapId}',
-                          style: const TextStyle(
-                            color: AppTheme.textPrimary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            fontFamily: 'IBMPlexMono',
+                          'SWAP ${swap.swapId.length > 12 ? '${swap.swapId.substring(0, 12)}…' : swap.swapId}',
+                          style: TradingTokens.mono(
+                            size: TradingTokens.sizePrimary,
+                            weight: FontWeight.w700,
                           ),
                         ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: AppTheme.primaryColor.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: Text(
-                          swap.displayState,
-                          style: const TextStyle(
-                            color: AppTheme.primaryColor,
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
+                      TradingStatusBadge(
+                        label: swap.displayState.toUpperCase(),
+                        color: swap.isFailedCommit
+                            ? TradingTokens.negative
+                            : (swap.isLanded
+                                  ? TradingTokens.positive
+                                  : TradingTokens.accent),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  if (ts.isNotEmpty)
+                  if (ts.isNotEmpty) ...[
+                    const SizedBox(height: TradingTokens.spaceXs),
                     Text(
                       ts,
-                      style: const TextStyle(
-                        color: AppTheme.textMuted,
-                        fontSize: 10,
-                        fontFamily: 'IBMPlexMono',
+                      style: TradingTokens.mono(
+                        size: TradingTokens.sizeTertiary,
+                        color: TradingTokens.textTertiary,
                       ),
                     ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Timeline',
-                    style: TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
+                  ],
+                  const SizedBox(height: TradingTokens.spaceMd),
+                  Text('TIMELINE', style: TradingTokens.label()),
+                  const SizedBox(height: TradingTokens.spaceXs),
                   SwapTimelineStepper(swap: swap),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Confirmation',
-                    style: TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: TradingTokens.spaceMd),
+                  Text('CONFIRMATION', style: TradingTokens.label()),
+                  const SizedBox(height: TradingTokens.spaceXs),
                   ConfirmationCluster(
                     chain: swap.pairName,
                     confirmations: swap.confirmations,
@@ -969,27 +757,13 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                     txid: swap.ctrLockTxId,
                     spvError: swap.spvError,
                   ),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Amounts & fees',
-                    style: TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: TradingTokens.spaceMd),
+                  Text('AMOUNTS & FEES', style: TradingTokens.label()),
+                  const SizedBox(height: TradingTokens.spaceXs),
                   SwapAmountRow(swap: swap),
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Timelock',
-                    style: TextStyle(
-                      color: AppTheme.textPrimary,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
+                  const SizedBox(height: TradingTokens.spaceMd),
+                  Text('TIMELOCK', style: TradingTokens.label()),
+                  const SizedBox(height: TradingTokens.spaceXs),
                   TimelockCountdown(
                     timeoutHeight: swap.timeoutHeight,
                     currentHeight: swap.currentHeight,
@@ -997,86 +771,45 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                     state: swap.state,
                     confirmations: swap.confirmations,
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: TradingTokens.spaceMd),
                   Row(
                     children: [
                       Expanded(
                         child: OutlinedButton.icon(
-                          onPressed: () {
-                            showContractInspectorSheet(ctx, swap);
-                          },
-                          icon: const Icon(Icons.search, size: 16),
-                          label: const Text(
-                            'Inspect contract',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppTheme.primaryColor,
-                            side: const BorderSide(
-                              color: AppTheme.primaryColor,
-                            ),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
+                          onPressed: () =>
+                              showContractInspectorSheet(ctx, swap),
+                          icon: const Icon(Icons.search, size: 14),
+                          label: const Text('INSPECT CONTRACT'),
+                          style: TradingTokens.outlineButton(),
                         ),
                       ),
-                      const SizedBox(width: 12),
+                      const SizedBox(width: TradingTokens.spaceSm),
                       Expanded(
                         child: OutlinedButton.icon(
-                          onPressed: () {
-                            showSwapReceiptSheet(ctx, swap);
-                          },
-                          icon: const Icon(Icons.receipt_long, size: 16),
-                          label: const Text(
-                            'Receipt',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppTheme.primaryColor,
-                            side: const BorderSide(
-                              color: AppTheme.primaryColor,
-                            ),
-                            padding: const EdgeInsets.symmetric(vertical: 12),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
+                          onPressed: () => showSwapReceiptSheet(ctx, swap),
+                          icon: const Icon(Icons.receipt_long, size: 14),
+                          label: const Text('RECEIPT'),
+                          style: TradingTokens.outlineButton(),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
                   if (swap.ctrLockTxId != null &&
                       swap.ctrLockTxId!.isNotEmpty) ...[
-                    const Text(
-                      'Counterparty TX',
-                      style: TextStyle(
-                        color: AppTheme.textPrimary,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: TradingTokens.spaceMd),
+                    Text('COUNTERPARTY TX', style: TradingTokens.label()),
+                    const SizedBox(height: TradingTokens.spaceXs),
                     SelectableText(
                       swap.ctrLockTxId!,
-                      style: const TextStyle(
-                        color: AppTheme.textSecondary,
-                        fontSize: 11,
-                        fontFamily: 'IBMPlexMono',
+                      style: TradingTokens.mono(
+                        size: TradingTokens.sizeSecondary,
+                        color: TradingTokens.textSecondary,
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: TradingTokens.spaceXs),
                     Row(
                       children: [
-                        ElevatedButton.icon(
+                        OutlinedButton.icon(
                           onPressed: () async {
                             unawaited(HapticFeedback.selectionClick());
                             await Clipboard.setData(
@@ -1084,88 +817,51 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                             );
                             if (ctx.mounted) {
                               ScaffoldMessenger.of(ctx).showSnackBar(
-                                const SnackBar(
-                                  content: Text('Transaction ID copied'),
-                                  backgroundColor: AppTheme.successColor,
+                                SnackBar(
+                                  content: Text(
+                                    'Transaction ID copied',
+                                    style: TradingTokens.mono(
+                                      size: TradingTokens.sizeSecondary,
+                                      color: TradingTokens.onSolid,
+                                    ),
+                                  ),
+                                  backgroundColor: TradingTokens.positive,
+                                  duration: const Duration(seconds: 2),
                                 ),
                               );
                             }
                           },
                           icon: const Icon(Icons.copy, size: 14),
-                          label: const Text(
-                            'Copy',
-                            style: TextStyle(fontSize: 11),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.surfaceColor,
-                            foregroundColor: AppTheme.textPrimary,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            minimumSize: const Size(0, 32),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
+                          label: const Text('COPY TXID'),
+                          style: TradingTokens.outlineButton(),
                         ),
-                        const SizedBox(width: 8),
+                        const SizedBox(width: TradingTokens.spaceSm),
                         ElevatedButton.icon(
                           onPressed: () async {
                             unawaited(HapticFeedback.selectionClick());
-                            final String? url = swap.explorerUrl;
-                            if (url == null || url.isEmpty) {
-                              return;
-                            }
-                            final Uri uri = Uri.parse(url);
-                            final bool ok = await launchUrl(
-                              uri,
+                            final url = swap.explorerUrl;
+                            if (url == null || url.isEmpty) return;
+                            final ok = await launchUrl(
+                              Uri.parse(url),
                               mode: LaunchMode.externalApplication,
                             );
-                            if (!ok && ctx.mounted) {
-                              ScaffoldMessenger.of(ctx).showSnackBar(
-                                SnackBar(
-                                  content: Text('Could not open $url'),
-                                  backgroundColor: AppTheme.errorColor,
-                                ),
-                              );
+                            if (!ok && mounted) {
+                              setState(() => _formError = 'Could not open $url');
                             }
                           },
                           icon: const Icon(Icons.open_in_new, size: 14),
-                          label: const Text(
-                            'Explorer',
-                            style: TextStyle(fontSize: 11),
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.primaryColor,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            minimumSize: const Size(0, 32),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          label: const Text('EXPLORER'),
+                          style: TradingTokens.solidButton(
+                            background: TradingTokens.accent,
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 16),
                   ],
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Pair: ${swap.pairName}  •  XFG ${swap.xfgAmountDecimal.toStringAsFixed(2)} → ${swap.ctrAmountDecimal.toStringAsFixed(4)} ${swap.pairName}',
-                          style: const TextStyle(
-                            color: AppTheme.textSecondary,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: TradingTokens.spaceMd),
                   Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                    spacing: TradingTokens.spaceSm,
+                    runSpacing: TradingTokens.spaceSm,
                     children: [
                       if (swap.state == 'INITIATED')
                         ElevatedButton(
@@ -1173,11 +869,10 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                             Navigator.pop(ctx);
                             await _acceptSwap(swap);
                           },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.successColor,
-                            foregroundColor: Colors.white,
+                          style: TradingTokens.solidButton(
+                            background: TradingTokens.positive,
                           ),
-                          child: const Text('Accept'),
+                          child: const Text('▲ ACCEPT'),
                         ),
                       if (!swap.isTerminal)
                         OutlinedButton(
@@ -1185,18 +880,16 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
                             Navigator.pop(ctx);
                             await _refundSwap(swap);
                           },
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppTheme.errorColor,
-                            side: const BorderSide(color: AppTheme.errorColor),
+                          style: TradingTokens.outlineButton(
+                            foreground: TradingTokens.negative,
+                            borderColor: TradingTokens.negativeSubtle,
                           ),
-                          child: const Text('Refund'),
+                          child: const Text('▼ REFUND'),
                         ),
-                      TextButton(
+                      OutlinedButton(
                         onPressed: () => Navigator.pop(ctx),
-                        child: const Text(
-                          'Close',
-                          style: TextStyle(color: AppTheme.textSecondary),
-                        ),
+                        style: TradingTokens.outlineButton(),
+                        child: const Text('CLOSE (ESC)'),
                       ),
                     ],
                   ),
@@ -1210,30 +903,144 @@ class _PeerSwapScreenState extends State<PeerSwapScreen> {
   }
 }
 
+class _PeerTypedConfirmDialog extends StatefulWidget {
+  const _PeerTypedConfirmDialog({
+    required this.title,
+    required this.rows,
+    required this.action,
+    required this.destructive,
+  });
+
+  final String title;
+  final List<(String, String)> rows;
+  final String action;
+  final bool destructive;
+
+  @override
+  State<_PeerTypedConfirmDialog> createState() =>
+      _PeerTypedConfirmDialogState();
+}
+
+class _PeerTypedConfirmDialogState extends State<_PeerTypedConfirmDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final directional = widget.destructive
+        ? TradingTokens.negative
+        : TradingTokens.positive;
+    return AlertDialog(
+      backgroundColor: TradingTokens.surfaceRaised,
+      shape: TradingTokens.sharpShape,
+      titlePadding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      contentPadding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+      title: Row(
+        children: [
+          Text(
+            widget.destructive ? '▼' : '▲',
+            style: TradingTokens.mono(
+              size: TradingTokens.sizeStandard,
+              weight: FontWeight.w700,
+              color: directional,
+            ),
+          ),
+          const SizedBox(width: TradingTokens.spaceXs),
+          Text(
+            widget.title.toUpperCase(),
+            style: TradingTokens.mono(
+              size: TradingTokens.sizeStandard,
+              weight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (k, v) in widget.rows)
+            Container(
+              padding: const EdgeInsets.symmetric(
+                vertical: TradingTokens.spaceXs,
+              ),
+              decoration: BoxDecoration(
+                border: Border(
+                  bottom: BorderSide(color: TradingTokens.borderSubtle),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Text(k, style: TradingTokens.label()),
+                  const SizedBox(width: TradingTokens.spaceSm),
+                  Expanded(
+                    child: Text(
+                      v,
+                      textAlign: TextAlign.right,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TradingTokens.mono(
+                        size: TradingTokens.sizeSecondary,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: TradingTokens.spaceSm),
+          Text('TYPE YES TO CONFIRM', style: TradingTokens.label()),
+          const SizedBox(height: TradingTokens.spaceXs),
+          TextField(
+            controller: _controller,
+            autofocus: true,
+            textCapitalization: TextCapitalization.characters,
+            style: TradingTokens.mono(size: TradingTokens.sizeStandard),
+            decoration: TradingTokens.inputDecoration(hintText: 'YES'),
+          ),
+        ],
+      ),
+      actions: [
+        OutlinedButton(
+          onPressed: () => Navigator.pop(context, false),
+          style: TradingTokens.outlineButton(),
+          child: const Text('CANCEL (ESC)'),
+        ),
+        ElevatedButton(
+          onPressed: () =>
+              Navigator.pop(context, _controller.text.trim() == 'YES'),
+          style: TradingTokens.solidButton(background: directional),
+          child: Text(widget.action),
+        ),
+      ],
+    );
+  }
+}
+
 class _EmptySwapsHint extends StatelessWidget {
   const _EmptySwapsHint();
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(TradingTokens.spaceSm),
       decoration: BoxDecoration(
-        color: AppTheme.cardColor,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.surfaceColor),
+        color: TradingTokens.surfaceRaised,
+        border: Border.all(color: TradingTokens.borderDefault),
       ),
-      child: const Row(
+      child: Row(
         children: [
-          Icon(Icons.inbox_outlined, color: AppTheme.textMuted, size: 20),
-          SizedBox(width: 10),
+          Icon(Icons.remove, color: TradingTokens.textTertiary, size: 16),
+          const SizedBox(width: TradingTokens.spaceSm),
           Expanded(
             child: Text(
-              'No swaps yet — initiate one above or accept an offer from the Accept tab.',
-              style: TextStyle(
-                color: AppTheme.textSecondary,
-                fontSize: 12,
-                height: 1.4,
-              ),
+              'No direct swaps yet — initiate one above or fill an offer from the Offers panel.',
+              style: TradingTokens.prose(size: TradingTokens.sizeSecondary),
             ),
           ),
         ],

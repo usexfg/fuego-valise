@@ -1,5 +1,29 @@
 # CHANGELOG.agent.md
 
+## [2026-12-30] Apply `/trading-design` to trading surfaces (Scope 2)
+
+Applied `/trading-design` across the DEX, Hearth AMM, Peer Swap, chart, and swap widget surfaces on `fix/ci-workflows-all-os` (`5701500`), leaving Wallet, CDs, and Settings on Maison styling. **Not committed, not pushed.**
+
+| # | Task | Owner | Date | Status |
+|---|------|-------|------|--------|
+| 120 | Create `lib/utils/trading_tokens.dart` — 5-level near-black surface elevation (`#0A0A0C`..`#282832`), two-hue directional palette (`#2EBD85` positive / `#F45B69` negative) + single accent (`#D4B06A`), neutral opacity ladder, `0px` sharp shapes, `IBMPlexMono` with `tabularFigures`+`liningFigures` and `IBMPlexSans` prose, WCAG AA >= 4.5:1 on all 5 surfaces; re-alias `lib/utils/hearth_theme.dart` | antigravity | 2026-12-30 | DONE |
+| 121 | Create `lib/widgets/trading/trading_primitives.dart` — `TradingPanel` (5 states: loading skeleton, empty, persistent error with retry/dismiss, dimmed disconnected + stale timestamp, data), `TradingErrorBanner`, `TradingStatusBadge`, `TradingDirectionText`, `TradingSkeleton`, `TradingFocusable` (keyboard focus ring + hover + tooltip), `showTradingShortcutsDialog` | antigravity | 2026-12-30 | DONE |
+| 122 | Refactor `lib/bloc/hearth/hearth_cubit.dart`, `lib/screens/fuego/hearth/hearth_screen.dart`, and `lib/screens/fuego/hearth/liquidity_dialogs.dart` — responsive wide tiling / compact tabs, render `HearthState.error` inline (previously dropped), disable order entry when disconnected (no silent `0.1` fallback), remove 1400ms price pulse animation, wire `25/50/75/100%` buttons to `WalletCubit` unlocked balance, add order validation + fat-finger warning + confirmation dialog, right-aligned tabular book columns, keyboard shortcuts (`Alt+B/S/M/L/R/1..3`, `Shift+?`) | antigravity | 2026-12-30 | DONE |
+| 123 | Refactor `lib/bloc/dex/dex_cubit.dart` and `lib/screens/dex/dex_screen.dart` — track `lastUpdatedAt` + `clearError()`, responsive tiling workspace, disable `POST OFFER` and `REQUEST SWAP` when `!state.isConnected`, align offer & trade columns right in tabular mono, replace auto-dismissing error `SnackBar`s with persistent `TradingErrorBanner`, add type-ahead pair search dialog (`Alt+P`) + keyboard shortcuts (`Alt+R/I/G/1..4`, `Shift+?`), preserve typed `YES` security confirmation in self-disposing dialog widgets | antigravity | 2026-12-30 | DONE |
+| 124 | Refactor `lib/screens/dex/peer_swap_screen.dart`, `lib/widgets/fuego_chart.dart`, `lib/widgets/maison_candle_chart.dart`, and `lib/widgets/swap/{swap_card,swap_amount_row,confirmation_cluster,failure_card,timelock_countdown,swap_timeline_stepper,contract_inspector_sheet,swap_receipt}.dart` — zero-radius sharp containers/bars/sheets, remove confetti invocation, `CormorantGaramond` serif, pulsing dot/scale animations, and hardcoded hex colors (`lib/widgets/swap/success_confetti.dart` left on disk per `NO_DELETE`) | antigravity | 2026-12-30 | DONE |
+| 125 | Add `test/trading_design_test.dart` (9 tests: WCAG AA math across all 5 surfaces, zero-radius & tabular/lining invariants, `TradingPanel` 5 states, wide 1200×800 and narrow 400×800 layout/overflow checks for `HearthScreen` & `DexScreen`, disconnected order-entry disabling, dialog open/Esc dismissal, static guardrail against `BorderRadius.circular`/`CormorantGaramond`/`showSuccessConfetti`/raw hex) | antigravity | 2026-12-30 | DONE |
+
+### Sign-off
+
+| Check | Result |
+|-------|--------|
+| `flutter analyze --no-pub` on 19 refactored/new files | ✅ exit 0; 0 errors, 0 warnings, 0 infos |
+| `flutter analyze --no-pub --fatal-warnings --no-fatal-infos` (full repo) | ✅ exit 0; 0 errors, 0 warnings |
+| `flutter test --exclude-tags live` | ✅ **112 passed, 0 failed** (includes 9 new tests in `test/trading_design_test.dart`; 2 live-daemon tests skipped without local binaries) |
+| Static violation scan on refactored trading files | ✅ 0 `BorderRadius.circular`, 0 `BoxShadow`, 0 `Gradient`, 0 raw `Color(0x...)`, 0 `CormorantGaramond`, 0 `showSuccessConfetti`, 0 `CircularProgressIndicator`, 0 `AnimationController` |
+| Unchecked | Live desktop/mobile binary render, DPI scaling (100–200%), live daemon swap execution, and 60fps chart profiling were not run |
+| Scope | Trading surfaces only; Wallet (`home_screen.dart`), CDs, Settings, `AppTheme`, and `MainScreen` untouched. No files deleted; no commit or push |
+
 ## [2026-10-04] Merge Colin's owner-bound commitment keys into the audit branch
 
 Merge `origin/feat/owner-bound-commitment-keys` (`51598e6`) into `origin/claude/okoc-valise-daemon-audit-1niqzp` (`5f32382`), fork `75034c0`. 4 files / 25 hunks. Performed in a scratch worktree; the dirty working tree was not touched. **Not pushed.**

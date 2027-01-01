@@ -1,30 +1,28 @@
 import 'package:flutter/material.dart';
 import '../../services/swap_daemon_client.dart';
-import '../../utils/theme.dart';
+import '../../utils/trading_tokens.dart';
 
-/// Theatre timeline: 7 adaptor steps or 4 AFK steps, horizontal on desktop
-/// and vertical on mobile (<600 via LayoutBuilder).
 class SwapTimelineStepper extends StatelessWidget {
   const SwapTimelineStepper({super.key, required this.swap});
 
   final SwapInfo swap;
 
   static const List<_StepDef> _adaptorSteps = [
-    _StepDef(id: 10, label: 'Keys exchanged', icon: Icons.vpn_key),
-    _StepDef(id: 11, label: 'Escrow funded', icon: Icons.lock),
-    _StepDef(id: 12, label: 'Presigs ready', icon: Icons.draw),
-    _StepDef(id: 13, label: 'Counterparty locked', icon: Icons.anchor),
-    _StepDef(id: 17, label: 'Confirming SPV', icon: Icons.verified),
-    _StepDef(id: 18, label: 'Secret confirmed', icon: Icons.key),
-    _StepDef(id: 14, label: 'Secret revealed', icon: Icons.check_circle),
-    _StepDef(id: 15, label: 'Complete', icon: Icons.celebration),
+    _StepDef(id: 10, label: 'KEYS', icon: Icons.vpn_key),
+    _StepDef(id: 11, label: 'ESCROW', icon: Icons.lock),
+    _StepDef(id: 12, label: 'PRESIGS', icon: Icons.draw),
+    _StepDef(id: 13, label: 'CTR LOCK', icon: Icons.anchor),
+    _StepDef(id: 17, label: 'SPV', icon: Icons.verified),
+    _StepDef(id: 18, label: 'SECRET SPV', icon: Icons.key),
+    _StepDef(id: 14, label: 'REVEALED', icon: Icons.check_circle),
+    _StepDef(id: 15, label: 'COMPLETE', icon: Icons.done_all),
   ];
 
   static const List<_StepDef> _afkSteps = [
-    _StepDef(id: 100, label: 'Offer locked', icon: Icons.lock),
-    _StepDef(id: 101, label: 'Offer accepted', icon: Icons.handshake),
-    _StepDef(id: 102, label: 'AFK claimed', icon: Icons.verified),
-    _StepDef(id: 103, label: 'AFK refunded', icon: Icons.replay),
+    _StepDef(id: 100, label: 'LOCKED', icon: Icons.lock),
+    _StepDef(id: 101, label: 'ACCEPTED', icon: Icons.handshake),
+    _StepDef(id: 102, label: 'CLAIMED', icon: Icons.verified),
+    _StepDef(id: 103, label: 'REFUNDED', icon: Icons.replay),
   ];
 
   static const Map<int, int> _adaptorIndex = {
@@ -59,75 +57,38 @@ class SwapTimelineStepper extends StatelessWidget {
     'AFK_REFUNDED': 103,
   };
 
-  bool get _isAfk {
-    if (_nameToAfkId.containsKey(swap.state)) {
-      return true;
-    }
-    // Heuristic: AFK swaps carry swap_id == lockId and short timeouts;
-    // but state name is authoritative.
-    return false;
-  }
+  bool get _isAfk => _nameToAfkId.containsKey(swap.state);
 
-  List<_StepDef> get _steps {
-    if (_isAfk) {
-      return _afkSteps;
-    }
-    return _adaptorSteps;
-  }
+  List<_StepDef> get _steps => _isAfk ? _afkSteps : _adaptorSteps;
 
   int _stepIndex(String state) {
     if (_isAfk) {
-      final int? id = _nameToAfkId[state];
-      if (id != null) {
-        return _afkIndex[id] ?? 0;
-      }
-      return 0;
+      final id = _nameToAfkId[state];
+      return id != null ? (_afkIndex[id] ?? 0) : 0;
     }
-    final int? id = _nameToAdaptorId[state];
-    if (id != null) {
-      return _adaptorIndex[id] ?? 0;
-    }
-    // Fallback: numeric state stored as string? try parse.
-    final int? numeric = int.tryParse(state);
+    final id = _nameToAdaptorId[state];
+    if (id != null) return _adaptorIndex[id] ?? 0;
+    final numeric = int.tryParse(state);
     if (numeric != null) {
-      if (_adaptorIndex.containsKey(numeric)) {
-        return _adaptorIndex[numeric]!;
-      }
-      if (_afkIndex.containsKey(numeric)) {
-        return _afkIndex[numeric]!;
-      }
+      if (_adaptorIndex.containsKey(numeric)) return _adaptorIndex[numeric]!;
+      if (_afkIndex.containsKey(numeric)) return _afkIndex[numeric]!;
     }
     return 0;
   }
 
   bool _isCompleted(int stepPos, int currentPos) {
-    if (swap.isTerminal) {
-      // Terminal state: everything up to current is completed.
-      if (stepPos < currentPos) {
-        return true;
-      }
-      if (stepPos == currentPos) {
-        return true;
-      }
-      return false;
-    }
-    if (stepPos < currentPos) {
-      return true;
-    }
-    return false;
+    return swap.isTerminal ? stepPos <= currentPos : stepPos < currentPos;
   }
 
   String _formatTimestamp(int seconds) {
-    if (seconds <= 0) {
-      return '';
-    }
+    if (seconds <= 0) return '';
     try {
-      final DateTime dt = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
-      final String y = dt.year.toString().padLeft(4, '0');
-      final String m = dt.month.toString().padLeft(2, '0');
-      final String d = dt.day.toString().padLeft(2, '0');
-      final String hh = dt.hour.toString().padLeft(2, '0');
-      final String mm = dt.minute.toString().padLeft(2, '0');
+      final dt = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+      final y = dt.year.toString().padLeft(4, '0');
+      final m = dt.month.toString().padLeft(2, '0');
+      final d = dt.day.toString().padLeft(2, '0');
+      final hh = dt.hour.toString().padLeft(2, '0');
+      final mm = dt.minute.toString().padLeft(2, '0');
       return '$y-$m-$d $hh:$mm';
     } catch (_) {
       return '';
@@ -136,25 +97,20 @@ class SwapTimelineStepper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final List<_StepDef> steps = _steps;
-    final int currentPos = _stepIndex(swap.state);
+    final steps = _steps;
+    final currentPos = _stepIndex(swap.state);
     return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final bool isHorizontal = constraints.maxWidth >= 600;
-        if (isHorizontal) {
-          return _buildHorizontal(context, steps, currentPos);
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= TradingTokens.breakpointMedium) {
+          return _buildHorizontal(steps, currentPos);
         }
-        return _buildVertical(context, steps, currentPos);
+        return _buildVertical(steps, currentPos);
       },
     );
   }
 
-  Widget _buildHorizontal(
-    BuildContext context,
-    List<_StepDef> steps,
-    int currentPos,
-  ) {
-    final String ts = _formatTimestamp(swap.updatedAt);
+  Widget _buildHorizontal(List<_StepDef> steps, int currentPos) {
+    final ts = _formatTimestamp(swap.updatedAt);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -162,17 +118,16 @@ class SwapTimelineStepper extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             for (int i = 0; i < steps.length; i++) ...[
-              Expanded(child: _buildStep(context, steps[i], i, currentPos, ts)),
+              Expanded(child: _buildStep(steps[i], i, currentPos)),
               if (i < steps.length - 1)
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.only(top: 16),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 400),
+                    padding: const EdgeInsets.only(top: 11),
+                    child: Container(
                       height: 2,
                       color: i < currentPos
-                          ? AppTheme.primaryColor
-                          : AppTheme.surfaceColor,
+                          ? TradingTokens.positive
+                          : TradingTokens.borderDefault,
                     ),
                   ),
                 ),
@@ -180,13 +135,12 @@ class SwapTimelineStepper extends StatelessWidget {
           ],
         ),
         if (ts.isNotEmpty) ...[
-          const SizedBox(height: 6),
+          const SizedBox(height: TradingTokens.spaceXs),
           Text(
-            ts,
-            style: const TextStyle(
-              color: AppTheme.textMuted,
-              fontSize: 10,
-              fontFamily: 'CormorantGaramond', // Luxury editorial serif
+            'UPD $ts',
+            style: TradingTokens.mono(
+              size: TradingTokens.sizeTertiary,
+              color: TradingTokens.textTertiary,
             ),
           ),
         ],
@@ -194,11 +148,7 @@ class SwapTimelineStepper extends StatelessWidget {
     );
   }
 
-  Widget _buildVertical(
-    BuildContext context,
-    List<_StepDef> steps,
-    int currentPos,
-  ) {
+  Widget _buildVertical(List<_StepDef> steps, int currentPos) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -208,61 +158,56 @@ class SwapTimelineStepper extends StatelessWidget {
             children: [
               Column(
                 children: [
-                  _buildCircle(steps[i], i, currentPos),
+                  _buildSquare(steps[i], i, currentPos),
                   if (i < steps.length - 1)
-                    AnimatedContainer(
-                      duration: const Duration(milliseconds: 400),
+                    Container(
                       width: 2,
-                      height: 28,
+                      height: 18,
                       color: i < currentPos
-                          ? AppTheme.primaryColor
-                          : AppTheme.surfaceColor,
+                          ? TradingTokens.positive
+                          : TradingTokens.borderDefault,
                     ),
                 ],
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: TradingTokens.spaceSm),
               Expanded(
                 child: Padding(
-                  padding: const EdgeInsets.only(top: 6),
+                  padding: const EdgeInsets.only(top: 3),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         steps[i].label,
-                        style: TextStyle(
-                          color: _isCompleted(i, currentPos)
-                              ? AppTheme.textPrimary
-                              : i == currentPos
-                              ? AppTheme.primaryColor
-                              : AppTheme.textMuted,
-                          fontSize: 11,
-                          fontWeight: i == currentPos
+                        style: TradingTokens.mono(
+                          size: TradingTokens.sizeTertiary,
+                          weight: i == currentPos
                               ? FontWeight.w700
                               : FontWeight.w500,
+                          color: _isCompleted(i, currentPos)
+                              ? TradingTokens.positive
+                              : i == currentPos
+                              ? TradingTokens.accent
+                              : TradingTokens.textTertiary,
                         ),
                       ),
                       if (i == currentPos) ...[
-                        const SizedBox(height: 2),
                         Text(
                           swap.displayState,
-                          style: const TextStyle(
-                            color: AppTheme.textSecondary,
-                            fontSize: 10,
+                          style: TradingTokens.mono(
+                            size: TradingTokens.sizeTertiary,
+                            color: TradingTokens.textSecondary,
                           ),
                         ),
-                        if (swap.updatedAt > 0) ...[
-                          const SizedBox(height: 2),
+                        if (swap.updatedAt > 0)
                           Text(
                             _formatTimestamp(swap.updatedAt),
-                            style: const TextStyle(
-                              color: AppTheme.textMuted,
-                              fontSize: 10,
-                              fontFamily: 'IBMPlexMono',
+                            style: TradingTokens.mono(
+                              size: TradingTokens.sizeTertiary,
+                              color: TradingTokens.textTertiary,
                             ),
                           ),
-                        ],
                       ],
-                      const SizedBox(height: 10),
+                      const SizedBox(height: TradingTokens.spaceXs),
                     ],
                   ),
                 ),
@@ -273,97 +218,62 @@ class SwapTimelineStepper extends StatelessWidget {
     );
   }
 
-  Widget _buildStep(
-    BuildContext context,
-    _StepDef step,
-    int pos,
-    int currentPos,
-    String ts,
-  ) {
-    final bool completed = _isCompleted(pos, currentPos);
-    final bool current = pos == currentPos;
+  Widget _buildStep(_StepDef step, int pos, int currentPos) {
+    final completed = _isCompleted(pos, currentPos);
+    final current = pos == currentPos;
     return Column(
       children: [
-        _buildCircle(step, pos, currentPos),
-        const SizedBox(height: 6),
+        _buildSquare(step, pos, currentPos),
+        const SizedBox(height: TradingTokens.spaceXs),
         Text(
           step.label,
           textAlign: TextAlign.center,
-          style: TextStyle(
+          style: TradingTokens.mono(
+            size: TradingTokens.sizeTertiary,
+            weight: current ? FontWeight.w700 : FontWeight.w500,
             color: completed
-                ? AppTheme.textPrimary
+                ? TradingTokens.positive
                 : current
-                ? AppTheme.primaryColor
-                : AppTheme.textMuted,
-            fontSize: 11,
-            fontWeight: current ? FontWeight.w700 : FontWeight.w500,
-            height: 1.2,
+                ? TradingTokens.accent
+                : TradingTokens.textTertiary,
           ),
-          maxLines: 2,
+          maxLines: 1,
           overflow: TextOverflow.ellipsis,
         ),
-        if (current) ...[
-          const SizedBox(height: 2),
-          Text(
-            swap.displayState,
-            textAlign: TextAlign.center,
-            style: const TextStyle(color: AppTheme.textSecondary, fontSize: 9),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ],
-        if (completed && !current)
-          const Padding(
-            padding: EdgeInsets.only(top: 2),
-            child: Icon(Icons.check, size: 10, color: AppTheme.successColor),
-          ),
       ],
     );
   }
 
-  Widget _buildCircle(_StepDef step, int pos, int currentPos) {
-    final bool completed = _isCompleted(pos, currentPos);
-    final bool current = pos == currentPos;
-    final Color bg;
-    final Color fg;
-    final Widget icon;
-    if (completed) {
-      bg = AppTheme.primaryColor;
-      fg = Colors.white;
-      icon = const Icon(Icons.check, size: 14, color: Colors.white);
-    } else if (current) {
-      bg = AppTheme.primaryColor.withValues(alpha: 0.15);
-      fg = AppTheme.primaryColor;
-      icon = Icon(step.icon, size: 14, color: AppTheme.primaryColor);
-    } else {
-      bg = AppTheme.surfaceColor;
-      fg = AppTheme.textMuted;
-      icon = Icon(step.icon, size: 14, color: AppTheme.textMuted);
-    }
-    final Widget circle = Container(
-      width: 32,
-      height: 32,
+  Widget _buildSquare(_StepDef step, int pos, int currentPos) {
+    final completed = _isCompleted(pos, currentPos);
+    final current = pos == currentPos;
+    final Color bg = completed
+        ? TradingTokens.positive
+        : current
+        ? TradingTokens.accentTint
+        : TradingTokens.surfacePanel;
+    final Color border = completed
+        ? TradingTokens.positive
+        : current
+        ? TradingTokens.accent
+        : TradingTokens.borderDefault;
+    final Widget icon = completed
+        ? const Icon(Icons.check, size: 12, color: TradingTokens.onSolid)
+        : Icon(
+            step.icon,
+            size: 12,
+            color: current ? TradingTokens.accent : TradingTokens.textTertiary,
+          );
+
+    return Container(
+      width: 24,
+      height: 24,
       decoration: BoxDecoration(
-        shape: BoxShape.circle,
         color: bg,
-        border: Border.all(
-          color: completed
-              ? AppTheme.primaryColor
-              : current
-              ? AppTheme.primaryColor
-              : AppTheme.surfaceColor,
-          width: 1.2,
-        ),
+        border: Border.all(color: border, width: TradingTokens.hairlineWidth),
       ),
       child: Center(child: icon),
     );
-    if (current && !completed) {
-      return _PulsingScale(child: circle);
-    }
-    // Keep unused variable fg to satisfy lints without affecting visuals.
-    // ignore: unused_local_variable
-    final Color _ = fg;
-    return circle;
   }
 }
 
@@ -372,43 +282,4 @@ class _StepDef {
   final int id;
   final String label;
   final IconData icon;
-}
-
-class _PulsingScale extends StatefulWidget {
-  const _PulsingScale({required this.child});
-  final Widget child;
-  @override
-  State<_PulsingScale> createState() => _PulsingScaleState();
-}
-
-class _PulsingScaleState extends State<_PulsingScale>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 900),
-    )..repeat(reverse: true);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (BuildContext context, Widget? child) {
-        final double scale = 1.0 + (_controller.value * 0.08);
-        return Transform.scale(scale: scale, child: widget.child);
-      },
-      child: widget.child,
-    );
-  }
 }

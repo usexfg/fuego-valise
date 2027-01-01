@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../bloc/hearth/hearth_cubit.dart';
-import '../../../utils/hearth_theme.dart';
+import '../../../utils/trading_tokens.dart';
+import '../../../widgets/trading/trading_primitives.dart';
 
 class AddLiquidityDialog extends StatefulWidget {
   const AddLiquidityDialog({super.key});
@@ -14,6 +15,7 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
   final _xfgController = TextEditingController();
   final _heatController = TextEditingController();
   bool _submitting = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -25,98 +27,93 @@ class _AddLiquidityDialogState extends State<AddLiquidityDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: HearthTheme.bgCard,
+      backgroundColor: TradingTokens.surfaceRaised,
+      shape: TradingTokens.sharpShape,
+      titlePadding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      contentPadding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
       title: Text(
-        'Add Liquidity',
-        style: HearthTheme.mono(
-          size: 16,
+        'ADD LIQUIDITY',
+        style: TradingTokens.mono(
+          size: TradingTokens.sizePrimary,
           weight: FontWeight.w700,
-          color: HearthTheme.textWhite,
         ),
       ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _dialogInput(_xfgController, 'XFG Amount'),
-            const SizedBox(height: 12),
-            _dialogInput(_heatController, 'HΞ∆T Amount'),
-            const SizedBox(height: 8),
+            if (_error != null) ...[
+              TradingErrorBanner(
+                message: _error!,
+                onDismiss: () => setState(() => _error = null),
+              ),
+              const SizedBox(height: TradingTokens.spaceSm),
+            ],
+            Text('XFG AMOUNT', style: TradingTokens.label()),
+            const SizedBox(height: TradingTokens.spaceXs),
+            TextField(
+              controller: _xfgController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              textAlign: TextAlign.right,
+              style: TradingTokens.mono(size: TradingTokens.sizePrimary),
+              decoration: TradingTokens.inputDecoration(hintText: '0.0000'),
+            ),
+            const SizedBox(height: TradingTokens.spaceSm),
+            Text('HΞ∆T AMOUNT', style: TradingTokens.label()),
+            const SizedBox(height: TradingTokens.spaceXs),
+            TextField(
+              controller: _heatController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              textAlign: TextAlign.right,
+              style: TradingTokens.mono(size: TradingTokens.sizePrimary),
+              decoration: TradingTokens.inputDecoration(hintText: '0.0000'),
+            ),
+            const SizedBox(height: TradingTokens.spaceSm),
             Text(
-              'Provide equal-value amounts of both tokens',
-              style: HearthTheme.label(size: 10, color: HearthTheme.textMuted),
+              'Provide equal-value amounts of XFG and HΞ∆T.',
+              style: TradingTokens.prose(size: TradingTokens.sizeTertiary),
             ),
           ],
         ),
       ),
       actions: [
-        TextButton(
+        OutlinedButton(
           onPressed: _submitting ? null : () => Navigator.of(context).pop(),
-          child: Text(
-            'Cancel',
-            style: HearthTheme.mono(size: 12, color: HearthTheme.textSecondary),
-          ),
+          style: TradingTokens.outlineButton(),
+          child: const Text('CANCEL (ESC)'),
         ),
         ElevatedButton(
           onPressed: _submitting ? null : _submit,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: HearthTheme.bidPrimary,
-            foregroundColor: HearthTheme.textWhite,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(6),
-            ),
-          ),
-          child: _submitting
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: HearthTheme.textWhite,
-                  ),
-                )
-              : const Text('Add'),
+          style: TradingTokens.solidButton(background: TradingTokens.positive),
+          child: Text(_submitting ? 'SUBMITTING...' : 'ADD LIQUIDITY'),
         ),
       ],
-    );
-  }
-
-  Widget _dialogInput(TextEditingController controller, String label) {
-    return Container(
-      decoration: BoxDecoration(
-        color: HearthTheme.bgInput,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: HearthTheme.border, width: 0.5),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      child: TextField(
-        controller: controller,
-        keyboardType: TextInputType.number,
-        style: HearthTheme.mono(
-          size: 14,
-          weight: FontWeight.w600,
-          color: HearthTheme.textWhite,
-        ),
-        decoration: InputDecoration(
-          border: InputBorder.none,
-          hintText: label,
-          hintStyle: HearthTheme.mono(size: 13, color: HearthTheme.textDim),
-        ),
-      ),
     );
   }
 
   Future<void> _submit() async {
     final xfg = _xfgController.text.trim();
     final heat = _heatController.text.trim();
-    if (xfg.isEmpty || heat.isEmpty) return;
-    setState(() => _submitting = true);
+    final xfgVal = double.tryParse(xfg);
+    final heatVal = double.tryParse(heat);
+    if (xfgVal == null || xfgVal <= 0 || heatVal == null || heatVal <= 0) {
+      setState(() => _error = 'Enter positive XFG and HΞ∆T amounts');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
     try {
       await context.read<HearthCubit>().addLiquidity(
         xfgAmount: xfg,
         heatAmount: heat,
       );
       if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -135,6 +132,7 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
   final _minXfgController = TextEditingController();
   final _minHeatController = TextEditingController();
   bool _submitting = false;
+  String? _error;
 
   @override
   void dispose() {
@@ -147,105 +145,102 @@ class _RemoveLiquidityDialogState extends State<RemoveLiquidityDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      backgroundColor: HearthTheme.bgCard,
+      backgroundColor: TradingTokens.surfaceRaised,
+      shape: TradingTokens.sharpShape,
+      titlePadding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      contentPadding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+      actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
       title: Text(
-        'Withdraw Earnings',
-        style: HearthTheme.mono(
-          size: 16,
+        'WITHDRAW LIQUIDITY',
+        style: TradingTokens.mono(
+          size: TradingTokens.sizePrimary,
           weight: FontWeight.w700,
-          color: HearthTheme.textWhite,
         ),
       ),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Enter the number of LP shares to burn. Your proportional share of pool reserves will be returned.',
-              style: HearthTheme.mono(
-                size: 11,
-                color: HearthTheme.textSecondary,
+            if (_error != null) ...[
+              TradingErrorBanner(
+                message: _error!,
+                onDismiss: () => setState(() => _error = null),
               ),
+              const SizedBox(height: TradingTokens.spaceSm),
+            ],
+            Text(
+              'Enter LP shares to burn. Your proportional pool reserves return.',
+              style: TradingTokens.prose(size: TradingTokens.sizeTertiary),
             ),
-            const SizedBox(height: 12),
-            _dialogInput(_sharesController, 'LP Shares to Burn'),
-            const SizedBox(height: 12),
-            _dialogInput(_minXfgController, 'Min XFG (slippage)'),
-            const SizedBox(height: 12),
-            _dialogInput(_minHeatController, 'Min HΞΔŦ (slippage)'),
+            const SizedBox(height: TradingTokens.spaceSm),
+            Text('LP SHARES TO BURN', style: TradingTokens.label()),
+            const SizedBox(height: TradingTokens.spaceXs),
+            TextField(
+              controller: _sharesController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              textAlign: TextAlign.right,
+              style: TradingTokens.mono(size: TradingTokens.sizePrimary),
+              decoration: TradingTokens.inputDecoration(hintText: '0.0000'),
+            ),
+            const SizedBox(height: TradingTokens.spaceSm),
+            Text('MIN XFG (SLIPPAGE)', style: TradingTokens.label()),
+            const SizedBox(height: TradingTokens.spaceXs),
+            TextField(
+              controller: _minXfgController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              textAlign: TextAlign.right,
+              style: TradingTokens.mono(size: TradingTokens.sizePrimary),
+              decoration: TradingTokens.inputDecoration(hintText: '0.0000'),
+            ),
+            const SizedBox(height: TradingTokens.spaceSm),
+            Text('MIN HΞ∆T (SLIPPAGE)', style: TradingTokens.label()),
+            const SizedBox(height: TradingTokens.spaceXs),
+            TextField(
+              controller: _minHeatController,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              textAlign: TextAlign.right,
+              style: TradingTokens.mono(size: TradingTokens.sizePrimary),
+              decoration: TradingTokens.inputDecoration(hintText: '0.0000'),
+            ),
           ],
         ),
       ),
       actions: [
-        TextButton(
+        OutlinedButton(
           onPressed: _submitting ? null : () => Navigator.of(context).pop(),
-          child: Text(
-            'Cancel',
-            style: HearthTheme.mono(size: 12, color: HearthTheme.textSecondary),
-          ),
+          style: TradingTokens.outlineButton(),
+          child: const Text('CANCEL (ESC)'),
         ),
         ElevatedButton(
           onPressed: _submitting ? null : _submit,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: HearthTheme.askPrimary,
-            foregroundColor: HearthTheme.textWhite,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(6),
-            ),
-          ),
-          child: _submitting
-              ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: HearthTheme.textWhite,
-                  ),
-                )
-              : const Text('Withdraw'),
+          style: TradingTokens.solidButton(background: TradingTokens.negative),
+          child: Text(_submitting ? 'WITHDRAWING...' : 'WITHDRAW'),
         ),
       ],
     );
   }
 
-  Widget _dialogInput(TextEditingController controller, String label) {
-    return Container(
-      decoration: BoxDecoration(
-        color: HearthTheme.bgInput,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: HearthTheme.border, width: 0.5),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-      child: TextField(
-        controller: controller,
-        keyboardType: TextInputType.number,
-        style: HearthTheme.mono(
-          size: 14,
-          weight: FontWeight.w600,
-          color: HearthTheme.textWhite,
-        ),
-        decoration: InputDecoration(
-          border: InputBorder.none,
-          hintText: label,
-          hintStyle: HearthTheme.mono(size: 13, color: HearthTheme.textDim),
-        ),
-      ),
-    );
-  }
-
   Future<void> _submit() async {
     final shares = _sharesController.text.trim();
-    final minXfg = _minXfgController.text.trim();
-    final minHeat = _minHeatController.text.trim();
-    if (shares.isEmpty) return;
-    setState(() => _submitting = true);
+    final sharesVal = double.tryParse(shares);
+    if (sharesVal == null || sharesVal <= 0) {
+      setState(() => _error = 'Enter a positive LP share amount');
+      return;
+    }
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
     try {
       await context.read<HearthCubit>().removeLiquidity(
         shares: shares,
-        minXfg: minXfg,
-        minHeat: minHeat,
+        minXfg: _minXfgController.text.trim(),
+        minHeat: _minHeatController.text.trim(),
       );
       if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _submitting = false);
     }

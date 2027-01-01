@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../services/swap_daemon_client.dart';
-import '../../utils/theme.dart';
+import '../../utils/trading_tokens.dart';
 
 enum FailureCause {
   reorg,
@@ -14,9 +14,9 @@ enum FailureCause {
 }
 
 FailureCause _cause(SwapInfo swap) {
-  final String state = swap.state;
-  final String err = (swap.spvError ?? '').toLowerCase();
-  final String stateLower = state.toLowerCase();
+  final state = swap.state;
+  final err = (swap.spvError ?? '').toLowerCase();
+  final stateLower = state.toLowerCase();
   if (state.contains('FAILED') && err.contains('reorg')) {
     return FailureCause.reorg;
   }
@@ -45,19 +45,19 @@ FailureCause _cause(SwapInfo swap) {
 String _causeLabel(FailureCause cause) {
   switch (cause) {
     case FailureCause.reorg:
-      return 'reorg';
+      return 'REORG';
     case FailureCause.timeout:
-      return 'timeout';
+      return 'TIMEOUT';
     case FailureCause.headerPruned:
-      return 'header pruned';
+      return 'HEADER PRUNED';
     case FailureCause.notConfigured:
-      return 'not configured';
+      return 'NOT CONFIGURED';
     case FailureCause.dust:
-      return 'dust';
+      return 'DUST';
     case FailureCause.peerOffline:
-      return 'peer offline';
+      return 'PEER OFFLINE';
     case FailureCause.spvFailed:
-      return 'spv failed';
+      return 'SPV FAILED';
   }
 }
 
@@ -68,11 +68,11 @@ String _causeDescription(FailureCause cause) {
     case FailureCause.timeout:
       return 'Swap timed out — XFG escrow refunded via timelock.';
     case FailureCause.headerPruned:
-      return 'Header pruned or not found — daemon cannot verify SPV. Try again or resync.';
+      return 'Header pruned or not found — daemon cannot verify SPV. Retry or resync.';
     case FailureCause.notConfigured:
       return 'Chain client not configured — start xfg-swapd with --swap-config.';
     case FailureCause.dust:
-      return 'Amount too small (dust) or below chain minimum — check fee + dust limit.';
+      return 'Amount below chain minimum or dust limit — check fee + dust limit.';
     case FailureCause.peerOffline:
       return 'Peer offline — counterparty unreachable.';
     case FailureCause.spvFailed:
@@ -80,12 +80,7 @@ String _causeDescription(FailureCause cause) {
   }
 }
 
-bool _isRefundedState(String state) {
-  if (state.contains('REFUND')) {
-    return true;
-  }
-  return false;
-}
+bool _isRefundedState(String state) => state.contains('REFUND');
 
 class FailureCard extends StatelessWidget {
   const FailureCard({
@@ -103,30 +98,26 @@ class FailureCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final FailureCause cause = _cause(swap);
-    final String causeLabel = _causeLabel(cause);
-    final String description = _causeDescription(cause);
-    final bool refunded = _isRefundedState(swap.state);
-    final String title = refunded
-        ? 'Refunded \u2014 $causeLabel'
-        : 'Failed \u2014 $causeLabel';
-    final bool hasError = swap.spvError != null && swap.spvError!.isNotEmpty;
-    final Color iconColor = refunded
-        ? AppTheme.warningColor
-        : AppTheme.errorColor;
-    const IconData iconData = Icons.error_outline;
-    final bool isRefundable = _checkRefundable();
-    final int? remaining = _remainingBlocks();
+    final cause = _cause(swap);
+    final causeLabel = _causeLabel(cause);
+    final description = _causeDescription(cause);
+    final refunded = _isRefundedState(swap.state);
+    final title = refunded ? 'REFUNDED — $causeLabel' : 'FAILED — $causeLabel';
+    final hasError = swap.spvError != null && swap.spvError!.isNotEmpty;
+    final severityColor = refunded
+        ? TradingTokens.accent
+        : TradingTokens.negative;
+    final isRefundable = _checkRefundable();
+    final remaining = _remainingBlocks();
 
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.all(TradingTokens.spaceSm),
       decoration: BoxDecoration(
-        color: AppTheme.cardColor,
-        borderRadius: BorderRadius.circular(12),
+        color: TradingTokens.surfaceRaised,
         border: Border.all(
           color: refunded
-              ? AppTheme.warningColor.withValues(alpha: 0.3)
-              : AppTheme.errorColor.withValues(alpha: 0.3),
+              ? TradingTokens.accentSubtle
+              : TradingTokens.negativeSubtle,
         ),
       ),
       child: Column(
@@ -135,38 +126,34 @@ class FailureCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(iconData, color: iconColor, size: 20),
-              const SizedBox(width: 10),
+              Icon(Icons.error_outline, color: severityColor, size: 16),
+              const SizedBox(width: TradingTokens.spaceSm),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
                       title,
-                      style: const TextStyle(
-                        color: AppTheme.textPrimary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
+                      style: TradingTokens.mono(
+                        size: TradingTokens.sizeStandard,
+                        weight: FontWeight.w700,
+                        color: severityColor,
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: TradingTokens.spaceXs),
                     Text(
                       description,
-                      style: const TextStyle(
-                        color: AppTheme.textSecondary,
-                        fontSize: 11,
-                        height: 1.35,
+                      style: TradingTokens.prose(
+                        size: TradingTokens.sizeSecondary,
                       ),
                     ),
                     if (hasError) ...[
-                      const SizedBox(height: 8),
+                      const SizedBox(height: TradingTokens.spaceXs),
                       SelectableText(
                         swap.spvError!,
-                        style: const TextStyle(
-                          color: AppTheme.textMuted,
-                          fontSize: 10,
-                          fontFamily: 'IBMPlexMono',
-                          height: 1.35,
+                        style: TradingTokens.mono(
+                          size: TradingTokens.sizeTertiary,
+                          color: TradingTokens.textTertiary,
                         ),
                       ),
                     ],
@@ -175,99 +162,64 @@ class FailureCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: TradingTokens.spaceSm),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: TradingTokens.spaceXs,
+            runSpacing: TradingTokens.spaceXs,
             children: [
               ElevatedButton(
                 onPressed: isRefundable ? onRefund : null,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppTheme.errorColor,
-                  foregroundColor: Colors.white,
-                  disabledBackgroundColor: AppTheme.surfaceColor,
-                  disabledForegroundColor: AppTheme.textMuted,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 10,
-                  ),
-                  minimumSize: const Size(0, 36),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(8),
-                  ),
+                style: TradingTokens.solidButton(
+                  background: TradingTokens.negative,
                 ),
                 child: Text(
                   isRefundable
-                      ? 'Refund'
+                      ? '▼ REFUND'
                       : remaining != null
-                      ? 'Refundable in $remaining blocks'
-                      : 'Refund \u2014 awaiting heights',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
+                      ? 'REFUND IN $remaining BLOCKS'
+                      : 'REFUND — AWAITING HEIGHTS',
                 ),
               ),
-              if (onRetry != null) ...[
-                TextButton(
+              if (onRetry != null)
+                OutlinedButton(
                   onPressed: onRetry,
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppTheme.primaryColor,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    minimumSize: const Size(0, 36),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: const Text(
-                    'Retry verify',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                  ),
+                  style: TradingTokens.outlineButton(),
+                  child: const Text('RETRY VERIFY'),
                 ),
-              ],
-              if (onContact != null) ...[
-                TextButton(
+              if (onContact != null)
+                OutlinedButton(
                   onPressed: () {
-                    final String peer = swap.peerEndpoint;
+                    final peer = swap.peerEndpoint;
                     if (peer.isNotEmpty) {
                       Clipboard.setData(ClipboardData(text: peer));
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Peer endpoint copied'),
-                          backgroundColor: AppTheme.successColor,
+                        SnackBar(
+                          content: Text(
+                            'Peer endpoint copied',
+                            style: TradingTokens.mono(
+                              size: TradingTokens.sizeSecondary,
+                              color: TradingTokens.onSolid,
+                            ),
+                          ),
+                          backgroundColor: TradingTokens.positive,
+                          duration: const Duration(seconds: 2),
                         ),
                       );
                     }
                     onContact!.call();
                   },
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppTheme.textSecondary,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    minimumSize: const Size(0, 36),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: const Text(
-                    'Contact peer',
-                    style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                  ),
+                  style: TradingTokens.outlineButton(),
+                  child: const Text('COPY PEER'),
                 ),
-              ],
             ],
           ),
           if (!isRefundable && remaining != null) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: TradingTokens.spaceXs),
             Text(
-              'Current ${swap.currentHeight} / timeout ${swap.timeoutHeight} — $remaining blocks remaining.',
-              style: const TextStyle(
-                color: AppTheme.textMuted,
-                fontSize: 10,
-                fontStyle: FontStyle.italic,
-                height: 1.3,
+              'HEIGHT ${swap.currentHeight} / TIMEOUT ${swap.timeoutHeight} · $remaining BLOCKS REMAINING',
+              style: TradingTokens.mono(
+                size: TradingTokens.sizeTertiary,
+                color: TradingTokens.textTertiary,
               ),
             ),
           ],
@@ -277,27 +229,16 @@ class FailureCard extends StatelessWidget {
   }
 
   bool _checkRefundable() {
-    final int? ch = swap.currentHeight;
-    final int? th = swap.timeoutHeight;
-    if (ch == null || th == null) {
-      return false;
-    }
-    if (ch >= th) {
-      return true;
-    }
-    return false;
+    final ch = swap.currentHeight;
+    final th = swap.timeoutHeight;
+    return ch != null && th != null && ch >= th;
   }
 
   int? _remainingBlocks() {
-    final int? ch = swap.currentHeight;
-    final int? th = swap.timeoutHeight;
-    if (ch == null || th == null) {
-      return null;
-    }
-    final int rem = th - ch;
-    if (rem <= 0) {
-      return 0;
-    }
-    return rem;
+    final ch = swap.currentHeight;
+    final th = swap.timeoutHeight;
+    if (ch == null || th == null) return null;
+    final rem = th - ch;
+    return rem <= 0 ? 0 : rem;
   }
 }

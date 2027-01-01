@@ -1,26 +1,27 @@
 import 'package:flutter/material.dart';
 import '../models/candlestick.dart';
+import '../utils/trading_tokens.dart';
 import 'maison_candle_chart.dart';
 
-/// House quotation-board chart. Maison candle law: rising = Champagne Gold
-/// filled, falling = hollow Muted Gold. See chart-doctrine.md.
 class FuegoChart extends StatelessWidget {
   final List<Candlestick> candles;
   final String pair;
-  final Color lineColor;
-  final Color bgColor;
+  final Color? lineColor;
+  final Color? bgColor;
 
   const FuegoChart({
     super.key,
     required this.candles,
     this.pair = '',
-    this.lineColor = const Color(0xFFC5A059),
-    this.bgColor = const Color(0xFF000000),
+    this.lineColor,
+    this.bgColor,
   });
 
   @override
   Widget build(BuildContext context) {
     if (candles.isEmpty) return const SizedBox.shrink();
+    final bg = bgColor ?? TradingTokens.surfaceBase;
+    final up = lineColor ?? TradingTokens.positive;
     return LayoutBuilder(
       builder: (context, constraints) {
         final height = constraints.maxHeight;
@@ -29,34 +30,37 @@ class FuegoChart extends StatelessWidget {
         return Container(
           height: height,
           width: width,
-          decoration: BoxDecoration(
-            color: bgColor,
-            borderRadius: BorderRadius.circular(0),
-          ),
+          color: bg,
           clipBehavior: Clip.hardEdge,
           child: Stack(
             children: [
-              MaisonCandleChart(candles: candles, upColor: lineColor),
+              MaisonCandleChart(
+                candles: candles,
+                upColor: up,
+                downColor: TradingTokens.negative,
+                gridColor: TradingTokens.borderSubtle,
+                textColor: TradingTokens.textTertiary,
+              ),
               if (pair.isNotEmpty)
                 Positioned(
-                  top: 8,
-                  left: 12,
+                  top: TradingTokens.spaceXs,
+                  left: TradingTokens.spaceSm,
                   child: Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
+                      horizontal: TradingTokens.spaceXs,
+                      vertical: TradingTokens.spaceXxs,
                     ),
                     decoration: BoxDecoration(
-                      color: bgColor.withValues(alpha: 0.78),
-                      borderRadius: BorderRadius.circular(4),
+                      color: TradingTokens.surfacePanel.withValues(alpha: 0.9),
+                      border: Border.all(color: TradingTokens.borderDefault),
                     ),
                     child: Text(
                       pair,
-                      style: TextStyle(
-                        color: lineColor,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 1.2,
+                      style: TradingTokens.mono(
+                        size: TradingTokens.sizeSecondary,
+                        weight: FontWeight.w700,
+                        color: TradingTokens.textPrimary,
+                        letterSpacing: 0.6,
                       ),
                     ),
                   ),
